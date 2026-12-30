@@ -1,0 +1,34 @@
+# Locally built apps, command-line tools, verification renders and backups
+/build/
+.build/
+DerivedData/
+*.app/
+*.dSYM/
+*.xcarchive/
+*.zip
+*.dmg
+*.pkg
+
+# macOS, editor and test state
+.DS_Store
+._*
+*.xcuserstate
+xcuserdata/
+__pycache__/
+*.py[cod]
+node_modules/
+*.log
+*.sock
+*.sock.lock
+*.sqlite
+*.sqlite-*
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision

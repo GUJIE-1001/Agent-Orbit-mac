@@ -1,0 +1,29 @@
+import Foundation
+
+@main
+struct UsageClientTest {
+    static func main(){
+        let args=CommandLine.arguments
+        var link=UsageSocket()
+        if let n=args.firstIndex(of:"--socket"),args.indices.contains(n+1) {link.path=args[n+1]}
+        guard link.ping() else {print("offline");exit(2)}
+        print("Chrome native link ready")
+        if args.contains("--read") {
+            switch link.fetch(){
+            case let .ok(q):
+                print("left",q.first?.left ?? -1,q.second?.left ?? -1,
+                      "resets",Int(q.first?.reset.timeIntervalSince1970 ?? 0),Int(q.second?.reset.timeIntervalSince1970 ?? 0))
+            case let .error(e,retry):print("read status",e.rawValue,retry ?? 0);exit(3)
+            }
+        }
+        let date=Date()
+        let invalid:[JSON]=[["session":-3,"sessionReset":date.timeIntervalSince1970+600],
+                            ["week":false,"weekReset":date.timeIntervalSince1970+1200],
+                            ["session":75,"sessionReset":date.timeIntervalSince1970-1],
+                            ["session":200,"sessionReset":date.timeIntervalSince1970+60]]
+        for x in invalid {
+            guard case .error=UsageSocket.parse(x,now:date) else {fatalError("accepted corrupt record")}
+        }
+        print("PASS validation")
+    }
+}

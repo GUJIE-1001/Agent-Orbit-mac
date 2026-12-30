@@ -1,0 +1,168 @@
+import AppKit
+import Darwin
+
+enum Agent: String, CaseIterable {
+    case openAI = "ChatGPT", gemini = "Gemini", claude = "Claude"
+    var bundle: String {
+        switch self {
+        case .openAI: return "com.openai.codex"
+        case .gemini: return "com.google.GeminiMacOS"
+        case .claude: return "com.anthropic.claudefordesktop"
+        }
+    }
+    var plan: String {
+        switch self { case .openAI: return "Plus"; case .gemini: return "Pro"; case .claude: return "Free" }
+    }
+    static func find(_ id: String?) -> Agent? { allCases.first { $0.bundle == id } }
+    func openApp() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {return}
+        NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    }
+    func usage() {
+        switch self {
+        case .claude: NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!)
+        case .gemini: NSWorkspace.shared.open(URL(string: "https://gemini.google.com/usage")!)
+        case .openAI: NSWorkspace.shared.open(URL(string: "https://chatgpt.com/codex/settings/usage")!)
+        }
+    }
+}
+
+typealias JSON = [String: Any]
+let home = FileManager.default.homeDirectoryForCurrentUser.path
+let fm = FileManager.default
+let defaults = UserDefaults.standard
+func dict(_ data: Data) -> JSON? { (try? JSONSerialization.jsonObject(with: data)) as? JSON }
+func unix(_ x: Any?) -> Date? {
+    if let n = x as? NSNumber, n.doubleValue > 0 {
+        return Date(timeIntervalSince1970: n.doubleValue / (n.doubleValue > 1e11 ? 1000 : 1))
+    }
+    guard let s = x as? String else { return nil }
+    let f = ISO8601DateFormatter()
+    if let d = f.date(from:s) {return d}
+    f.formatOptions.insert(.withFractionalSeconds)
+    return f.date(from:s)
+}
+func shortRemaining(_ d: Date) -> String {
+    let mins = Int(ceil(d.timeIntervalSinceNow / 60))
+    if mins <= 0 {return "待更新"}
+    if mins >= 1440 {return "\(mins/1440)d \(mins/60%24)h"}
+    if mins >= 60 {return "\(mins/60)h \(mins%60)m"}
+    return "\(mins)m"
+}
+func elapsed(_ t: TimeInterval) -> String {
+    let s = max(0,Int(t))
+    return s >= 3600 ? String(format:"%d:%02d:%02d",s/3600,s/60%60,s%60)
+                     : String(format:"%02d:%02d",s/60,s%60)
+}
+func hm(_ d: Date) -> String {
+    let c = Calendar.current.dateComponents([.hour,.minute], from:d)
+    return String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)
+}
+struct WindowLimit: Equatable {
+    let left: Int
+    let reset: Date
+    let minutes: Int
+    var fresh: Bool { reset > Date() }
+    var label: String {
+        if minutes == 10080 { return "本周" }
+        if minutes == 1440 { return "每日" }
+        return minutes % 60 == 0 ? "\(minutes/60) 小时" : "\(minutes) 分钟"
+    }
+    init(left:Int, reset:Date, minutes:Int) {self.left=left; self.reset=reset; self.minutes=minutes}
+    init?(_ raw: Any?, minutes defaultMins: Int) {
+        guard let x = raw as? JSON,
+              let used = (x["usedPercent"] ?? x["used_percent"] ?? x["utilization"]) as? NSNumber,
+              (0...100).contains(used.doubleValue),
+              let date = unix(x["resetsAt"] ?? x["resets_at"]) else {return nil}
+        self.init(left: Int((100-used.doubleValue).rounded()), reset: date,
+                  minutes: (x["windowDurationMins"] ?? x["window_minutes"]) as? Int ?? defaultMins)
+    }
+}
+struct Quota: Equatable {
+    var primary: WindowLimit?
+    var week: WindowLimit?
+    var date: Date
+    var plan: String?
+    var live = false
+    var valid: Bool { first != nil || second != nil }
+    var first: WindowLimit? {primary?.fresh == true ? primary : nil}
+    var second: WindowLimit? {week?.fresh == true ? week : nil}
+    static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false) -> Quota? {
+        if !claude && ((raw["limitId"] ?? raw["limit_id"]) as? String)?.lowercased() != "codex" {return nil}
+        let p = WindowLimit(raw[claude ? "five_hour":"primary"], minutes:300)
+        let w = WindowLimit(raw[claude ? "seven_day":"secondary"], minutes:10080)
+        guard p != nil || w != nil else {return nil}
+        return Quota(primary:p,week:w,date:date,plan:((raw["planType"] ?? raw["plan_type"]) as? String)?.capitalized, live:live)
+    }
+}
+struct Job: Equatable {
+    let id: String
+    let agent: Agent
+    let title: String
+    let start: Date
+    var isCodex = false
+    var uncertain = false
+    var app: String { isCodex ? "Codex" : agent.rawValue }
+}
+enum End: String { case done = "已完成", stop = "已停止", fail = "失败", unknown = "已结束" }
+struct ResultEvent: Equatable {
+    var job: Job
+    var end: End
+    var at: Date
+}
+struct Snapshot: Equatable {
+    var codex: Quota?
+    var claude: Quota?
+    var gemini: Quota?
+    var claudeSample: Date?
+    var geminiCount: Int?
+    var geminiSample: Date?
+    var jobs: [Job] = []
+    var sqlAvailable = false
+    var geminiAvailable = false
+    var cgLog = false
+    func quota(_ a: Agent) -> Quota? {
+        switch a {case .openAI: return codex; case .claude: return claude; case .gemini: return gemini}
+    }
+    func overview(_ a: Agent) -> String {
+        if let q = quota(a), q.valid {
+            let first = q.first.map {($0.minutes == 300 ? "5h " : $0.label + " ") + "\($0.left)%"}
+            let week = q.second.map {"周 \($0.left)%"}
+            return [first,week].compactMap{$0}.joined(separator:"    ")
+        }
+        if a == .gemini, let n=geminiCount, let d=geminiSample, -d.timeIntervalSinceNow < 86400 {
+            return n > 0 ? "\(n) 个模式超限" : "未提示超限"
+        }
+        return "查看用量"
+    }
+}
+
+struct MemorySample {
+    let used: Double, total: Double, wired: Double, compressed: Double
+    let pressure: Int32
+    var value: String { String(format:"%.1f / %.0f GB",used,total) }
+    var state: String {
+        switch pressure { case 1:return "正常"; case 2:return "偏高"; case 4:return "高"; default:return "" }
+    }
+    // Activity Monitor uses physical compressed pages, not the uncompressed page count.
+    // Subtract purgeable memory, and exclude the file cache from anonymous memory.
+    static func read() -> MemorySample? {
+        var vm = vm_statistics64_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue:vm)/MemoryLayout<integer_t>.size)
+        let host = mach_host_self()
+        defer {mach_port_deallocate(mach_task_self_,host)}
+        let status = withUnsafeMutablePointer(to:&vm) {
+            $0.withMemoryRebound(to:integer_t.self,capacity:Int(count)) { ptr in
+                host_statistics64(host,HOST_VM_INFO64,ptr,&count)
+            }
+        }
+        guard status == KERN_SUCCESS else {return nil}
+        let gib = 1073741824.0, page = Double(vm_kernel_page_size)/gib
+        let total = Double(ProcessInfo.processInfo.physicalMemory)/gib
+        let anon = max(0,Double(vm.internal_page_count)-Double(vm.purgeable_count))*page
+        let wire = Double(vm.wire_count)*page, comp=Double(vm.compressor_page_count)*page
+        var level:Int32 = 0, len = MemoryLayout<Int32>.size
+        _ = sysctlbyname("kern.memorystatus_vm_pressure_level",&level,&len,nil,0)
+        return MemorySample(used:min(total,anon+wire+comp),total:total,wired:wire,compressed:comp,pressure:level)
+    }
+}
