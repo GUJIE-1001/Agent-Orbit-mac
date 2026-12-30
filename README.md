@@ -11,11 +11,19 @@
 </p>
 
 <p align="center">
-  <a href="#主要功能">主要功能</a>　·　
-  <a href="#快速安装">快速安装</a>　·　
-  <a href="#使用方法">使用方法</a>　·　
-  <a href="#客户端支持">客户端支持</a>　·　
-  <a href="docs/Gemini.md">Gemini 后台同步</a>
+  <a href="https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/Agent-Island-macOS-arm64.dmg"><strong>⬇ 下载 Mac 版 · Apple 芯片（DMG）</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/GUJIE-1001/Agent-Island-mac/releases/tag/v1.3.0-beta.1">版本说明与校验值</a>
+  <br>
+  <sub>1.3 测试版 · 仅本地签名，未经 Apple 公证。首次打开时 macOS 可能阻止运行。</sub>
+</p>
+
+<p align="center">
+  <a href="#主要功能">主要功能</a>　·
+  <a href="#快速安装">快速安装</a>　·
+  <a href="#使用方法">使用方法</a>　·
+  <a href="#客户端支持">客户端支持</a>　·
+  <a href="#可选功能">Gemini 后台同步</a>
 </p>
 
 <!-- 首页效果图。替换 docs/images/overview.png 即可更新，建议保留宽屏比例并使用示例数据。 -->
@@ -44,10 +52,10 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/settings.png">外观与设置</a>　·　
-  <a href="docs/images/memory.png">内存明细</a>　·　
-  <a href="docs/images/compact.png">收起</a>　·　
-  <a href="docs/images/complete.png">任务完成</a>　·　
+  <a href="docs/images/settings.png">外观与设置</a>　·
+  <a href="docs/images/memory.png">内存明细</a>　·
+  <a href="docs/images/compact.png">收起</a>　·
+  <a href="docs/images/complete.png">任务完成</a>　·
   <a href="docs/images/low.png">低额度提醒</a>
 </p>
 
@@ -55,30 +63,51 @@
 
 ## 快速安装
 
-当前提供源码构建，适用于 **Apple 芯片 Mac 和 macOS 14 或更高版本**。推荐使用带刘海的 MacBook。主应用只需 Apple 命令行工具，Chrome 扩展按需安装。
+适用于 **Apple 芯片 Mac，macOS 14 或更高版本**。推荐使用带刘海的 MacBook。安装主应用无需 Xcode、终端或自行编译。
 
-### 1. 获取源码
+> [!IMPORTANT]
+> 这是未公证的测试版，使用本地临时签名，尚无 Apple Developer ID 签名。首次打开可能受到 macOS 拦截。请只从本仓库的 [Releases](https://github.com/GUJIE-1001/Agent-Island-mac/releases/tag/v1.3.0-beta.1) 下载，核实来源后再决定是否运行。遇到安全提示请查看 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
-用 GitHub Desktop 克隆仓库，或在 GitHub 上选择 **Code → Download ZIP** 并解压。打开项目根目录的终端，确认当前目录能看到 `build.sh` 和 `Sources/`。
+1. **[下载 Agent Island 安装包（DMG）](https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/Agent-Island-macOS-arm64.dmg)**。安装主应用只需这一个文件。需要验证下载文件时，可对照 [SHA-256 校验值](https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/SHA256SUMS.txt)。
+2. 打开 DMG，将 **Agent Island.app** 拖到 **Applications（应用程序）**，随后推出磁盘映像。
+3. 从「应用程序」启动 Agent Island。打开 ChatGPT、Gemini 或 Claude 桌面客户端，点刘海两侧展开工作台。
 
-如果还没有安装 Xcode Command Line Tools，先运行 `xcode-select --install`，等安装完成再继续。
+> [!TIP]
+> Agent Island 没有 Dock 图标。没有可见客户端和运行中任务时，刘海两侧自动隐藏。再次打开 Agent Island.app 即可调出工作台。
 
-### 2. 构建并打开
+### 可选功能
+
+- **聊天状态识别**　右键点刘海两侧，开启「辅助功能 · 聊天状态和用量页」，再到「系统设置 → 隐私与安全性 → 辅助功能」允许 Agent Island。
+- **Gemini 桌面用量**　授权后打开 Gemini 的「设置 → 用量限额」即可同步，不需要 Chrome 扩展。
+- **Gemini 后台额度**　希望关掉用量页后仍能刷新时，再安装下方的可选组件。
+
+<details>
+<summary><strong>安装预编译的 Gemini 后台同步组件</strong></summary>
+
+需要 Google Chrome 和 Python 3。这个组件同样未经 Apple 公证，需手动启用扩展。主应用可独立使用。
+
+1. [下载 Gemini 可选组件](https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/Agent-Island-Gemini-macOS-arm64.zip) 并解压，保留文件夹结构。
+2. 在终端输入 `python3` 并留一个空格，将解压目录下的 `Browser/install.py` 拖入终端，确认路径后按回车。脚本会为当前用户安装预编译的本机通信程序。
+3. 打开 `chrome://extensions/`，开启开发者模式，点「加载已解压的扩展程序」。按 **⌘⇧G** 输入 `~/Library/Application Support/Agent Island/GeminiBridge`，回车确认并选择。
+4. 保持 Chrome 运行，确认它与 Gemini 桌面版使用同一 Google 账号。在刘海设置中开启自动刷新，选择 Gemini 主卡并点刷新验证。
+
+详见 [连接排查](docs/Gemini.md#连接排查)。
+
+</details>
+
+<details>
+<summary><strong>从源码构建</strong></summary>
+
+安装 Xcode Command Line Tools 后，克隆或下载仓库源码。在项目根目录运行以下命令。
 
 ```bash
 bash build.sh
 open -R build/Agent-Island.zip
 ```
 
-在 Finder 中双击选中的压缩包，把解压出的 **Agent Island.app** 移到个人应用程序目录 `~/Applications/`，然后双击启动。若目录不存在，先在个人主目录中新建 `Applications` 文件夹。
+在 Finder 中解压选中的压缩包，将应用移至「应用程序」后启动。更多信息见 [构建与测试](docs/Development.md)。
 
-> [!TIP]
-> Agent Island 没有 Dock 图标。首次启动时，先把 ChatGPT、Gemini 或 Claude 的窗口放到内屏桌面上，再看刘海两侧。即使当前处于隐藏状态，再次打开 Agent Island.app 也能直接调出工作台。
-
-### 3. 按需开启功能
-
-- **聊天状态识别**　右键点刘海两侧，开启「辅助功能 · 聊天状态和用量页」，再到「系统设置 → 隐私与安全性 → 辅助功能」允许 Agent Island。此权限用于识别聊天控件、读取已打开的 Gemini 用量页和接收窗口变化通知。
-- **Gemini 后台额度**　按 [Chrome 扩展安装指南](docs/Gemini.md) 配置一次。之后可以关闭 Gemini 用量页，保留 Chrome 在后台运行。
+</details>
 
 ## 使用方法
 
@@ -114,7 +143,7 @@ open -R build/Agent-Island.zip
 
 **更新后，辅助功能开着却无法识别聊天怎么办？**
 
-源码构建使用本地临时签名。重新构建后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Island.app 并开启。
+测试版和本地构建使用临时签名。更新后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Island.app 并开启。
 
 **为什么 Gemini 的数字没有跟着更新？**
 
