@@ -167,6 +167,8 @@ struct Job: Equatable {
     let start: Date
     var isCodex = false
     var uncertain = false
+    var threadID:UUID?
+    var questionID:String?
     var isGravity:Bool {agent == .gemini && id.hasPrefix("ag:")}
     var isClaudeCode:Bool {agent == .claude && id.hasPrefix("cc:")}
     var app: String {isClaudeCode ? "Claude Code" : isGravity ? "Antigravity" : isCodex ? "Codex" : agent.rawValue}

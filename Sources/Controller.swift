@@ -84,6 +84,11 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var lastAccess=false
     private var hasUsageWindow=false
     private var queued=[Notice]()
+    private var permissionObservers=[Agent:PermissionObserver]()
+    private var permissions=[Agent:[PermissionRequest]]()
+    private var waiting=[Attention]()
+    private var acknowledged=[Attention]()
+    var pendingRequest:Attention? {waiting.first}
     #if VERIFY
     private let testing=true
     #else
@@ -214,6 +219,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         windows.changed={ [weak self] agent in
             guard let self=self else {return}
             self.exposed=agent
+            self.syncAttention()
             if self.page == .mini {self.resetFocus()}
             self.configureTimers()
         }
@@ -261,6 +267,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         guard let app=event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               Agent.find(app.bundleIdentifier) != nil else {return}
         windows.refresh(accessibility:visible.enabled)
+        refreshPermissionClients()
     }
     @objc private func activeChanged() {
         let id=NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -273,6 +280,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if page == .mini {resetFocus()}
         if !testing {
             windows.refresh(accessibility:visible.enabled)
+            refreshPermissionClients()
             if lastApp == .claude && foreground != .claude {visible.probe(.claude,hasCodex:true)}
             if foreground == .gemini || lastApp == .gemini {visible.readGemini()}
             if foreground == .claude {
@@ -283,7 +291,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
     }
     private func resetFocus(relayout:Bool=true) {
-        let target=WindowVisibility.target(front:foreground,exposed:exposed,running:jobs.first?.agent)
+        let target=WindowVisibility.target(front:foreground,exposed:exposed,running:pendingRequest?.agent ?? jobs.first?.agent)
         let wasVisible=compactVisible,old=focus
         compactVisible=target != nil
         if let target=target {focus=target}
@@ -337,6 +345,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if enabled != lastAccess {
             lastAccess=enabled
             windows.refresh(accessibility:enabled)
+            refreshPermissionClients()
             if enabled {
                 visible.readGemini()
                 visible.probe(.claude,hasCodex:true)
@@ -446,7 +455,12 @@ final class Controller:NSObject,NSApplicationDelegate {
         canvas.needsDisplay=true
         let text:String
         switch page {
-        case .mini:text=focus.rawValue+" "+data.overview(focus)+tr("，点按展开工作台",", open dashboard")
+        case .mini:
+            if let request=pendingRequest {text=request.name+" · "+request.headline}
+            else {text=focus.rawValue+" "+data.overview(focus)+tr("，点按展开工作台",", open dashboard")}
+        case .banner where notice?.attention != nil:
+            guard let item=notice?.attention else {return}
+            text=item.name+" · "+item.headline+" · "+item.caption
         case .preferences:text=tr("设置，语言，退出插件","Settings, language, quit")
         case .tasks:text=tr("进行中","Running")+" \(jobs.count)   "+tr("最近结束","Recent")+" \(recent.count)"
         case .tokens:return // The chart sets its label from the already computed series.
@@ -593,6 +607,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if page == .desk {redraw()}
     }
     private func updateJobs(_ paint:Bool=true) {
+        syncAttention()
         if page == .tasks || (page == .mini && foreground == .openAI) {configureTimers()}
         if page == .mini {resetFocus()}
         if paint {redraw()}
@@ -689,6 +704,59 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         if let n=data.geminiCount,n>0,let previous=old.geminiCount,previous<n {push(.over(n))}
     }
+    private func refreshPermissionClients() {
+        guard !testing else {return}
+        let enabled=visible.enabled
+        for agent in Agent.allCases {
+            let client=enabled ? NSRunningApplication.runningApplications(withBundleIdentifier:agent.bundle).first:nil
+            if permissionObservers[agent]?.pid==client?.processIdentifier {continue}
+            permissionObservers[agent]=nil
+            permissions[agent]=nil
+            guard let pid=client?.processIdentifier else {continue}
+            permissionObservers[agent]=PermissionObserver(agent,pid) { [weak self] list in
+                guard let self,self.permissionObservers[agent]?.pid==pid else {return}
+                self.permissions[agent]=list
+                self.syncAttention()
+            }
+        }
+        syncAttention()
+    }
+    private func syncAttention() {
+        let front=foreground==exposed ? foreground:nil
+        let live=jobs
+        for (agent,observer) in permissionObservers {
+            if front==agent {permissions[agent]=nil}
+            observer.update(background:front != agent,jobs:live.filter{$0.agent==agent})
+        }
+        var incoming=Agent.allCases.flatMap{permissions[$0] ?? []}.map(Attention.permission)
+        for job in data.jobs where job.agent == .openAI && job.threadID != nil {
+            if let key=job.questionID {incoming.append(.question(job,key))}
+        }
+        acknowledged.removeAll{!incoming.contains($0)}
+        incoming.removeAll{$0.agent==front || acknowledged.contains($0)}
+        guard incoming != waiting else {return}
+        let added=incoming.filter{!waiting.contains($0)}
+        waiting=incoming
+        queued.removeAll{if case .attention(let item)=$0 {return !incoming.contains(item)};return false}
+        let urgent=added.map(Notice.attention)
+        queued.insert(contentsOf:urgent,at:0)
+        if case .attention(let item)=notice {
+            if !waiting.contains(item) {dismissBanner()}
+        } else if page == .banner,!urgent.isEmpty {
+            if let current=notice {queued.append(current)}
+            advance()
+        } else if page == .mini {
+            if !queued.isEmpty {advance()}
+            else {resetFocus();redraw()}
+        }
+    }
+    func openRequest(_ item:Attention) {
+        guard waiting.contains(item) else {return}
+        acknowledged.append(item)
+        syncAttention()
+        if !testing {item.reveal()}
+    }
+
     private func push(_ message:Notice) {
         if queued.count<8 {queued.append(message)}
         if page == .mini {advance()}
@@ -702,7 +770,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         show(.banner)
         if !testing {
             bannerTimer?.invalidate()
-            bannerTimer=Timer.scheduledTimer(withTimeInterval:6,repeats:false){[weak self] _ in self?.dismissBanner()}
+            bannerTimer=Timer.scheduledTimer(withTimeInterval:message.attention == nil ? 6:10,repeats:false){[weak self] _ in self?.dismissBanner()}
         }
     }
     func dismissBanner() {show(.mini)}

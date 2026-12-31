@@ -3,8 +3,8 @@
 # Gemini 后台同步
 
 <p>
-  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-Gemini-macOS-arm64.zip"><strong>↓ 下载 Gemini 组件 1.1.3</strong></a>　 ·　
-  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt">SHA-256</a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/Agent-Orbit-Gemini-macOS-arm64.zip"><strong>↓ 下载 Gemini 组件 1.1.3</strong></a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/SHA256SUMS.txt">SHA-256</a>　 ·　
   <a href="#从旧版扩展更新">从旧版升级</a>
 </p>
 

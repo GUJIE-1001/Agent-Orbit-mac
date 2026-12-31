@@ -205,6 +205,67 @@ require(gem3?.primary?.reset==nowISO.date(from:"2026-12-31T01:08:00+01:00")! && 
 let expired=GeminiUsage.parse(["当前用量 已使用 23% 重置时间：05:41 每周限额 已使用 2% 重置时间：1月5日06:41"],now:later,calendar:cal)
 require(expired?.primary==nil && expired?.week?.left==98,"expired hourly sample stays expired")
 require(GeminiUsage.parse(["当前用量 已使用 101% 重置时间：20:41 每周限额 仍有点数可用"],now:later,calendar:cal)==nil,"Invalid values not exposed")
+
+do {
+    func matched(_ agent:Agent,_ labels:[String])->Bool {
+        PermissionControl.matches(Set(labels.compactMap{PermissionControl.match($0,for:agent)}))
+    }
+    for agent in Agent.allCases {
+        require(matched(agent,["允许一次","拒绝"]) && matched(agent,["Allow for this session","Deny"]) &&
+                matched(agent,["Allow","Cancel"]),
+                "\(agent.rawValue) actionable permission pairs")
+        require(!matched(agent,["Allow"]) && !matched(agent,["OK","Cancel"]) && !matched(agent,["确认","取消"]) &&
+                !matched(agent,["please allow once","deny"]) && !matched(agent,["发送","停止生成"]),
+                "\(agent.rawValue) no text, lone controls or generic dialogs")
+    }
+    require(matched(.openAI,["Yes, proceed","No, and tell Codex what to do differently"]) &&
+            matched(.gemini,["确认此操作","继续","取消"]) && matched(.gemini,["允许一次","以后再说"]) &&
+            matched(.claude,["Allow once","Don’t allow"]),"native client-specific permission buttons")
+    let id=UUID(),thread=id.uuidString.lowercased()
+    let job=Job(id:"turn",agent:.openAI,title:"Orbit",start:Date(),isCodex:true,threadID:id)
+    let route=PermissionRequest.destination
+    require(route(.openAI,nil,"Orbit",[job])?.absoluteString=="codex://threads/"+thread &&
+            route(.openAI,nil,"Other",[job])==nil && route(.openAI,nil,"Orbit",[job,job])==nil,
+            "only one matching thread can supply a Codex link")
+    let url=URL(string:"https://claude.ai/chat/"+thread+"?q=discard")
+    require(route(.claude,url,"",[])?.absoluteString=="claude://claude.ai/chat/"+thread &&
+            route(.claude,URL(string:"https://claude.ai.example/chat/"+thread),"",[])==nil &&
+            route(.claude,URL(string:"https://claude.ai/chat/new"),"",[])==nil &&
+            route(.gemini,url,"",[])==nil,"only validated native routes, no query strings or cross-client links")
+    var tracker=QuestionTracker()
+    let ask:JSON=["type":"function_call","name":"request_user_input_async","call_id":"call_one"]
+    let sent:JSON=["type":"function_call_output","call_id":"call_one","output":"{\"accepted\":true}"]
+    let second:JSON=["type":"function_call","name":"request_user_input","call_id":"call_two"]
+    let reply:JSON=["type":"message","role":"user","content":[["type":"input_text","text":
+        #"<send_user_message_question_reply>[{"questionItemId":"[\"request_user_input_async\",\"call_one\",0]"}]</send_user_message_question_reply>"#]]]
+    for event in [ask,ask,sent,second] {tracker.consume(event)}
+    require(tracker.pending==["call_one","call_two"],"async tool acceptance is not an answer; deduplicate call IDs")
+    var fake=reply;fake["role"]="assistant";tracker.consume(fake)
+    require(tracker.pending.count==2,"ignore quoted replies")
+    tracker.consume(reply)
+    require(tracker.pending==["call_two"],"only the matching async reply clears")
+    tracker.consume(["type":"function_call_output","call_id":"call_two","output":"{}"])
+    require(tracker.pending.isEmpty,"synchronous answer clears")
+    let file=URL(fileURLWithPath:"build").appendingPathComponent("qa-\(UUID().uuidString).jsonl")
+    defer {try? fm.removeItem(at:file)}
+    func line(_ value:JSON,_ t:Double=1000)->Data {
+        try! JSONSerialization.data(withJSONObject:["timestamp":t,"type":"response_item","payload":value])+Data([10])
+    }
+    let bytes=line(ask)
+    try! (line(second,800)+bytes.dropLast(4)).write(to:file)
+    tracker.update(file.path,since:Date(timeIntervalSince1970:999))
+    require(tracker.pending.isEmpty,"ignore a prior turn and partial records")
+    let update=try! FileHandle(forWritingTo:file)
+    try! update.seekToEnd()
+    try! update.write(contentsOf:bytes.suffix(4)+line(sent))
+    tracker.update(file.path,since:Date(timeIntervalSince1970:999))
+    require(tracker.pending==["call_one"],"resumed incremental question")
+    try! update.write(contentsOf:line(reply))
+    try! update.close()
+    tracker.update(file.path,since:Date(timeIntervalSince1970:999))
+    require(tracker.pending.isEmpty,"answers parsed even with no new questions")
+}
+
 let claude=VisibleStatus()
 var run=ChatControls()
 run.button("语音输入",agent:.claude)

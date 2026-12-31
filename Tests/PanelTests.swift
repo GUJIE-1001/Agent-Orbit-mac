@@ -27,6 +27,14 @@ extension Controller {
             }
             layer.render(in:context)
             try! pixels.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
+            if name=="34-Orbit" {
+                // Both lower corners of the old rectangular texture extended
+                // past the shell. Sample just inside its former bottom edge.
+                let y=Int((view.bounds.height-9)*scale)
+                let x=Int(31*scale)
+                check([x,w-1-x].allSatisfy{pixels.colorAt(x:$0,y:y)?.alphaComponent==0} &&
+                      pixels.colorAt(x:w/2,y:y)?.alphaComponent==1,"orbit corners are transparent outside the shell")
+            }
             if name=="03-任务" {
                 let frame=canvas.columnFrame(1)
                 let x=Int((frame.minX+38)*scale),y=Int((frame.minY+18)*scale)
@@ -298,6 +306,64 @@ extension Controller {
         data.jobs=[];exposed=nil;foreground=nil
         updateJobs()
         check(!showPanel && !window.isVisible,"idle hides the normal panel")
+        // Keep real clients out of fixtures. A test click must only consume
+        // the selected request, never run an application action.
+        let fakeWindow=AXUIElementCreateApplication(getpid())
+        func request(_ a:Agent)->PermissionRequest {
+            PermissionRequest(agent:a,pid:getpid(),window:fakeWindow,control:fakeWindow,link:nil,title:"整理调研记录与访谈摘要")
+        }
+        let open=request(.openAI),google=request(.gemini),anthropic=request(.claude)
+        let beforeCount=recent.count
+        permissions[.openAI]=[open];syncAttention()
+        check(notice?.attention == .permission(open) && page == .banner,"permission wakes hidden notch")
+        shot("35-Permission")
+        syncAttention()
+        check(queued.isEmpty,"repeat signal is silent")
+        dismissBanner()
+        check(page == .mini && pendingRequest == .permission(open) && showPanel,"permission stays reachable on the mini notch")
+        shot("36-Pending")
+        click(canvas.w-56,top/2)
+        check(page == .mini && pendingRequest==nil && recent.count==beforeCount,"mini indicator opens only the request")
+        syncAttention()
+        check(page == .mini,"acknowledged approval does not repeat")
+        permissions.removeAll();syncAttention()
+        foreground = .gemini;exposed = .gemini
+        permissions[.gemini]=[google];syncAttention()
+        check(notice==nil,"do not interrupt the active client")
+        foreground=nil;exposed=nil
+        show(.tasks);syncAttention()
+        permissions[.claude]=[anthropic];syncAttention()
+        check(page == .tasks && queued.count==2,"distinct clients wait for the panel to close")
+        permissions[.claude]=nil;syncAttention()
+        show(.mini)
+        check(notice?.attention == .permission(google) && queued.isEmpty,"resolved requests leave the queue")
+        chooseLanguage(true);shot("37-Permission-EN")
+        click(230,top+40)
+        check(pendingRequest==nil && page == .mini,"permission banner click opens only its source")
+        chooseLanguage(false)
+        permissions.removeAll();syncAttention()
+        display(.low(.openAI,WindowLimit(left:5,reset:now,minutes:300)))
+        permissions[.claude]=[anthropic];syncAttention()
+        check(notice?.attention == .permission(anthropic) && queued.count==1,"permission takes priority over a quota alert")
+        permissions.removeAll();syncAttention()
+        check(page == .banner && notice?.attention==nil && queued.isEmpty,"dismiss stale request and resume previous notice")
+        dismissBanner()
+        var qJob=Job(id:"turn-X",agent:.openAI,title:"选择一个发布方案",start:now,isCodex:true,threadID:UUID(),questionID:"call")
+        data.jobs=[qJob];updateJobs()
+        check(notice?.attention == .question(qJob,"call"),"question shows separately from permissions")
+        shot("38-Question")
+        let sameQuestion=notice?.attention
+        updateJobs()
+        check(queued.isEmpty && sameQuestion==pendingRequest,"do not repeat an unanswered question")
+        qJob.questionID=nil;data.jobs=[qJob];updateJobs()
+        check(page == .mini && pendingRequest==nil,"an answer clears the banner immediately")
+        qJob.questionID="call-next";data.jobs=[qJob];updateJobs()
+        click(230,top+40)
+        check(page == .mini && pendingRequest==nil,"click consumes only the current question")
+        qJob.questionID="call-last";data.jobs=[qJob];updateJobs()
+        check(notice?.attention == .question(qJob,"call-last"),"another question in the same turn still alerts")
+        data.jobs=[];updateJobs()
+        check(!showPanel && !window.isVisible,"no pending request restores the idle notch")
         let camera=NSRect(x:400,y:500,width:221,height:38)
         let idle=idleNotch ?? IdleNotch(camera:camera){[weak self] in self?.show(.desk)}
         idleNotch=idle

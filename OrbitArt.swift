@@ -65,4 +65,17 @@ for _ in 0..<140 {
     c.fillEllipse(in:CGRect(x:152+x-r,y:41.8+y-r,width:2*r,height:2*r))
 }
 c.flush()
+// The 304 × 79 pt texture ends flush with the 30 pt lower corners of
+// the shell. Bake a slightly inset arc once, without an animated layer mask.
+for j in 0..<60 {
+    for i in 0..<60 {
+        let d=hypot(59.5-Double(i),59.5-Double(j))
+        guard d>=59 else {continue}
+        for x in [i,width-1-i] {
+            let p=pixels.advanced(by:(height-1-j)*image.bytesPerRow+x*4)
+            let alpha=max(0,60-d)
+            for k in 0..<4 {p[k]=UInt8(Double(p[k])*alpha)}
+        }
+    }
+}
 try image.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:CommandLine.arguments[1]),options:.atomic)

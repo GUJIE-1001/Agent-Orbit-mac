@@ -9,27 +9,27 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-macOS-arm64.dmg"><strong>↓ 下载 Mac 版 2.0.7</strong></a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/Agent-Orbit-macOS-arm64.dmg"><strong>↓ 下载 Mac 版 2.0.8</strong></a>　 ·　
   <a href="docs/Gemini.md">Gemini 扩展 1.1.3</a>　 ·　
-  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v2.0.7">版本说明</a>　 ·　
-  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt">SHA-256</a>
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v2.0.8">版本说明</a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/SHA256SUMS.txt">SHA-256</a>
 </p>
 
 ## 快速安装
 
-1. **下载并打开** [Agent Orbit.dmg](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-macOS-arm64.dmg)。升级前先在齿轮菜单退出旧版 Agent Island 或 Agent Orbit。
+1. **下载并打开** [Agent Orbit.dmg](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/Agent-Orbit-macOS-arm64.dmg)。升级前先在齿轮菜单退出旧版 Agent Island 或 Agent Orbit。
 2. **拖到右侧的「应用程序」**。拷贝完成后推出安装盘，从「应用程序」打开 Agent Orbit。升级会沿用原有用量记录和语言设置。
 3. **把鼠标移到刘海，单击星轨**。没有可见的客户端、也没有任务时，星轨只在悬停时出现。应用不占用 Dock。没有实体刘海时，重新打开 Agent Orbit 即可调出面板。
 
 <p align="center"><img src="docs/images/install.jpg" width="780" alt="安装盘实拍。将左侧黑洞图标拖到右侧 Applications 文件夹。"></p>
 
 > [!IMPORTANT]
-> 发行包使用本地临时签名，未经 Apple 公证。若 macOS 提示无法验证开发者，先核对下载来源和 [SHA-256](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt)。确定信任后，可按 [Apple 指南](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。若提示文件损坏或检测到恶意软件，请停止安装。
+> 发行包使用本地临时签名，未经 Apple 公证。若 macOS 提示无法验证开发者，先核对下载来源和 [SHA-256](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/SHA256SUMS.txt)。确定信任后，可按 [Apple 指南](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。若提示文件损坏或检测到恶意软件，请停止安装。
 
 ### 按需开启
 
-- **识别桌面聊天**　到「系统设置 → 隐私与安全性 → 辅助功能」允许 Agent Orbit。需要同步 Gemini 时，打开桌面版「设置 → 用量限额」。
-- **在后台刷新 Gemini**　下载 [Gemini 同步组件 1.1.3](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-Gemini-macOS-arm64.zip)，解压后双击安装器。首次安装还需在 Chrome 里加载一次。已有扩展只需更新后点「重新加载」。[查看图文步骤 →](docs/Gemini.md)
+- **识别桌面聊天和权限请求**　到「系统设置 → 隐私与安全性 → 辅助功能」允许 Agent Orbit。需要同步 Gemini 时，打开桌面版「设置 → 用量限额」。
+- **在后台刷新 Gemini**　下载 [Gemini 同步组件 1.1.3](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.8/Agent-Orbit-Gemini-macOS-arm64.zip)，解压后双击安装器。首次安装还需在 Chrome 里加载一次。已有扩展只需更新后点「重新加载」。[查看图文步骤 →](docs/Gemini.md)
 
 <details>
 <summary><strong>校验下载或自行构建</strong></summary>
@@ -51,14 +51,26 @@ grep '  Agent-Orbit-macOS-arm64.dmg$' SHA256SUMS.txt | shasum -a 256 -c -
 - **概览**显示三个客户端的会员标识、剩余额度、更新时间和今日 Token 用量。Gemini 一栏可切换成 Antigravity。两个服务使用同一个 Google 账号时共用会员标识，各自显示额度和重置时间。下方显示今日合计与近七天趋势。
 - **任务**把进行中和最近结束的任务并排显示，两栏可以独立滚动。最近保留 32 条。结束时显示用时和单个任务的用量，1M 表示一百万个 Token。主动取消不会触发完成提醒。
 - **Token** 支持今天、近七天、近一个月、近一年和全部历史。可按客户端筛选，并将指针移到曲线上查看具体时段的数值。
-- **提醒**在额度降至 10% 或以下时自动出现，耗尽时再次提示。点击低额度提醒可收起。
+- **低额度提醒**在额度降至 10% 或以下时自动出现，耗尽时再次提示。点击提醒可收起。
+
+### 切去做别的事，也能知道任务在等你
+
+<p align="center">
+  <img src="docs/images/permission.png" width="48%" alt="ChatGPT 需要确认权限的刘海横幅">
+  <img src="docs/images/question.png" width="48%" alt="Codex 等待回答的刘海横幅">
+</p>
+
+ChatGPT、Gemini 或 Claude 在后台弹出权限请求时，点刘海横幅回到发出请求的窗口。ChatGPT / Codex 让你回对话选答案时，会单独显示「需要你回答」。横幅 10 秒后收起，未查看的请求在刘海右侧保留金色图标。插件不会替你批准操作或提交回答。图中为模拟任务。
+
+权限提醒依赖 macOS 辅助功能和桌面客户端提供的按钮。Gemini 定位到原窗口，ChatGPT / Codex 和 Claude 在能确定会话时还可通过应用链接返回。已切走且客户端没有提供控件的对话、浏览器标签页和独立终端里的权限提示可能无法识别。Codex 选择题从本机进行中的任务记录识别。
 
 ## 使用方法
 
 | 操作 | 效果 |
 | --- | --- |
 | 待机时悬停实体刘海 | 显示光环，移出后收起，单击打开概览 |
-| 点刘海任一侧 | 展开玻璃面板。点右上角向上箭头或面板外部收起 |
+| 点提醒横幅或右侧金色图标 | 打开等待确认或回答的任务 |
+| 点刘海其他位置 | 展开玻璃面板。点右上角向上箭头或面板外部收起 |
 | 点客户端图标、名称、额度或任务行 | 打开对应的本机客户端。点客户端旁的刷新箭头可单独更新额度 |
 | 点「今日 Token」或底部合计 | 查看单个客户端今天的图表，或查看全部客户端的用量趋势 |
 | 点 Gemini 旁的双向箭头 | 切换到 Antigravity 后，「今日 Token」只显示它当日的用量。刷新按钮只更新当前一侧 |
@@ -105,6 +117,8 @@ Agent Orbit 没有 Dock 图标。待机光环显示后台仍在运行的客户�
 ## 隐私与资源占用
 
 任务识别和用量汇总在本机完成，无需录屏或填写 API 密钥。应用读取本地任务标题和会话用量，在用户缓存目录中保存文件标识、进度、按小时汇总的计数和任务编号。Gemini 和 Claude 普通聊天的周额度变化和任务时间保存在本机偏好设置中。为区分 Claude 的组织，应用还保存一段组织标识摘要。读取压缩归档时会短暂调用 ChatGPT 自带的 Node 进程。刷新 ChatGPT 额度或打开多日用量页时，应用可能通过已登录的 ChatGPT 客户端发起只读查询。账户累计和日记录仅在内存中临时保留。可选的 Gemini 扩展使用 Chrome 现有的登录状态查询 Google。核对 Antigravity 与 Gemini 是否使用同一账号时，插件仅在本机内存中比对临时摘要，不保存邮箱。核对 Ultra 时只识别 Google One 当前方案的标题。插件不访问付款记录，也不保存账单或信用卡信息。
+
+识别权限时，应用在本机读取目标窗口、会话标题和相关控件。选择题只在内存中跟踪请求编号，不保存问题正文或答案。
 
 面板展开时使用系统玻璃材质和 Core Animation。任务列表只绘制可见行及相邻缓冲行，更新内存读数和概览用量时只重画对应区域。收起后释放大图层和滚动视图。macOS 可能保留字体、绘图缓存和空闲内存页。测量方法见 [构建与测试](docs/Development.md)。
 

@@ -23,7 +23,65 @@ private func field(_ stmt: OpaquePointer,_ col:Int32) -> String {
     sqlite3_column_text(stmt,col).map {String(cString:$0)} ?? ""
 }
 
+// Track only the request identifiers in live Codex turns. In particular,
+// an async tool result {"accepted":true} is not the user's answer.
+struct QuestionTracker {
+    private var offset:UInt64=0
+    private(set) var pending=[String]()
+    private static let question=Data("request_user_input".utf8)
+    private static let answer=Data("send_user_message_question_reply".utf8)
+    private static let output=Data("function_call_output".utf8)
+
+    mutating func update(_ file:String,since start:Date) {
+        guard let f=FileHandle(forReadingAtPath:file) else {return}
+        defer {try? f.close()}
+        guard let size=try? f.seekToEnd(),size != offset else {return}
+        if size<offset {offset=0;pending.removeAll()}
+        let begin=max(offset,size>262144 ? size-262144:0)
+        try? f.seek(toOffset:begin)
+        guard let bytes=try? f.read(upToCount:Int(size-begin)),let end=bytes.lastIndex(of:10) else {return}
+        offset=begin+UInt64(end+1)
+        let complete=bytes[...end]
+        if pending.isEmpty && complete.range(of:Self.question)==nil {return}
+        for line in complete.split(separator:10) where line.count<65536 {
+            guard line.range(of:Self.question) != nil || (!pending.isEmpty &&
+                  (line.range(of:Self.answer) != nil || line.range(of:Self.output) != nil)),
+                  let record=dict(line),record["type"] as? String=="response_item",
+                  let at=unix(record["timestamp"]),at.timeIntervalSince(start) >= -1,
+                  let item=record["payload"] as? JSON else {continue}
+            consume(item)
+        }
+    }
+
+    mutating func consume(_ item:JSON) {
+        if let id=item["call_id"] as? String,!id.isEmpty,id.utf8.count<180 {
+            if item["type"] as? String=="function_call",
+               let name=item["name"] as? String,["request_user_input","request_user_input_async"].contains(name),
+               !pending.contains(id),pending.count<8 {
+                pending.append(id)
+            } else if item["type"] as? String=="function_call_output",pending.contains(id) {
+                let result=(item["output"] as? String).flatMap{dict(Data($0.utf8))} ?? item["output"] as? JSON
+                if result?["accepted"] as? Bool != true {pending.removeAll{$0==id}}
+            }
+            return
+        }
+        let open="<send_user_message_question_reply>",close="</send_user_message_question_reply>"
+        guard !pending.isEmpty,item["type"] as? String=="message",item["role"] as? String=="user",
+              let content=(item["content"] as? [JSON])?.first,content["type"] as? String=="input_text",
+              let body=(content["text"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),
+              body.hasPrefix(open),body.hasSuffix(close),
+              let rows=try? JSONSerialization.jsonObject(with:Data(body.dropFirst(open.count).dropLast(close.count).utf8)) as? [JSON] else {return}
+        for row in rows {
+            guard let key=row["questionItemId"] as? String,
+                  let parts=try? JSONSerialization.jsonObject(with:Data(key.utf8)) as? [Any],
+                  parts.count==3,parts[0] as? String=="request_user_input_async",let id=parts[1] as? String else {continue}
+            pending.removeAll{$0==id}
+        }
+    }
+}
+
 final class CodexReader {
+    private var questions=[String:QuestionTracker]()
     private var running: [String:Job] = [:]
     private var lastSeen: [String:String] = [:]
     private var lastRead: [String:UInt64] = [:]
@@ -87,13 +145,16 @@ final class CodexReader {
                 let tid=field(turn,0), state=field(turn,1)
                 let start=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,2)))
                 let stop=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,3)))
-                let job=Job(id:tid,agent:.openAI,title:name,start:start,isCodex:codex)
+                var job=Job(id:tid,agent:.openAI,title:name,start:start,isCodex:codex,threadID:UUID(uuidString:key))
                 let end=["completed":End.done,"failed":.fail,"interrupted":.stop][state]
                 if !ready,let end,stop.timeIntervalSince1970>0 {
                     historySeed.append(ResultEvent(job:job,end:end,at:stop))
                 }
                 guard newest else {continue}
                 if state=="inProgress" && !old {
+                    if !watches.contains(file) {watches.append(file)}
+                    questions[tid,default:QuestionTracker()].update(file,since:start)
+                    job.questionID=questions[tid]?.pending.first
                     next[key]=job
                 } else if let end {
                     let previous=next.removeValue(forKey:key)
@@ -108,6 +169,8 @@ final class CodexReader {
         lastRead=lastRead.filter{files.contains($0.key)}
         lastSeen=lastSeen.filter{keep.contains($0.key)}
         running=next.filter{keep.contains($0.key)}
+        let live=Set(running.values.map(\.id))
+        questions=questions.filter{live.contains($0.key)}
         if !ready {historySeed=Array(historySeed.sorted{$0.at>$1.at}.prefix(32))}
         available=true
         ready=true
@@ -177,7 +240,7 @@ enum LiveQuery {
         }
         func send(_ line:String) throws { try input.fileHandleForWriting.write(contentsOf:Data((line+"\n").utf8)) }
         do {
-            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Orbit","version":"2.0.7"},"capabilities":{"experimentalApi":true}}}"#)
+            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Orbit","version":"2.0.8"},"capabilities":{"experimentalApi":true}}}"#)
             var buf = Data()
             while buf.count<1048576 {
                 let data=output.fileHandleForReading.availableData

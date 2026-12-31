@@ -31,7 +31,7 @@ struct ChatControls {
     }
 }
 
-private enum Access {
+enum Access {
     static func attr(_ node:AXUIElement,_ name:String)->CFTypeRef? {
         var out:CFTypeRef?
         return AXUIElementCopyAttributeValue(node,name as CFString,&out) == .success ? out:nil

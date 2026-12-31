@@ -7,6 +7,7 @@
 | 路径 | 用途 |
 | --- | --- |
 | [Sources/Controller.swift](../Sources/Controller.swift) | 面板状态、客户端切换、提醒队列与计时器 |
+| [Sources/Permission.swift](../Sources/Permission.swift) | 桌面权限控件、请求定位和等待回答提醒 |
 | [Sources/IslandView.swift](../Sources/IslandView.swift) | Retina 绘制、局部更新和点击区域 |
 | [Sources/Panel.swift](../Sources/Panel.swift) · [TaskList.swift](../Sources/TaskList.swift) | 玻璃遮罩、展开与收起动画、两列原生滚动视图 |
 | [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [Chart.swift](../Sources/Chart.swift) | 会话增量索引、压缩归档读取、时间序列与图表 |
@@ -36,13 +37,22 @@ bash build.sh
 ```
 
 - `bash test.sh` 检查额度窗口、日期跨年、任务取消、结束去重、窗口遮挡、Token 去重和增量读取。基础测试使用模拟记录。
+- `bash test.sh --ax` 额外在屏幕外创建三个客户端的模拟授权窗口，检查跨窗口误配、前后台切换、请求消失和去重。需要给运行测试的终端辅助功能权限。测试不会操作真实客户端。
 - `bash verify.sh` 在 macOS 图形会话中运行，检查面板点击、任务滚动、语言切换、图表与动画。检查图来自实际图层，保存在 `build/verification/`。模糊背景由窗口合成器提供，透明 PNG 不包含桌面。
 - `bash verify.sh --profile` 启动独立的优化构建，使用 1 个模拟进行中任务、32 个最近任务和 180 天数据。先切换十次内存明细，再循环三次概览、任务、图表和收起，最后等待资源释放。测试不会向客户端发送消息。
 - `bash build.sh` 输出 `build/Agent-Orbit.zip`。编译缓存、检查图和生成物保存在 Git 忽略的 `build/` 下，临时构建目录在退出时清理。应用采用本地临时签名，未经 Apple 公证。更换构建后请检查系统辅助功能授权。
 
+### 权限和选择题提醒
+
+权限识别复用辅助功能授权。每个正在运行的客户端有一个观察器，后台收到的事件合并处理，窗口遍历在串行低优先级队列执行。启动时额外复查一次，只有后台任务或已知请求存在时才每 3 秒补查。每次最多检查 5 个窗口，每窗最多 210 个节点。权限按钮要在邻近的控件组中形成配对，单独的「允许」或通用的「确认 / 取消」不会触发。客户端版本、语言或控件结构变化可能影响识别。
+
+点击时重新检查控件与原窗口的归属，恢复最小化窗口并定位请求。可用的会话链接仅由已校验的会话 UUID 构造，参见 [Codex](https://learn.chatgpt.com/docs/reference/commands?shortcut-platform=windows&surface=web) 与 [Claude](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link) 的链接说明。不会按下授权按钮。
+
+Codex 复用任务文件变更通知，增量处理进行中的记录。每次最多读取末尾 256 KiB，跳过未写完的行。识别 `request_user_input` 和 `request_user_input_async`，异步接收回执不会清除请求。匹配到实际回答、请求失败或对应轮次结束后撤下提醒。程序在提问很久后才启动，或一次写入超过读取范围，可能漏掉较早的请求。
+
 ### 待机悬停
 
-只在带实体刘海的屏幕上启用。没有任务和可见客户端时，工作台退出屏幕，鼠标感应区缩到摄像头遮挡范围内。系统跟踪鼠标进出，无需轮询位置或新增辅助功能授权。鼠标悬停时才加载光环底图并启动 Core Animation，图标每 9.6 秒转一圈。鼠标离开时立即移除轨道与图标，空的黑色外框在 0.22 秒内收回。点击、出现任务或客户端窗口时，直接释放待机图层。系统开启「减弱动态效果」时不旋转。
+只在带实体刘海的屏幕上启用。没有任务和可见客户端时，工作台退出屏幕，鼠标感应区缩到摄像头遮挡范围内。系统跟踪鼠标进出，无需轮询位置或新增辅助功能授权。鼠标悬停时才加载光环底图并启动 Core Animation，图标每 9.6 秒转一圈。光环底图在构建时预先裁出底部圆角。鼠标离开时立即移除轨道与图标，空的黑色外框在 0.22 秒内收回。点击、出现任务或客户端窗口时，直接释放待机图层。系统开启「减弱动态效果」时不旋转。
 
 `bash verify.sh --profile --orbit` 在屏幕外比较待机、持续悬停 5 秒、再次隐藏 5 秒及连续 12 次快速进出的开销。测量只覆盖测试进程，不包含窗口服务器和 GPU。应用继续使用原有的 bundle ID、偏好设置、用量缓存、Chrome 扩展身份及通信目录，升级时无需重建账本。
 

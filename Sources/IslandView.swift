@@ -291,6 +291,17 @@ final class IslandView:NSView {
             else {wave(right.midX-16,cy);label("\(controller.jobs.count)",r(right.midX+2,0,20,top),13,.semibold,mint,.center)}
         }
         tap(bounds){[unowned self] in controller.show(.desk)}
+        if let item=controller.pendingRequest {
+            fill(right,.black)
+            if item.agent==a {
+                symbol(item.symbol,r(right.midX-28,0,19,top),gold,14)
+                label(item.action,r(right.midX-7,0,38,top),12,.semibold,gold,.center)
+            } else {
+                logo(item.agent,right.midX-21,cy-8,16,item.codex)
+                symbol(item.symbol,r(right.midX+2,0,20,top),gold,14)
+            }
+            tap(right){[unowned self] in controller.openRequest(item)}
+        }
     }
     func wave(_ x:CGFloat,_ y:CGFloat) {
         for (i,height) in [5.0,10,15,8,5].enumerated() {
@@ -471,6 +482,15 @@ final class IslandView:NSView {
         let y=top+10
         tap(bounds){[unowned self] in controller.dismissBanner()}
         switch notice {
+        case .attention(let item):
+            logo(item.agent,36,y+6,30,item.codex)
+            label(item.name+"  ·  "+item.headline,r(79,y-2,w-132,20),12.5,.semibold,gold)
+            label(item.caption,r(79,y+18,w-194,28),15,.semibold)
+            let target=r(w-103,y+7,70,30)
+            fill(target,gold.withAlphaComponent(0.13),15)
+            label(tr("查看","View"),r(target.minX+5,target.minY,42,30),13,.semibold,gold,.center)
+            symbol("arrow.up.right",r(target.maxX-25,target.minY,16,30),gold,11,.semibold)
+            tap(bounds){[unowned self] in controller.openRequest(item)}
         case .finished(let result):
             let job=result.job
             logo(job.agent,36,y+6,30,job.isCodex)

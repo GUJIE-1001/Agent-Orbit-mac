@@ -25,6 +25,8 @@ enum Page {
     }
 }
 enum Notice {
+    case attention(Attention)
+    var attention:Attention? {if case .attention(let item)=self {return item};return nil}
     case finished(ResultEvent)
     case low(Agent,WindowLimit)
     case over(Int)
