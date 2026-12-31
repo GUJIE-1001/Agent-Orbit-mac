@@ -2,49 +2,50 @@
 
 # Gemini 后台同步
 
-开启后，Agent Orbit 在 Gemini 桌面任务开始、进行中和结束后查询额度。用量限额设置页和 Gemini 网页都可以关闭。**需要 Chrome 保持运行**，可以最小化浏览器。
+<p>
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-Gemini-macOS-arm64.zip"><strong>↓ 下载 Gemini 组件 1.1.3</strong></a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt">SHA-256</a>　 ·　
+  <a href="#从旧版扩展更新">从旧版升级</a>
+</p>
 
-如果只偶尔看一次用量，可以跳过扩展。在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Orbit，打开 Gemini 桌面版的「设置 → 用量限额」即可同步。关闭该页后，面板保留上次有效读数，过期后自动失效。
+**可选组件**　需要 Apple 芯片 Mac、macOS 14 或更高版本和 Google Chrome。主应用可独立使用。只需偶尔同步时，允许 Agent Orbit 使用辅助功能，打开 Gemini 桌面版「设置 → 用量限额」即可。
+
+安装后，Agent Orbit 会在 Gemini 桌面任务开始、进行中和结束后查询额度。网页和用量设置页都可以关闭，**Chrome 需要保持运行**，可以最小化。
 
 ## 初次安装
 
-先按[快速安装](../README.md#快速安装)构建并打开主应用。在需要同步的 Chrome 个人资料中登录 Gemini，确认默认 Google 账号与桌面版一致。
+先[安装并打开 Agent Orbit](../README.md#快速安装)。在准备用于同步的 Chrome 个人资料中登录 Gemini，确认默认 Google 账号与桌面版一致。
 
-### 1. 放置本机组件
+### 1. 双击安装器
 
-在仓库根目录依次运行以下命令。需要 Apple 命令行工具和 Python 3，无需管理员权限。
+解压 ZIP，打开 **Agent Orbit Gemini.app**，点「安装或更新」。文件就位后点「复制目录」。它只为当前 Mac 用户放置扩展文件、通信程序并注册 Chrome 本机通信服务，无需安装 Python 或编译工具。
 
-```bash
-bash Browser/build.sh
-/usr/bin/python3 Browser/install.py
-```
+<p align="center"><img src="images/gemini-install.jpg" width="285" alt="Gemini 安装器，点右下角的安装或更新"></p>
 
-脚本会构建 `GeminiLink`，放置扩展文件并向当前用户的 Chrome 注册本机通信程序。如果提示 `Files already exist. No changes.`，说明目标位置已有文件，脚本没有覆盖它们。若之前已成功安装，可直接检查扩展状态。
+安装器和本机通信程序采用临时签名，未经 Apple 公证。如遇无法验证开发者的提示，请先[核对文件与来源](../README.md#快速安装)，再参考 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
 
 ### 2. 在 Chrome 加载扩展
 
-1. 在 Chrome 地址栏输入 `chrome://extensions/`，开启右上角的「开发者模式」。
-2. 点「加载已解压的扩展程序」。在文件选择器中按 **⌘⇧G**，输入下面的目录，回车确认，再点「选择」。
+1. 在地址栏输入 `chrome://extensions/` 并回车，开启右上角的「开发者模式」。
+2. 点「加载已解压的扩展程序」。按 **⌘⇧G**，粘贴以下目录，回车确认，再点「选择」。
 
    ```text
    ~/Library/Application Support/Agent Island/GeminiBridge
    ```
 
-3. 确认「Agent Orbit · Gemini 用量」已启用。只在一个 Chrome 个人资料里加载该目录。使用期间请保留这个文件夹。
+3. 确认「Agent Orbit · Gemini 用量」已启用，版本为 **1.1.3**。只在一个 Chrome 个人资料里加载该目录。更新沿用旧目录名 `Agent Island`，请保持原名。
+
+[Chrome 官方加载指南](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world?hl=zh-cn#load-unpacked)
 
 ### 3. 验证第一次同步
 
-关闭 Gemini 桌面用量页，在 Agent Orbit 概览中点 Gemini 旁的刷新图标，检查更新时间和额度。面板只显示更新时间。用同一账号核对读数即可，无需发送聊天消息。
+关闭 Gemini 的用量页，在 Agent Orbit 概览中点 Gemini 旁的刷新图标，查看更新时间和额度。无需发送聊天消息。
 
 ## 从旧版扩展更新
 
-扩展 1.1.2 更新为 Agent Orbit 名称，沿用扩展 ID、原有权限和本机通信路径。1.1.1 仍可使用。旧版用户可从新版仓库根目录更新以下三个文件。
+退出旧安装器，下载并解压新版 ZIP，双击 **Agent Orbit Gemini.app** 并点「安装或更新」。在 `chrome://extensions/` 找到原有的 Agent Island 或 Agent Orbit 扩展，点卡片上的「重新加载」，核对版本后回到概览刷新一次。
 
-```bash
-cp Browser/GeminiBridge/manifest.json Browser/GeminiBridge/meter.js Browser/GeminiBridge/worker.js "$HOME/Library/Application Support/Agent Island/GeminiBridge/"
-```
-
-在 `chrome://extensions/` 重新加载「Agent Island · Gemini 用量」，显示名称会变为「Agent Orbit · Gemini 用量」，随后在概览刷新 Gemini 一次。
+1.1.3 使用星轨图标，沿用原扩展 ID、权限和通信路径。遇到版本更高、文件冲突或不完整的旧安装时，安装器会停止。请先核对下方列出的三个安装位置，保留自己的文件。
 
 ## 核对 Ultra 档位
 
@@ -56,7 +57,7 @@ Gemini 已返回具体档位时无需操作。只显示「Ultra ↗」时，请�
 
 在概览点 Gemini 旁的双向箭头。该视图使用 [Antigravity CLI 的用量命令](https://antigravity.google/docs/cli/commands/usage/)，无需 Chrome 扩展。若提示登录，可在终端运行 `agy login`。使用 Gemini 自带命令行工具时可运行 `/Applications/Gemini.app/Contents/Helpers/agy login`。按 Google 提示完成登录，再刷新该栏。两个服务的剩余比例和重置时刻分别读取。
 
-- 安装扩展 1.1.2 后，若 Gemini 和 Antigravity CLI 登录同一 Google 账号，两个视图显示同一会员名。账号不同、未登录或无法核对时，只显示 Antigravity 自己提供的会员名，缺失则隐藏标识。切换账号后先刷新 Gemini，再切到 Antigravity 刷新一次。
+- 安装扩展 1.1.3 后，若 Gemini 和 Antigravity CLI 登录同一 Google 账号，两个视图显示同一会员名。账号不同、未登录或无法核对时，只显示 Antigravity 自己提供的会员名，缺失则隐藏标识。切换账号后先刷新 Gemini，再切到 Antigravity 刷新一次。
 - Antigravity 栏的「今日 Token」只统计本机当天日志中的 Gemini 模型调用。已有有效历史、当天未记录调用时显示 0M。没有可用日志时显示横线。切回 Gemini 或进入 Token 页，可以看到合并值。
 
 ## 什么时候会刷新

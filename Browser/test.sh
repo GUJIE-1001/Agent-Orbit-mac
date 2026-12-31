@@ -11,6 +11,7 @@ node Tests/worker.mjs
 build/usage-timing
 /usr/bin/xcrun swiftc "${platform[@]}" "${usage[@]}" Tests/UsageClient.swift -o build/link-check
 /usr/bin/xcrun swiftc "${platform[@]}" "${usage[@]}" Tests/LiveTask.swift -o build/live-task
-if [[ ! -x build/GeminiLink || Browser/Native/bridge.c -nt build/GeminiLink ]]; then bash Browser/build.sh; fi
+bash Browser/build.sh
+bash Tests/Installer.sh
 /usr/bin/python3 Tests/native.py --client
 

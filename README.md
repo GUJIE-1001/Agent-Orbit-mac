@@ -1,21 +1,48 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="88" height="88" alt="Agent Orbit 应用图标">
+  <img src="docs/images/orbit.jpg" width="100%" alt="Agent Orbit 星轨，刘海待机光环和 ChatGPT、Gemini、Claude 用量概览。图中为演示数据。">
 </p>
 
 <h1 align="center">Agent Orbit · 星轨</h1>
-
 <p align="center">
-  <strong>在 MacBook 刘海两侧查看剩余额度、后台任务和 Token 用量。</strong>
-  <br>
-  <sub>v2.0.7 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
+  <strong>还有多少额度？哪个任务结束了？抬眼看一眼刘海。</strong><br>
+  <sub>macOS 14+　 ·　 Apple 芯片　 ·　 简体中文 / English　 ·　 MIT</sub>
 </p>
 
 <p align="center">
-  <a href="#快速安装">构建与安装</a>　·
-  <a href="#使用方法">使用方法</a>　·
-  <a href="#客户端支持">客户端支持</a>　·
-  <a href="docs/Gemini.md">Gemini 后台同步</a>
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-macOS-arm64.dmg"><strong>↓ 下载 Mac 版 2.0.7</strong></a>　 ·　
+  <a href="docs/Gemini.md">Gemini 扩展 1.1.3</a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v2.0.7">版本说明</a>　 ·　
+  <a href="https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt">SHA-256</a>
 </p>
+
+## 快速安装
+
+1. **下载并打开** [Agent Orbit.dmg](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-macOS-arm64.dmg)。升级前先在齿轮菜单退出旧版 Agent Island 或 Agent Orbit。
+2. **拖到右侧的「应用程序」**。拷贝完成后推出安装盘，从「应用程序」打开 Agent Orbit。升级会沿用原有用量记录和语言设置。
+3. **把鼠标移到刘海，单击星轨**。没有可见的客户端、也没有任务时，星轨只在悬停时出现。应用不占用 Dock。没有实体刘海时，重新打开 Agent Orbit 即可调出面板。
+
+<p align="center"><img src="docs/images/install.jpg" width="780" alt="安装盘实拍。将左侧黑洞图标拖到右侧 Applications 文件夹。"></p>
+
+> [!IMPORTANT]
+> 发行包使用本地临时签名，未经 Apple 公证。若 macOS 提示无法验证开发者，先核对下载来源和 [SHA-256](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/SHA256SUMS.txt)。确定信任后，可按 [Apple 指南](https://support.apple.com/zh-cn/102445) 在「系统设置 → 隐私与安全性」中选择「仍要打开」。若提示文件损坏或检测到恶意软件，请停止安装。
+
+### 按需开启
+
+- **识别桌面聊天**　到「系统设置 → 隐私与安全性 → 辅助功能」允许 Agent Orbit。需要同步 Gemini 时，打开桌面版「设置 → 用量限额」。
+- **在后台刷新 Gemini**　下载 [Gemini 同步组件 1.1.3](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v2.0.7/Agent-Orbit-Gemini-macOS-arm64.zip)，解压后双击安装器。首次安装还需在 Chrome 里加载一次。已有扩展只需更新后点「重新加载」。[查看图文步骤 →](docs/Gemini.md)
+
+<details>
+<summary><strong>校验下载或自行构建</strong></summary>
+
+将安装包和校验清单放在同一目录，在该目录运行以下命令。只下载主应用时，检查 DMG 对应的这一行即可。
+
+```bash
+grep '  Agent-Orbit-macOS-arm64.dmg$' SHA256SUMS.txt | shasum -a 256 -c -
+```
+
+下载两个安装包后，可以直接运行 `shasum -a 256 -c SHA256SUMS.txt`。自行构建需要 Apple 命令行工具，在仓库根目录执行 `bash build.sh`，解压 `build/Agent-Orbit.zip` 即可。详见[构建与测试](docs/Development.md)。
+
+</details>
 
 ## 主要功能
 
@@ -25,40 +52,6 @@
 - **任务**把进行中和最近结束的任务并排显示，两栏可以独立滚动。最近保留 32 条。结束时显示用时和单个任务的用量，1M 表示一百万个 Token。主动取消不会触发完成提醒。
 - **Token** 支持今天、近七天、近一个月、近一年和全部历史。可按客户端筛选，并将指针移到曲线上查看具体时段的数值。
 - **提醒**在额度降至 10% 或以下时自动出现，耗尽时再次提示。点击低额度提醒可收起。
-
-## 快速安装
-
-**2.0.7 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
-
-```bash
-bash build.sh
-open -R build/Agent-Orbit.zip
-```
-
-从 Agent Island 升级时，先退出旧应用，换成 Agent Orbit.app。可以保留原有用量记录、语言设置和 Gemini 连接。
-
-在 Finder 中解压，将 Agent Orbit.app 移至「应用程序」后启动。应用使用本地临时签名，未经 Apple 公证。请核实源码和构建来源，遇到安全提示可查看 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
-
-**旧版下载**　[1.3 测试版 DMG](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v1.3.0-beta.1/Agent-Island-macOS-arm64.dmg) · [版本说明与校验值](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v1.3.0-beta.1) · [1.3 界面示例](docs/images/overview.png)。这个安装包不含 2.x 功能。
-
-### 可选功能
-
-- 需要识别聊天状态或读取 Gemini 桌面用量页时，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Orbit，再打开 Gemini 的「设置 → 用量限额」。
-- 若希望关闭用量页后仍能刷新 Gemini 额度，可安装 [Gemini 后台同步组件](docs/Gemini.md)。
-
-<details>
-<summary><strong>安装预编译的 Gemini 后台同步组件</strong></summary>
-
-以下 1.3 组件只同步额度。需要自动识别会员时，请使用[新版扩展的安装或更新步骤](docs/Gemini.md)。预编译组件需要 Google Chrome 和 Python 3，未经 Apple 公证。主应用可独立使用。
-
-1. [下载 Gemini 可选组件](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v1.3.0-beta.1/Agent-Island-Gemini-macOS-arm64.zip) 并解压，保留文件夹结构。
-2. 在终端输入 `python3` 并留一个空格，将解压目录下的 `Browser/install.py` 拖入终端，确认路径后按回车。脚本会为当前用户安装预编译的本机通信程序。
-3. 打开 `chrome://extensions/`，开启开发者模式，点「加载已解压的扩展程序」。按 **⌘⇧G** 输入 `~/Library/Application Support/Agent Island/GeminiBridge`，回车确认并选择。
-4. 保持 Chrome 运行，确认它与 Gemini 桌面版使用同一 Google 账号。在概览页点 Gemini 旁的刷新图标，查看更新时间。
-
-详见 [连接排查](docs/Gemini.md#连接排查)。
-
-</details>
 
 ## 使用方法
 
@@ -99,7 +92,7 @@ Agent Orbit 没有 Dock 图标。待机光环显示后台仍在运行的客户�
 
 [Claude 普通聊天与 Code 共用限额](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work)。同一段时间内两者都有活动时，从换算量中扣除这段时间已记录的 Code 数量，剩余部分在普通回复间均分。Code 任务始终保留日志原值。采样延迟、舍入、跨设备使用、同时运行多项任务或日志缺失都会影响普通聊天的精度。任务没有可归属的增量时显示横线。
 
-**核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.2](docs/Gemini.md#从旧版扩展更新)。
+**核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.3](docs/Gemini.md#从旧版扩展更新)。
 
 **普通聊天的换算方式**　周额度已用百分比乘以每周参考值。Pro 为 2.58 亿、Ultra 5× 为 12.91 亿、Ultra 20× 为 51.64 亿 Token。只在确认对应档位后换算，5 小时额度不参与。已记录的用量保留当时的基准。
 
@@ -120,7 +113,7 @@ Agent Orbit 没有 Dock 图标。待机光环显示后台仍在运行的客户�
 
 **更新后，辅助功能开着却无法识别聊天怎么办？**
 
-测试版和本地构建使用临时签名。更新后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Orbit.app 并开启。
+本版发行包和本地构建使用临时签名。更新后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Orbit.app 并开启。
 
 **为什么 Gemini 的数字没有跟着更新？**
 

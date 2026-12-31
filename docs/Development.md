@@ -21,7 +21,7 @@
 | [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitArt.swift](../OrbitArt.swift) | 实体刘海悬停、图标轨道与构建时生成的光环底图 |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | 应用图标生成和客户端图标许可 |
 | [Tests/](../Tests/) | Swift、JavaScript、Python 测试 |
-| [docs/images/](images/) | 1.3 版示例图存档 |
+| [docs/images/](images/) | 2.0.7 首页、安装实拍及 1.3 版示例图 |
 
 ## 主应用
 
@@ -102,7 +102,7 @@ bash Browser/build.sh
 bash Browser/test.sh
 ```
 
-这些命令构建 `build/GeminiLink`，用模拟响应检查百分比换算、重置时间、重连、退避、并发任务合并和本机通信。测试使用临时目录，无需登录 Chrome。实际安装另见 [Gemini 后台同步](Gemini.md)。
+这些命令构建 `build/GeminiLink` 和 `build/Agent-Orbit-Gemini-macOS-arm64.zip`。解压 ZIP，双击安装器即可为当前用户安装或更新。测试会用独立目录验证首装、升级、重复安装、文件冲突回滚和降级保护，并用模拟响应检查百分比换算、重置时间、重连、退避、并发任务合并和本机通信。测试使用临时目录，无需登录 Chrome。实际安装另见 [Gemini 后台同步](Gemini.md)。
 
 [扩展清单](../Browser/GeminiBridge/manifest.json)中的 `key` 是用于固定扩展 ID 的公开密钥。注册程序会核对 [extension-id.txt](../Browser/Native/extension-id.txt)，本机通信程序只接受匹配的扩展来源。修改标识时应一起检查清单、注册程序、扩展和测试。
 

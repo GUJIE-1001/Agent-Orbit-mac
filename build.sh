@@ -11,12 +11,13 @@ cache="$PWD/build/Modules"
 mkdir -p "$app/MacOS" "$app/Resources"
 /bin/cp -X Info.plist "$app/Info.plist"
 /usr/bin/plutil -lint "$app/Info.plist"
-if [[ ! -f build/Island.icns || Icon.swift -nt build/Island.icns ]]; then
+if [[ ! -f build/Orbit.icns || Icon.swift -nt build/Orbit.icns ]]; then
     mkdir -p "$stage/AppIcon.iconset"
-    /usr/bin/xcrun swift -module-cache-path "$cache" Icon.swift "$stage/AppIcon.iconset"
-    /usr/bin/iconutil --convert icns -o build/Island.icns "$stage/AppIcon.iconset"
+    /usr/bin/xcrun swiftc -O -module-cache-path "$cache" Icon.swift -o "$stage/render"
+    "$stage/render" "$stage/AppIcon.iconset"
+    /usr/bin/iconutil --convert icns -o build/Orbit.icns "$stage/AppIcon.iconset"
 fi
-/bin/cp -X build/Island.icns "$app/Resources/AppIcon.icns"
+/bin/cp -X build/Orbit.icns "$app/Resources/AppIcon.icns"
 /bin/cp -X Assets/Lobe-LICENSE.txt "$app/Resources/Lobe-LICENSE.txt"
 /bin/cp -X Sources/Archive.cjs "$app/Resources/Archive.cjs"
 if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then

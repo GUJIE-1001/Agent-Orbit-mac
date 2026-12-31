@@ -1,7 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Agent Orbit · Gemini 用量",
-  "version": "1.1.2",
+  "version": "1.1.3",
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "description": "仅在本机 Agent Orbit 请求时读取 Gemini 当前与每周用量。无需打开标签页。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhyA8/cOmctd8abumUrAe5aAIYahD+whn980smbCmy2rkI6DeCqg8YFsHivLfHi1NLJX1RvZv3KAcHLm0gbnGssRPciwo6P0S/vVj0OxBS8653hbNamXgS8UWs71fOmqKJXNRH8Hql22Vp4IhJz2ojNto7cm5jlpHTa2Q+JIfQqmaDwvwBx94w4f/QpOGQfICYwecKhXlFJ+DHIF+jVF+hp4kgsdfyGSScudNExz7eu71fo0XF3c092aO692XrysxfJee+NexnpHGXCyEAqnNmPkdfIK0NKXGur/1B+D6bT4O8LHx2oPN3k95B+M+SXnGynQr9m0Ewoex2MQB0mGpfwIDAQAB",
   "permissions": [
