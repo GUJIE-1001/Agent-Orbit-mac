@@ -64,17 +64,104 @@ struct TokenSeries {
     }
 }
 
+// Save percentage changes, never the chat text. A single percentage point
+// can cover several replies. Distribute it once, preserving the integer sum.
+struct ChatTotals:Codable,Equatable {
+    var hours=[Int:Int]()
+    var turns=[Date:Int]()
+}
+
+struct GeminiLedger:Codable {
+    private struct Change:Codable {
+        let at:Date, points:Int, starts:[Date]
+    }
+    private var reset:Date?
+    private var changes=[Change]()
+    private var history=ChatTotals()
+    private var used:Int {changes.reduce(0){$0+$1.points}}
+    var last:Date? {changes.last?.at}
+
+    mutating func record(_ quota:Quota?,basis:GeminiBasis,finished:[ResultEvent],running:[Job]=[])->Bool {
+        guard let q=quota,let week=q.second,week.minutes==10080,(0...100).contains(week.left),
+              week.reset>q.date,week.reset.timeIntervalSince(q.date)<=170*3600 else {return false}
+        let points=100-week.left
+        if let reset,abs(week.reset.timeIntervalSince(reset))>=180 {
+            // Ignore an older response or another account with an overlapping window.
+            guard week.reset>reset,q.date>=reset.addingTimeInterval(-180) else {return false}
+            history=totals(basis)
+            if history.turns.count>64 {
+                for key in history.turns.keys.sorted().dropLast(64) {history.turns[key]=nil}
+            }
+            changes.removeAll(keepingCapacity:true)
+            self.reset=week.reset
+            if points==0 {return true}
+        }
+        let since=last ?? week.reset.addingTimeInterval(-7*86400-180)
+        let delta=points-used
+        guard points>0,delta>=0,q.date>since else {return false}
+        let earliest=week.reset.addingTimeInterval(-7*86400-180)
+        var times=Set<Date>()
+        func include(_ job:Job) {
+            if job.agent == .gemini && !job.isGravity && (earliest...q.date).contains(job.start) {
+                times.insert(job.start)
+            }
+        }
+        for e in finished where e.at>since && e.at<=q.date && e.end != .fail && e.end != .stop {include(e.job)}
+        if delta>0 {
+            running.forEach(include)
+            changes.append(Change(at:q.date,points:delta,starts:times.sorted()))
+        } else {
+            // Percentages are whole numbers. A new reply can share the latest
+            // increment, but a refresh alone must not change any attribution.
+            guard !times.isEmpty,let previous=changes.last else {return false}
+            times.formUnion(previous.starts)
+            guard times.count>previous.starts.count else {return false}
+            changes[changes.count-1]=Change(at:q.date,points:previous.points,starts:times.sorted())
+        }
+        reset=week.reset
+        return true
+    }
+
+    func totals(_ basis:GeminiBasis,calendar:Calendar = .current)->ChatTotals {
+        var out=history
+        func add(_ n:Int,_ date:Date) {
+            if let hour=calendar.dateInterval(of:.hour,for:date)?.start {
+                out.hours[Int(hour.timeIntervalSince1970),default:0]+=n
+            }
+        }
+        for item in changes {
+            let n=basis.tokens(item.points),count=item.starts.count
+            if count==0 {add(n,item.at);continue}
+            for (i,start) in item.starts.enumerated() {
+                let share=n/count+(i<n%count ? 1:0)
+                out.turns[start,default:0]+=share
+                add(share,start)
+            }
+        }
+        return out
+    }
+}
+
 struct TokenBook:Equatable {
     var hours=[Agent:[Int:Int]]()
     var turns=[String:Int]()
     var incomplete=false
     var account:AccountTokens?
+    var gravityTokens=0,gravitySteps=0
+    var gravityHistory=[ResultEvent]()
+    var chat=ChatTotals()
+
+    func tokens(for job:Job)->Int? {
+        if job.agent == .gemini && !job.isGravity {return chat.turns[job.start] ?? turns[job.id]}
+        return turns[job.id]
+    }
 
     func series(_ span:TokenSpan,agent:Agent?=nil,now:Date=Date(),calendar c:Calendar = .current)->TokenSeries {
         let today=c.startOfDay(for:now), tomorrow=c.date(byAdding:.day,value:1,to:today)!
         // Each period uses one Codex source. A profile may already include
         // today's local activity, so never add session totals to the profile.
         var sources=hours
+        if !chat.hours.isEmpty {sources[.gemini,default:[:]].merge(chat.hours,uniquingKeysWith:+)}
         let profile=span == .today || (span != .all && account?.latest==nil) ? nil:account
         if let profile {sources[.openAI]=profile.days}
         let start:Date, unit:Calendar.Component
@@ -98,7 +185,10 @@ struct TokenBook:Equatable {
         let includesCodex=agent==nil || agent == .openAI
         var series=TokenSeries(dates:dates,unit:unit,values:Array(repeating:0,count:dates.count),totals:[:],
                                profile:includesCodex ? profile:nil,shown:dates.count)
-        let first=Int(start.timeIntervalSince1970), last=Int(tomorrow.timeIntervalSince1970)
+        // The selected agent can have a much shorter history than the rest.
+        // Its first chart point must not cut off the other sidebar totals.
+        let first=span == .all ? Int.min:Int(start.timeIntervalSince1970)
+        let last=Int(tomorrow.timeIntervalSince1970)
         var latest=Int.min
         for (a,rows) in sources where !rows.isEmpty {
             var sum:Int?
@@ -137,15 +227,23 @@ private struct MeterFile:Codable {
     var stamp=Date.distantPast
     var turn:String?
     var previous:Int?
+    struct GravityTurn:Codable {
+        let index:Int,start:Date
+        var end:Date,amount:Int,failed:Bool
+    }
+    var gravityTurns:[GravityTurn]?
+    var gravitySteps:Int?
     var hours=[Int:Int](), turns=[String:Int]()
 
-    mutating func record(_ n:Int,_ timestamp:Any?) {
+    @discardableResult mutating func record(_ n:Int,_ timestamp:Any?)->Date? {
         guard n>0,n<1_000_000_000_000,let s=timestamp as? String,
               let date=unix(s),date.timeIntervalSince1970>0,
               date.timeIntervalSinceNow<300,
-              let hour=Calendar.current.dateInterval(of:.hour,for:date)?.start else {return}
+              let hour=Calendar.current.dateInterval(of:.hour,for:date)?.start else {return nil}
         hours[Int(hour.timeIntervalSince1970),default:0]+=n
         if let turn {turns[turn,default:0]+=n}
+        if let count=gravitySteps {gravitySteps=count+1}
+        return date
     }
 
     mutating func codex(_ data:Data) {
@@ -235,6 +333,20 @@ final class TokenIndex {
                 result.append(src)
             }
         }
+        // The two transcripts and their chunks contain the same model calls.
+        // Select one stream per conversation, without traversing artifacts.
+        let brain=root.appendingPathComponent(".gemini/antigravity/brain")
+        if let dirs=try? fm.contentsOfDirectory(at:brain,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) {
+            for dir in dirs where UUID(uuidString:dir.lastPathComponent) != nil {
+                let logs=dir.appendingPathComponent(".system_generated/logs")
+                guard logs.resolvingSymlinksInPath().path==logs.path else {continue}
+                for name in ["transcript.jsonl","transcript_full.jsonl"] {
+                    guard let src=source(logs.appendingPathComponent(name),.gemini),src.size>0 else {continue}
+                    if seen.insert(src.key).inserted {result.append(src)}
+                    break
+                }
+            }
+        }
         return result
     }
     private func source(_ u:URL,_ a:Agent)->Source? {
@@ -280,7 +392,8 @@ final class TokenIndex {
         }
         let work=discover ? sources:updates.map{sources[$0]}
         for f in work {
-            if let existing=meters[f.key],existing.size==f.size,existing.stamp==f.stamp {continue}
+            if let existing=meters[f.key],existing.size==f.size,existing.stamp==f.stamp,
+               existing.gravitySteps==nil || existing.gravityTurns != nil {continue}
             scanned+=1
             changed=true
             if f.file.pathExtension=="zst" {archived.append(f);continue}
@@ -296,6 +409,8 @@ final class TokenIndex {
                         m.codex(data)
                     }
                     m.offset=at
+                } else if f.agent == .gemini && f.file.lastPathComponent.hasPrefix("transcript") {
+                    try readGravity(f.file,&m)
                 } else {try readClient(f,&m)}
                 m.size=f.size;m.stamp=f.stamp
                 meters[f.key]=m
@@ -307,9 +422,22 @@ final class TokenIndex {
         book.incomplete=failed
         for f in sources {
             guard let m=meters[f.key] else {continue}
+            if let steps=m.gravitySteps {
+                book.gravitySteps+=steps
+                book.gravityTokens+=m.hours.values.reduce(0,+)
+                let conversation=f.file.pathComponents.dropLast(3).last ?? f.key
+                for turn in m.gravityTurns ?? [] {
+                    let id="ag:\(conversation):\(turn.index)"
+                    let job=Job(id:id,agent:.gemini,title:"",start:turn.start)
+                    book.gravityHistory.append(ResultEvent(job:job,end:turn.failed ? .fail:.done,at:turn.end))
+                    book.turns[id]=turn.amount
+                }
+            }
             for (time,n) in m.hours {book.hours[f.agent,default:[:]][time,default:0]+=n}
             for (id,n) in m.turns {book.turns[id,default:0]+=n}
         }
+        book.gravityHistory.sort{$0.at==$1.at ? $0.job.id<$1.job.id:$0.at>$1.at}
+        book.gravityHistory=Array(book.gravityHistory.prefix(32))
         if changed && (!archived.isEmpty || -lastSave.timeIntervalSinceNow>30),let cache {
             let encoder=PropertyListEncoder()
             encoder.outputFormat = .binary
@@ -356,6 +484,48 @@ final class TokenIndex {
             } catch {if p.isRunning {p.terminate()};return false}
         }
         return done==files.count
+    }
+
+    private static let gravityKey=Data(#""input_tokens""#.utf8)
+    private static let userKey=Data(#""USER_INPUT""#.utf8)
+    private func readGravity(_ file:URL,_ m:inout MeterFile) throws {
+        let input=try FileHandle(forReadingFrom:file)
+        defer {try? input.close()}
+        var steps=[Int:(String,Int,Bool)](),starts=[Int:Date]()
+        // Updated steps replace earlier snapshots. Keep no conversation content.
+        try lines(input,limit:1024*1024) {line in
+            guard line.range(of:Self.gravityKey) != nil || line.range(of:Self.userKey) != nil,
+                  let row=dict(line),let index=row["step_index"] as? Int,index>=0,
+                  let time=row["created_at"] as? String else {return}
+            if row["type"] as? String=="USER_INPUT",let date=unix(time) {starts[index]=date;return}
+            guard row["source"] as? String=="MODEL",row["type"] as? String=="PLANNER_RESPONSE",
+                  let model=row["model"] as? String,model.lowercased().hasPrefix("gemini-") else {return}
+            var total=0
+            for key in ["input_tokens","cache_read_tokens","output_tokens"] {
+                guard let number=row[key] as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID(),
+                      let n=number as? Int,(0...1_000_000_000).contains(n) else {return}
+                total+=n
+            }
+            if total>0 {steps[index]=(time,total,row["status"] as? String=="ERROR")}
+        }
+        // A user turn can span many model calls. System-only conversations
+        // form one task. An edited step contributes only its last valid usage.
+        m.gravitySteps=0
+        var turns=[MeterFile.GravityTurn](),boundary = -1
+        for i in Set(starts.keys).union(steps.keys).sorted() {
+            if starts[i] != nil {boundary=i}
+            guard let (time,n,failed)=steps[i],let date=m.record(n,time) else {continue}
+            if turns.last?.index != boundary {
+                let start=min(starts[boundary] ?? date,date)
+                turns.append(.init(index:boundary,start:start,end:date,amount:n,failed:failed))
+            } else {
+                let j=turns.count-1
+                turns[j].amount+=n
+                turns[j].end=max(turns[j].end,date)
+                turns[j].failed=failed
+            }
+        }
+        m.gravityTurns=Array(turns.suffix(32))
     }
 
     private func readClient(_ f:Source,_ m:inout MeterFile) throws {

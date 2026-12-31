@@ -76,8 +76,8 @@ enum GeminiUsage {
         }
         defaults.set(record,forKey:key)
     }
-    static func cached()->Quota? {
-        guard let values=defaults.dictionary(forKey:key) as? [String:NSNumber],let date=unix(values["at"]),date<=Date().addingTimeInterval(60) else {return nil}
+    static func cached(from store:UserDefaults=defaults)->Quota? {
+        guard let values=store.dictionary(forKey:key) as? [String:NSNumber],let date=unix(values["at"]),date<=Date().addingTimeInterval(60) else {return nil}
         func window(_ k:String,_ m:Int)->WindowLimit? {
             guard let value=values[k]?.intValue,(0...100).contains(value),let end=unix(values[k+"Reset"]),end>Date(),
                   end.timeIntervalSince(date)<=Double(m*60+7200) else {return nil}

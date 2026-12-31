@@ -63,6 +63,9 @@ if CommandLine.arguments.contains("--live") {
     require(l?.valid==true,"Codex read-only RPC")
 }
 
+let future=Date().addingTimeInterval(3600)
+let weeklyOnly=Quota.parse(["limit_id":"codex","primary":["used_percent":10,"window_minutes":10080,"resets_at":Int(future.timeIntervalSince1970)]],date:Date())
+require(weeklyOnly?.primary==nil && weeklyOnly?.second?.left==90,"Codex weekly-only limit populates one weekly row")
 let nowISO=ISO8601DateFormatter()
 let local=TimeZone(identifier:"Europe/Rome")!
 var cal=Calendar(identifier:.gregorian)

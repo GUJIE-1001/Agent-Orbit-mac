@@ -130,7 +130,8 @@ extension IslandView {
         let waiting=controller.pendingAccount && (a==nil || a == .openAI)
         let busy=waiting || (controller.tokensBusy && !(a == .openAI && series.profile != nil))
         var source=tr("本机记录","Local records")
-        if waiting {source=tr("正在同步 Codex","Syncing Codex")}
+        if a == .gemini {source=controller.basis.rawValue}
+        else if waiting {source=tr("正在同步 Codex","Syncing Codex")}
         else if let profile=series.profile {
             source=a==nil ? tr("含 Codex 账户","Includes Codex profile"):tr("Codex 账户","Codex profile")
             if let date=profile.latest {
@@ -140,7 +141,18 @@ extension IslandView {
         }
         let caption=(a?.rawValue ?? tr("全部 Agent","All agents"))+"  ·  "+source
         setAccessibilityLabel(span.label+" · "+caption+" · "+(busy ? "…":exact(value))+" tokens")
-        label(caption,r(49,y,w-450,21),12,.medium,sub)
+        if a == .gemini {
+            label("Gemini",r(49,y,58,21),12,.medium,sub)
+            let picker=r(106,y-2,210,25)
+            fill(picker,wash,9)
+            for (i,b) in GeminiBasis.allCases.enumerated() {
+                let box=r(picker.minX+2+CGFloat(i)*69,picker.minY+2,68,21)
+                let selected=b==controller.basis
+                if selected {fill(box,tint(.gemini).withAlphaComponent(0.18),7,rule)}
+                label(b.rawValue,box,11.5,.medium,selected ? text:sub,.center)
+                tap(box){[unowned self] in controller.selectBasis(b)}
+            }
+        } else {label(caption,r(49,y,w-450,21),12,.medium,sub)}
         label(busy ? "…":exact(value),r(47,y+17,w-443,53),36,.medium,text,.left,true)
         let tabs=r(w-393,y+13,345,33)
         fill(tabs,wash,12)

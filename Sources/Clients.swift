@@ -6,7 +6,7 @@ final class Tail {
     private var offset:UInt64=0
     private var inode:UInt64=0
     private var partial=Data()
-    func scan(_ path:String, maxBytes:UInt64, consume:(String)->Void) {
+    func scan(_ path:String, maxBytes:UInt64, matching:Data?=nil, consume:(String)->Void) {
         guard let attr=try? fm.attributesOfItem(atPath:path),let size=attr[.size] as? UInt64,
               let ino=attr[.systemFileNumber] as? UInt64 else {return}
         if ino != inode || size<offset {offset=0; inode=ino; partial.removeAll()}
@@ -21,7 +21,7 @@ final class Tail {
             partial.append(block)
             var lo=partial.startIndex
             while let hi=partial[lo...].firstIndex(of:10) {
-                if !skip && hi-lo < 8192 {
+                if !skip && hi-lo < 8192 && (matching.map{partial[lo..<hi].range(of:$0) != nil} ?? true) {
                     let line=String(decoding:partial[lo..<hi],as:UTF8.self)
                     consume(line)
                 }
@@ -101,7 +101,11 @@ final class ClientLogs {
     private var conversations=[String:Job]()
     private(set) var watches=[String]()
     private(set) var events=[ResultEvent]()
-    private(set) var historySeed=[ResultEvent]()
+    private var historySeed=[ResultEvent]()
+    func takeHistory()->[ResultEvent] {
+        defer {historySeed.removeAll()}
+        return historySeed
+    }
     private var ready=false
     private func scan(_ path:String,limit:UInt64,handler:(String)->Void) {
         let tail=tails[path] ?? Tail()
@@ -139,15 +143,31 @@ final class ClientLogs {
             events.append(ResultEvent(job:j,end:.unknown,at:d))
         }
     }
-    func update(_ out: inout Snapshot) {
+    // Only on startup, recover reply times for the open quota interval.
+    // These older streams never feed the live task queue or notifications.
+    private func previousChats(_ files:[String],since:Date)->[ResultEvent] {
+        let marker=Data("[Stream] ".utf8)
+        var past=[ResultEvent]()
+        for name in files.sorted().dropLast().suffix(6) {
+            let path=gemDir+"/"+name
+            guard let attrs=try? fm.attributesOfItem(atPath:path),attrs[.type] as? FileAttributeType == .typeRegular,
+                  let stamp=attrs[.modificationDate] as? Date,stamp>since else {continue}
+            let stream=GeminiEvents()
+            Tail().scan(path,maxBytes:4*1024*1024,matching:marker){stream.consume($0)}
+            past+=stream.events.filter{$0.at>since}
+        }
+        return past
+    }
+    func update(_ out: inout Snapshot,chatSince:Date?=nil) {
         events.removeAll(keepingCapacity:true)
         watches=[gemDir,claudeFile,claudeDir]
         readClaude()
         out.claude=claudeQuota
         out.claudeSample=lastClaude
-        let latest=(try? fm.contentsOfDirectory(atPath:gemDir))?.filter{$0.hasPrefix("diagnostic") && $0.hasSuffix(".log")}.max()
-        if let file=latest {
-            scan(gemDir+"/"+file,limit:1024*1024){[gem] in gem.consume($0)}
+        let logs=(try? fm.contentsOfDirectory(atPath:gemDir))?.filter{$0.hasPrefix("diagnostic") && $0.hasSuffix(".log")} ?? []
+        if let file=logs.max() {
+            if !ready,let chatSince {historySeed=previousChats(logs,since:chatSince)}
+            scan(gemDir+"/"+file,limit:ready ? 1024*1024:4*1024*1024){[gem] in gem.consume($0)}
             out.geminiAvailable=true
         }
         gem.expire()
@@ -166,7 +186,7 @@ final class ClientLogs {
         conversations=conversations.filter{-($0.value.start.timeIntervalSinceNow)<7200}
         out.jobs+=gem.running+Array(conversations.values)
         tails=tails.filter{watches.contains($0.key)}
-        if !ready {historySeed=Array(events.suffix(32))}
+        if !ready {historySeed+=events}
         events.removeAll{ !ready || abs($0.at.timeIntervalSinceNow)>90 }
         ready=true
     }
@@ -183,6 +203,7 @@ final class Monitor {
     private var live:Quota?
     private var refreshing=false
     var callback:((Snapshot,[ResultEvent])->Void)?
+    var chatSince:Date?
     var history:(([ResultEvent])->Void)?
     var liveDone:((Bool)->Void)?
     func refresh() {q.async {self.readAll(force:true)}}
@@ -216,12 +237,12 @@ final class Monitor {
             if let x=live, x.date > out.codex?.date ?? .distantPast {out.codex=x}
             out.sqlAvailable=codex.available
             out.jobs=codex.current
-            clients.update(&out)
+            clients.update(&out,chatSince:chatSince)
             out.jobs.sort{$0.start<$1.start}
             let events=codex.events+clients.events
             watch(Set(codex.watches+clients.watches))
             if last==nil {
-                let previous=Array((codex.historySeed+clients.historySeed).sorted{$0.at>$1.at}.prefix(32))
+                let previous=codex.historySeed+clients.takeHistory()
                 DispatchQueue.main.async {self.history?(previous)}
             }
             if force || last != out || !events.isEmpty {

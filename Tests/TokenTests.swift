@@ -65,6 +65,8 @@ struct TokenTests {
         func series(_ span:TokenSpan)->TokenSeries {profile.series(span,agent:.openAI,now:ref,calendar:zoned)}
         check(series(.all).count(.openAI)==148 && series(.all).count(nil)==150 && series(.all).values.reduce(0,+)==148,
               "profile replaces local Codex only, deduplicating repeated dates")
+        let filtered=profile.series(.all,agent:.claude,now:ref,calendar:zoned)
+        check(filtered.count(nil)==150 && filtered.values.reduce(0,+)==2,"short agent history keeps the full sidebar total")
         check(series(.week).values==[0,0,0,0,0,10,8] && series(.month).count(.openAI)==48 && series(.year).count(.openAI)==48,
               "calendar labels survive DST and rolling range boundaries")
         check(series(.today).count(nil)==9 && profile.turns["T"]==7,"today and per-task counts stay local")
@@ -77,6 +79,7 @@ struct TokenTests {
         check(series(.all).count(.openAI)==0 && series(.all).shown==0 && series(.week).count(.openAI)==7,"real zero and local fallback for missing buckets")
         profile.account=AccountTokens(["dailyUsageBuckets":daily],calendar:zoned)
         check(series(.all).count(.openAI)==148,"daily records without lifetime summary")
+        check(profile.series(.all,agent:.claude,now:ref,calendar:zoned).count(nil)==150,"agent filter never truncates other daily records")
         profile.account=AccountTokens(["summary":["lifetimeTokens":true],"dailyUsageBuckets":[
             ["startDate":"2026-02-29","tokens":12],["startDate":"2026-03-08","tokens":-1]]])
         check(profile.account==nil && series(.all).count(.openAI)==7,"invalid profile does not hide local records")
@@ -89,18 +92,117 @@ struct TokenTests {
         try Data((start+count(t,17,17)).utf8).write(to:other)
         check(second.read().turns["A"]==17,"new sessions are discovered on refresh")
         check(million(nil)=="—" && million(14)=="<0.001M" && million(1_234_567)=="1.23M","M precision")
+        let brain=root.appendingPathComponent(".gemini/antigravity/brain")
+        func logs()->URL {brain.appendingPathComponent(UUID().uuidString+"/.system_generated/logs")}
+        let one=logs(),two=logs()
+        let main=one.appendingPathComponent("transcript.jsonl")
+        let full=one.appendingPathComponent("transcript_full.jsonl")
+        let chunk=one.appendingPathComponent("chunks/transcript/000.jsonl")
+        try fm.createDirectory(at:chunk.deletingLastPathComponent(),withIntermediateDirectories:true)
+        try fm.createDirectory(at:two,withIntermediateDirectories:true)
+        func step(_ i:Int,_ input:Int,_ model:String="gemini-test")->String {
+            #"{"step_index":\#(i),"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"\#(t)","model":"\#(model)","input_tokens":\#(input),"cache_read_tokens":30,"output_tokens":5}"#+"\n"
+        }
+        let rows=step(0,1)+step(0,5)+step(1,7)+step(2,30,"claude-test")+step(3,-1)
+        for f in [main,full,chunk] {try Data(rows.utf8).write(to:f)}
+        try Data(step(0,5).utf8).write(to:two.appendingPathComponent("transcript_full.jsonl"))
+        let a=second.read()
+        check(a.gravitySteps==3 && a.gravityTokens==122 && a.series(.today,now:now).count(.gemini)==172,
+              "Antigravity counts each Gemini conversation/step once, includes cache and preserves CLI")
+        check(a.gravityHistory.count==2 && a.gravityHistory.allSatisfy{$0.job.isGravity} &&
+              a.gravityHistory.compactMap{a.tokens(for:$0.job)}.sorted()==[40,82],
+              "Antigravity calls share their own task only")
+        let handle=try FileHandle(forWritingTo:main)
+        try handle.seekToEnd()
+        try handle.write(contentsOf:Data((step(1,7)+step(2,6)+step(3,8).dropLast()).utf8))
+        try handle.close()
+        let appended=second.read(full:false)
+        check(appended.gravitySteps==4 && appended.gravityTokens==163,"replayed and unfinished steps do not inflate totals")
+        let user = #"{"step_index":1,"type":"USER_INPUT","created_at":"\#(t)"}"#+"\n"
+        try Data((step(0,5)+user+step(2,7)+step(2,6)).utf8).write(to:main)
+        let split=second.read()
+        check(split.gravityHistory.compactMap{split.tokens(for:$0.job)}.sorted()==[40,40,41] &&
+              split.gravityTokens==121,"Antigravity splits user turns and replaces edited steps")
+        try fm.removeItem(at:main)
+        check(second.read().gravityTokens==122,"switch to full transcript without retaining old counts")
+        try fm.removeItem(at:one)
+        check(second.read().gravityTokens==40,"deleted conversation evicts its buckets")
+        let current=cal.startOfDay(for:Date()).addingTimeInterval(9*3600)
+        let reset=current.addingTimeInterval(3*86400)
+        func reading(_ used:Int,_ offset:Double=0,_ end:Date?=nil)->Quota {
+            Quota(primary:WindowLimit(left:1,reset:reset,minutes:300),
+                  week:WindowLimit(left:100-used,reset:end ?? reset,minutes:10080),
+                  date:current.addingTimeInterval(offset))
+        }
+        func reply(_ seconds:Double)->ResultEvent {
+            let at=current.addingTimeInterval(seconds)
+            let j=Job(id:"gem-\(seconds)",agent:.gemini,title:"",start:at)
+            return ResultEvent(job:j,end:.done,at:at.addingTimeInterval(2))
+        }
+        let old=reply(-86400),new=reply(-100),later=reply(30)
+        var ledger=GeminiLedger()
+        func record(_ q:Quota?,_ jobs:[ResultEvent]=[])->Bool {
+            ledger.record(q,basis:.pro,finished:jobs)
+        }
+        var invalid=reading(99)
+        invalid.week=nil
+        check(!record(nil) && !record(invalid) && !record(reading(90,0,.distantPast)),
+              "missing, expired and five-hour readings do not add chat usage")
+        let ag=Job(id:"ag:separate",agent:.gemini,title:"",start:new.job.start)
+        let separate=ResultEvent(job:ag,end:.done,at:new.at)
+        check(record(reading(2),[old,new,new,separate,later]),"first weekly share attributed to matching chats")
+        var merged=TokenBook(hours:[.gemini:[Int(cal.dateInterval(of:.hour,for:current)!.start.timeIntervalSince1970):119]],turns:[ag.id:119])
+        merged.chat=ledger.totals(.pro)
+        check(merged.tokens(for:ag)==119 && merged.tokens(for:new.job)==2_580_000 && merged.tokens(for:later.job)==nil,
+              "same-time chat and Antigravity tasks keep distinct amounts")
+        for span in TokenSpan.allCases {
+            let chart=merged.series(span,agent:.gemini,now:current)
+            let expected=(span == .today ? 2_580_000:5_160_000)+119
+            check(chart.count(.gemini)==expected && chart.count(nil)==expected && chart.values.reduce(0,+)==expected,
+                  "combined Gemini total, sidebar and chart agree for \(span)")
+        }
+        let stored=try PropertyListEncoder().encode(ledger)
+        ledger=try PropertyListDecoder().decode(GeminiLedger.self,from:stored)
+        check(!record(reading(2,5)) && !record(reading(1,10)) && !record(reading(3,-1)) &&
+              !record(reading(4,5,reset.addingTimeInterval(7200))) && ledger.totals(.pro)==merged.chat,
+              "restart, replay, stale and overlapping weekly readings are idempotent")
+        check(GeminiBasis.allCases.map{ledger.totals($0).hours.values.reduce(0,+)}==[5_160_000,25_820_000,103_280_000],
+              "weekly bases only change the ordinary chat share")
+        check(record(reading(3,60,reset.addingTimeInterval(-30)),[old,new,later]) &&
+              ledger.totals(.pro).turns[later.job.start]==2_580_000,
+              "minute rounding in a reset does not replay a week")
+        let next=reset.addingTimeInterval(7*86400)
+        check(record(reading(0,3*86400+1,next)) && ledger.totals(.ultra5).hours.values.reduce(0,+)==7_740_000,
+              "weekly reset freezes prior weeks at the selected tier")
+        check(record(reading(100,3*86400+180,next)) && ledger.totals(.ultra20).hours.values.reduce(0,+)==5_164_000_000+7_740_000,
+              "new week without chat timestamps retains full 64-bit total once")
+        var plateau=GeminiLedger()
+        check(plateau.record(reading(2),basis:.pro,finished:[old,new]) &&
+              plateau.record(reading(2,60),basis:.pro,finished:[later]) &&
+              !plateau.record(reading(2,90),basis:.pro,finished:[later]) &&
+              plateau.totals(.pro).turns[later.job.start]==1_720_000 &&
+              plateau.totals(.pro).hours.values.reduce(0,+)==5_160_000,
+              "a completed reply can share an unchanged percentage without inflating totals")
+        var parallel=GeminiLedger()
+        let batch=(1...7).map{reply(-Double($0*5))}
+        check(parallel.record(reading(1),basis:.pro,finished:batch) &&
+              parallel.totals(.pro).turns.values.reduce(0,+)==2_580_000,
+              "seven simultaneous replies share one point without rounding drift")
         if CommandLine.arguments.contains("--local") {
             let helper=URL(fileURLWithPath:fm.currentDirectoryPath+"/Sources/Archive.cjs")
             let local=TokenIndex(cache:cache,helper:helper)
             let start=Date()
             let book=local.read()
             print("indexed",local.scanned,"files in",-start.timeIntervalSinceNow,"seconds",book.turns.count,"tasks")
+            print("Antigravity",book.gravitySteps,"steps",book.gravityTokens,"tokens",book.gravityHistory.count,"recent tasks")
+            check(book.gravityHistory.allSatisfy{book.tokens(for:$0.job) != nil},"local Antigravity rows have matching token counts")
             print("recorded",book.series(.all).count(nil) ?? -1,"today",book.series(.today).count(nil) ?? -1)
             check(book.series(.all).count(.openAI) != nil && !book.incomplete,"real archives and plain files")
             let fresh=TokenIndex(cache:cache,helper:helper)
             let baseline=Date()
             let warm=fresh.read()
             print("warm",-baseline.timeIntervalSinceNow,"seconds, rescans",fresh.scanned)
+            check(warm.gravitySteps==book.gravitySteps && warm.gravityTokens==book.gravityTokens && warm.gravityHistory==book.gravityHistory,"Antigravity cache round trip")
             check(warm.series(.all).count(nil) ?? 0 >= book.series(.all).count(nil) ?? 0,"live warm load")
         }
     }

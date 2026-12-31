@@ -56,7 +56,20 @@ bash build.sh
 
 - 「全部」优先显示 `summary.lifetimeTokens`。图表和其他历史时段使用 `dailyUsageBuckets`，按返回的日历日期分组。末尾没有上报的日期不画成零。分日合计与累计不一致时保留累计并提示图表不完整。
 - 本机索引负责今天和单个任务。账户接口不可用时，历史页显示本机记录。每个时段只选一种 Codex 数据源，避免同一会话被计算两次。
-- Gemini 和 Claude 仅使用明确的 Token 计数。Claude 桌面额度记录更新时自动识别有效窗口，空样本会清除先前的额度。缺少数据时不参与合计。
+- Claude 只汇总本机日志中明确的 Token 计数。桌面额度记录更新时自动识别有效窗口，空样本会清除先前的额度。
+
+### Antigravity 计数
+
+索引定位到 `~/.gemini/antigravity/brain/<会话 UUID>/.system_generated/logs/`。每个会话只读取 `transcript.jsonl`，主文件缺失或为空时改读 `transcript_full.jsonl`。不遍历 `chunks` 分片和项目文件。
+
+只统计 Gemini 模型的调用记录，额度数据单独从 Gemini 应用读取。会话内相同 `step_index` 取最后一次有效计数，分别累加输入、缓存读取、输出。失败步骤如有实际用量也纳入。按最近的前置 USER_INPUT 分组。没有用户输入的系统会话合为一项。只重读发生变化的文件，复用原有本机索引缓存，不额外保存对话文本或启动定时器。
+
+### Gemini 普通聊天
+
+- 使用有效七天窗口的已用百分点，忽略五小时窗口。首次启动时，除当前日志外，最多回读六份相关诊断日志的末尾，各限 4 MiB。只取任务时间，历史任务不会触发通知。
+- GeminiLedger 按周重置时间和采样时间拒绝重复读数、过期数据和重叠窗口。同一次增量按聊天开始时间去重后均分，整数余数按时间顺序分配。百分比相同时，只有新增的完成记录会参与最近一笔的分摊。
+- geminiTokenLedger 在本机偏好设置中保存数值和时间。geminiWeeklyBasis 默认为 Pro。切换基准时重算当前周，进入下个周期时保留往期小时合计和最近的任务计数。没有额外轮询。
+- TokenBook.series 合并普通聊天、Antigravity 和 Gemini CLI 的小时计数。单条聊天按时间匹配，Antigravity 单独按会话及输入步骤匹配，两条路径不会相加。
 
 ## Chrome 扩展与本机通信
 

@@ -53,6 +53,19 @@ func hm(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour,.minute], from:d)
     return String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)
 }
+// Configurable Gemini Apps reference amounts, not provider-reported limits.
+enum GeminiBasis:String,CaseIterable {
+    case pro="Pro",ultra5="Ultra 5×",ultra20="Ultra 20×"
+    var weekly:Int {
+        switch self {
+        case .pro:return 258_000_000
+        case .ultra5:return 1_291_000_000
+        case .ultra20:return 5_164_000_000
+        }
+    }
+    func tokens(_ percent:Int)->Int {weekly/100*percent}
+}
+
 struct WindowLimit: Equatable {
     let left: Int
     let reset: Date
@@ -84,8 +97,10 @@ struct Quota: Equatable {
     var second: WindowLimit? {week?.fresh == true ? week : nil}
     static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false) -> Quota? {
         if !claude && ((raw["limitId"] ?? raw["limit_id"]) as? String)?.lowercased() != "codex" {return nil}
-        let p = WindowLimit(raw[claude ? "five_hour":"primary"], minutes:300)
-        let w = WindowLimit(raw[claude ? "seven_day":"secondary"], minutes:10080)
+        var p = WindowLimit(raw[claude ? "five_hour":"primary"], minutes:300)
+        var w = WindowLimit(raw[claude ? "seven_day":"secondary"], minutes:10080)
+        // Some Codex plans expose just one seven-day limit as "primary".
+        if !claude,p?.minutes==10080,w==nil {w=p;p=nil}
         guard p != nil || w != nil else {return nil}
         return Quota(primary:p,week:w,date:date,plan:((raw["planType"] ?? raw["plan_type"]) as? String)?.capitalized, live:live)
     }
@@ -97,10 +112,11 @@ struct Job: Equatable {
     let start: Date
     var isCodex = false
     var uncertain = false
-    var app: String { isCodex ? "Codex" : agent.rawValue }
+    var isGravity:Bool {agent == .gemini && id.hasPrefix("ag:")}
+    var app: String {isGravity ? "Antigravity" : isCodex ? "Codex" : agent.rawValue}
     var displayTitle:String {
         if !title.isEmpty && !defaults.bool(forKey:"private") {return title}
-        let kind = isCodex ? tr("任务","task"):tr("回复","reply")
+        let kind = isCodex || isGravity ? tr("任务","task"):tr("回复","reply")
         return app+" "+kind+"  ·  "+hm(start)
     }
 }

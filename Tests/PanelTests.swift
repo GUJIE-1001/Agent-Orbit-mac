@@ -152,6 +152,42 @@ extension Controller {
         shot("08-Overview")
         click(366,top+205)
         check(page == .tokens && filter == .gemini && span == .today,"today row opens agent chart")
+        let measured=book.series(.today).count(.gemini)!
+        let sumBefore=book.series(.today).count(nil)!
+        let ordinary=Job(id:"gem-123",agent:.gemini,title:"",start:now)
+        let gravity=Job(id:"ag:123",agent:.gemini,title:"",start:now)
+        let backup=recent
+        let live=data.jobs
+        data.jobs=[]
+        book.turns[gravity.id]=measured
+        data.gemini=q(72,88,3)
+        data.gemini?.date=now
+        selectBasis(.pro)
+        seed([ordinary,gravity].map{ResultEvent(job:$0,end:.done,at:now)})
+        shot("18-Gemini")
+        check(canvas.chart?.series.count(.gemini)==measured+30_960_000 &&
+              canvas.chart?.series.count(nil)==sumBefore+30_960_000,"Gemini chat and Antigravity share one chart and total")
+        check(tokens(for:ordinary)==30_960_000 && tokens(for:gravity)==measured,"Gemini task sources stay separate")
+        show(.tasks)
+        shot("19-Chat")
+        show(.tokens)
+        click(204,top+28)
+        check(basis == .ultra5 && tokens(for:ordinary)==154_920_000 && tokens(for:gravity)==measured,"Ultra 5x selector")
+        click(279,top+28)
+        shot("21-Ultra")
+        check(basis == .ultra20 && canvas.chart?.series.count(.gemini)==measured+619_680_000,"Ultra 20x selector")
+        click(136,top+28)
+        check(basis == .pro,"Pro selector")
+        let geminiHours=book.hours.removeValue(forKey:.gemini)
+        show(.desk)
+        canvas.updateLayer()
+        click(366,top+205)
+        canvas.updateLayer()
+        check(page == .tokens && span == .today && canvas.chart?.series.count(.gemini)==30_960_000,
+              "overview opens a normal daily chart with only chat data")
+        book.hours[.gemini]=geminiHours
+        recent=backup
+        data.jobs=live
         selectAgent(.claude)
         shot("09-NoData")
         data.claude=q(86,65,2)
@@ -188,9 +224,21 @@ extension Controller {
         if args.contains("--local") {
             let c=CodexReader()
             data.codex=c.update()
-            ClientLogs().update(&data)
-            data.gemini=GeminiUsage.cached()
+            let logs=ClientLogs()
+            logs.update(&data,chatSince:Date().addingTimeInterval(-7*86400))
+            // The verification app has its own defaults. Read only the installed meter.
+            data.gemini=UserDefaults(suiteName:"local.clearlove.AgentIsland").flatMap{GeminiUsage.cached(from:$0)}
             book=TokenIndex(cache:nil).read()
+            chat=GeminiLedger()
+            let measured=book.series(.all).count(.gemini) ?? 0
+            seed(c.historySeed+logs.takeHistory())
+            let extra=book.chat.hours.values.reduce(0,+)
+            print("Gemini",measured,"local +",extra,"chat =",book.series(.all).count(.gemini) ?? 0,
+                  "today",book.series(.today).count(.gemini) ?? 0,"chats",book.chat.turns.count)
+            check(book.series(.all).count(.gemini) ?? 0 == measured+extra,"all recorded and converted usage added once")
+            if let week=data.gemini?.second {
+                check(extra==basis.tokens(100-week.left),"chat sum matches the weekly reading")
+            }
             check(!book.incomplete && book.series(.all).count(nil) != nil,"archive helper in bundle")
             print("local task matches",c.historySeed.filter{book.turns[$0.job.id] != nil}.count,"of",c.historySeed.count)
             show(.desk)
@@ -198,6 +246,23 @@ extension Controller {
             show(.tokens)
             selectAgent(nil);selectSpan(.all)
             shot("13-本机历史")
+            if book.gravitySteps>0 {
+                let combined=book.series(.all).count(nil)
+                selectAgent(.gemini)
+                shot("17-Antigravity")
+                check(canvas.chart?.series.count(nil)==combined,"short Gemini history leaves the sidebar total intact")
+                let chart=canvas.chart?.series
+                check(chart?.values.reduce(0,+)==chart?.count(.gemini) && (chart?.count(.gemini) ?? 0)>=book.gravityTokens,
+                      "Gemini chart matches chat, Antigravity and CLI usage")
+                selectSpan(.today)
+                shot("20-普通聊天")
+                check(canvas.chart?.series.count(.gemini)==book.series(.today).count(.gemini),"daily chart follows overview")
+                show(.tasks)
+                shot("22-本机任务")
+                show(.tokens)
+                selectAgent(nil)
+                selectSpan(.all)
+            }
             if args.contains("--live") {
                 let local=book.series(.today).count(.openAI)
                 accountDue = .distantPast

@@ -14,6 +14,11 @@ final class Controller:NSObject,NSApplicationDelegate {
     private(set) var indexed=false
     private(set) var span:TokenSpan = .week
     private(set) var filter:Agent?
+    private var chat=GeminiLedger()
+    private var replies=[ResultEvent]()
+    private var seeded=false
+    private let ledgerKey="geminiTokenLedger"
+    private(set) var basis=GeminiBasis(rawValue:defaults.string(forKey:"geminiWeeklyBasis") ?? "") ?? .pro
     private var back:Page = .desk
     private let monitor=Monitor()
     private let windows=WindowTracker()
@@ -69,10 +74,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             NSApp.terminate(nil);return
         }
         window.prepare(canvas)
-        monitor.history={ [weak self] previous in
-            self?.recent=previous
-            if self?.page == .tasks {self?.redraw()}
-        }
+        monitor.history={ [weak self] previous in self?.seed(previous) }
         monitor.callback={ [weak self] snap,events in self?.receive(snap,events) }
         monitor.liveDone={ [weak self] _ in
             guard let self=self else {return}
@@ -87,6 +89,14 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.configureTimers()
         }
         data.gemini=GeminiUsage.cached()
+        if !testing {
+            if let stored=defaults.data(forKey:ledgerKey),
+               let prior=try? PropertyListDecoder().decode(GeminiLedger.self,from:stored) {
+                chat=prior
+                book.chat=chat.totals(basis)
+            }
+            monitor.chatSince=max(chat.last ?? .distantPast,Date().addingTimeInterval(-7*86400))
+        }
         // Retain a known weekly boundary across restarts. A different default
         // Google account in Chrome must not silently replace the desktop meter.
         nativeGemini=data.gemini
@@ -101,6 +111,7 @@ final class Controller:NSObject,NSApplicationDelegate {
                 let old=self.data
                 self.data.gemini=q
                 GeminiUsage.cache(q)
+                self.recordChats()
                 self.checkQuota(old)
             } else if err == .offline && reason == .manual && self.hasUsageWindow && self.visible.enabled {
                 self.nativeRefresh()
@@ -128,6 +139,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             }
             self.data.gemini=reading
             GeminiUsage.cache(reading)
+            self.recordChats()
             self.checkQuota(old)
             if self.page == .desk || (self.page == .mini && self.focus == .gemini) {self.redraw()}
         }
@@ -348,7 +360,29 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     func selectSpan(_ s:TokenSpan){span=s;loadAccount();redraw()}
     func selectAgent(_ a:Agent?){filter=a;redraw()}
-    func tokens(for job:Job)->Int? {book.turns[job.id]}
+    func selectBasis(_ value:GeminiBasis){
+        guard value != basis else {return}
+        basis=value
+        if !testing {defaults.set(value.rawValue,forKey:"geminiWeeklyBasis")}
+        book.chat=chat.totals(value)
+        redraw()
+    }
+    private func seed(_ previous:[ResultEvent]) {
+        let after=chat.last ?? .distantPast
+        replies=previous.filter{$0.at>after && $0.job.agent == .gemini && !$0.job.isGravity}
+        recent=Array((previous+book.gravityHistory).sorted{$0.at>$1.at}.prefix(32))
+        seeded=true
+        recordChats()
+        if page == .tasks {redraw()}
+    }
+    private func recordChats() {
+        guard seeded,chat.record(data.gemini,basis:basis,finished:replies,running:data.jobs) else {return}
+        book.chat=chat.totals(basis)
+        if let date=chat.last {replies.removeAll{$0.at<=date}}
+        if !testing,let saved=try? PropertyListEncoder().encode(chat) {defaults.set(saved,forKey:ledgerKey)}
+        if page == .tokens || page == .tasks || page == .banner {canvas.updateTokens()}
+    }
+    func tokens(for job:Job)->Int? {book.tokens(for:job)}
     func open(_ a:Agent) {
         show(.mini)
         if !testing {a.openApp()}
@@ -393,6 +427,12 @@ final class Controller:NSObject,NSApplicationDelegate {
             DispatchQueue.main.async {
                 var merged=value
                 merged.account=self.book.account
+                merged.chat=self.book.chat
+                let tasksChanged=self.book.gravityHistory != merged.gravityHistory
+                if tasksChanged {
+                    let others=self.recent.filter{!$0.job.isGravity}
+                    self.recent=Array((others+merged.gravityHistory).sorted{$0.at>$1.at}.prefix(32))
+                }
                 let unchangedHistory=self.indexed && self.page == .tokens && self.span != .today &&
                     self.book.account?.latest != nil && self.book.incomplete==merged.incomplete &&
                     self.book.hours[.gemini]==merged.hours[.gemini] && self.book.hours[.claude]==merged.hours[.claude]
@@ -400,7 +440,8 @@ final class Controller:NSObject,NSApplicationDelegate {
                 self.book=merged
                 self.indexed=true
                 self.indexing=false
-                if changed {self.canvas.updateTokens()}
+                if tasksChanged && self.page == .tasks {self.redraw()}
+                else if changed {self.canvas.updateTokens()}
                 if self.pendingScan {self.pendingScan=false;self.loadTokens()}
             }
         }
@@ -435,7 +476,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             handle(events)
             if !first || (state.codex.map{abs($0.date.timeIntervalSinceNow)<300} ?? false) {checkQuota(previous)}
             let old = -(state.codex?.date ?? .distantPast).timeIntervalSinceNow > 900
-            let reset = state.codex?.primary?.fresh == false
+            let reset = (state.codex?.primary ?? state.codex?.week)?.fresh == false
             if !loading && -lastAuto.timeIntervalSinceNow > 1800 &&
                 ((first && (old || reset)) || (reset && (foreground == .openAI || page == .desk))) {
                 reload()
@@ -471,6 +512,10 @@ final class Controller:NSObject,NSApplicationDelegate {
         dispatched=dispatched.filter{-$0.value.timeIntervalSinceNow<1800}
         for e in entries where dispatched[e.job.id]==nil {
             dispatched[e.job.id]=Date()
+            if e.job.agent == .gemini && !e.job.isGravity {
+                replies.append(e)
+                if replies.count>512 {replies.removeFirst(replies.count-512)}
+            }
             recent.removeAll{$0.job.id==e.job.id}
             recent.insert(e,at:0)
             if recent.count>32 {recent.removeLast()}
