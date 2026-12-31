@@ -7,15 +7,16 @@ extension Controller {
             fflush(stdout)
             if !test {exit(2)}
         }
-        func shot(_ name:String) {
+        func shot(_ name:String,_ source:NSView?=nil) {
             // Capture the real layer tree, including scrollers and dynamic overlays.
-            if !window.isVisible {window.orderFrontRegardless()}
-            canvas.needsDisplay=true
-            canvas.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            guard let layer=canvas.layer else {exit(3)}
+            let view=source ?? canvas
+            if source==nil && !window.isVisible {window.orderFrontRegardless()}
+            view.needsDisplay=true
+            view.layoutSubtreeIfNeeded()
+            view.window?.displayIfNeeded()
+            guard let layer=view.layer else {exit(3)}
             let scale=layer.contentsScale
-            let w=Int(canvas.w*scale),h=Int(canvas.h*scale)
+            let w=Int(view.bounds.width*scale),h=Int(view.bounds.height*scale)
             guard let pixels=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,
                 samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
                 let context=NSGraphicsContext(bitmapImageRep:pixels)?.cgContext else {exit(3)}
@@ -32,7 +33,7 @@ extension Controller {
                 let ink=(x..<x+220).contains{(pixels.colorAt(x:$0,y:y)?.redComponent ?? 0)>0.75}
                 check(ink,"task text is visible on the first frame")
             }
-            print(name,canvas.bounds.size)
+            print(name,view.bounds.size)
         }
         func click(_ x:CGFloat,_ y:CGFloat) {
             let at=canvas.convert(CGPoint(x:x,y:y),to:nil)
@@ -296,10 +297,63 @@ extension Controller {
         check(page == .mini,"low quota is informational only")
         data.jobs=[];exposed=nil;foreground=nil
         updateJobs()
-        check(!showPanel && !window.isVisible,"no hit surface with no clients")
+        check(!showPanel && !window.isVisible,"idle hides the normal panel")
+        let camera=NSRect(x:400,y:500,width:221,height:38)
+        let idle=idleNotch ?? IdleNotch(camera:camera){[weak self] in self?.show(.desk)}
+        idleNotch=idle
+        func animations(_ layer:CALayer?)->Int {
+            guard let layer else {return 0}
+            return (layer.animationKeys()?.count ?? 0)+(layer.sublayers ?? []).reduce(0){$0+animations($1)}
+        }
+        check(idle.camera.contains(idle.frame) && idle.body==nil,"idle tracking stays behind camera with no graphics")
+        let outsidePoint=NSPoint(x:idle.camera.midX,y:idle.camera.minY-92)
+        idle.update(outsidePoint)
+        check(!idle.hovering && idle.body==nil,"approaching from below does not wake the notch")
+        idle.enter(Agent.allCases,animate:true)
+        let icons=idle.body?.sublayers?.suffix(3) ?? []
+        check(idle.hovering && icons.count==3 && icons.allSatisfy{$0.contents != nil && $0.animation(forKey:"position")?.duration==9.6},
+              "three upright logos follow a 9.6 second orbit")
+        check(idle.body?.sublayers?.first?.contents != nil,"packaged disk texture loaded")
+        check(icons.allSatisfy { icon in
+            guard let a=icon.animation(forKey:"position") as? CAKeyframeAnimation,let points=a.values as? [NSValue],
+                  let size=icon.animation(forKey:"transform.scale") as? CAKeyframeAnimation,
+                  let scales=size.values as? [Double],points.count==97,scales.count==points.count else {return false}
+            return zip(points,scales).allSatisfy{ point,scale in
+                let p=point.pointValue,r=icon.bounds.width*scale/2
+                return p.y-r>=2 && p.y+r<=idle.expanded.height-idle.camera.height-2 &&
+                       p.x-r>=17 && p.x+r<=idle.expanded.width-17
+            }
+        },"every satellite clears the physical camera and panel edges")
+        shot("34-Orbit",idle.contentView)
+        idle.update(NSPoint(x:idle.camera.midX,y:idle.camera.minY-44))
+        check(idle.hovering,"pointer can move down from camera into the orbit")
+        idle.update(outsidePoint)
+        check(!idle.hovering && idle.body==nil && animations(idle.contentView?.layer)==0 &&
+              icons.allSatisfy{animations($0)==0},"leaving releases all animated layers")
+        for _ in 0..<20 {
+            idle.enter([.gemini],animate:true)
+            idle.leave()
+        }
+        check(idle.body==nil && idle.camera.contains(idle.frame),"rapid crossings leave only a camera-sized sensor")
+        idle.enter([.openAI,.claude],animate:false)
+        check(animations(idle.body)==0 && idle.body?.sublayers?.count==4,"reduced motion is static with just the available clients")
+        if let event=NSEvent.mouseEvent(with:.leftMouseDown,location:.zero,modifierFlags:[],timestamp:0,windowNumber:idle.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1) {
+            idle.sendEvent(event)
+        }
+        check(page == .desk && idleNotch==nil && idle.body==nil,"click opens dashboard and stops orbit")
+        show(.mini)
+        idleNotch?.enter(Agent.allCases,animate:true)
+        let beforeJob=idleNotch
         let item=Job(id:"new",agent:.claude,title:"",start:now)
         secondary=[item];updateJobs()
         check(showPanel && focus == item.agent,"background job wakes notch")
+        check(idleNotch==nil && beforeJob?.body==nil,"background task replaces hover without an animation leak")
+        secondary=[];updateJobs()
+        let beforeFocus=idleNotch
+        beforeFocus?.enter(Agent.allCases,animate:true)
+        exposed = .gemini;resetFocus()
+        check(idleNotch==nil && beforeFocus?.body==nil && focus == .gemini,"visible client immediately takes priority over orbit")
+        secondary=[item]
         foreground = .openAI;exposed = .openAI;resetFocus()
         check(focus == .openAI,"foreground client takes priority")
         let event=ResultEvent(job:item,end:.done,at:now)

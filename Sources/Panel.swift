@@ -9,8 +9,8 @@ enum Page {
 
     // The top edge flows out into the menu bar. Keep identical path segments in
     // both states so Core Animation can interpolate the two contours directly.
-    func outline(_ size:CGSize)->CGPath {
-        let w=size.width,h=size.height,s=shoulder,r=min(corner,h-s)
+    func outline(_ size:CGSize,shoulder:CGFloat?=nil,corner:CGFloat?=nil)->CGPath {
+        let w=size.width,h=size.height,s=shoulder ?? self.shoulder,r=min(corner ?? self.corner,h-s)
         let path=CGMutablePath()
         path.move(to:.zero)
         path.addCurve(to:CGPoint(x:s,y:s),control1:CGPoint(x:s*0.61,y:0),control2:CGPoint(x:s,y:s*0.39))
@@ -90,7 +90,12 @@ final class TopPanel:NSPanel {
         effect=view
     }
 
-    func withdraw(_ canvas:IslandView) {
+    func withdraw(_ canvas:IslandView,to camera:NSRect?=nil) {
+        if let camera,isVisible,current?.expanded==true,!closing,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            display(canvas,page:.mini,at:camera,testing:false,hideAfter:true)
+            return
+        }
         serial+=1
         closing=false
         current=nil
@@ -101,10 +106,11 @@ final class TopPanel:NSPanel {
         if frame.height>canvas.top {setContentSize(NSSize(width:1,height:1))}
     }
 
-    func display(_ canvas:IslandView,page:Page,at desired:NSRect,testing:Bool) {
+    func display(_ canvas:IslandView,page:Page,at desired:NSRect,testing:Bool,fromOrbit:NSRect?=nil,hideAfter:Bool=false) {
         serial+=1
-        let revision=serial,oldSize=frame.size,old=current
-        let animated = !testing && isVisible && !closing && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let revision=serial,oldSize=fromOrbit?.size ?? frame.size,old=fromOrbit == nil ? current:.mini
+        let animated = !testing && ((isVisible && !closing) || fromOrbit != nil) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if !testing {ignoresMouseEvents=hideAfter}
         closing=false
         holder.layer?.mask=nil
         current=page
@@ -134,15 +140,16 @@ final class TopPanel:NSPanel {
         if growing {applyFrame()}
         closing=shrinking
         let box=holder.bounds.size
-        func path(_ state:Page,_ size:CGSize)->CGPath {
+        func path(_ state:Page,_ size:CGSize,orbit:Bool=false)->CGPath {
             var t=CGAffineTransform(a:1,b:0,c:0,d:-1,tx:(box.width-size.width)/2,ty:box.height)
-            return state.outline(size).copy(using:&t)!
+            let shape=orbit ? state.outline(size,shoulder:17,corner:30):state.outline(size)
+            return shape.copy(using:&t)!
         }
         let anim=CABasicAnimation(keyPath:"path")
         let mask=CAShapeLayer()
         mask.frame=holder.bounds
         mask.path=path(page,desired.size)
-        anim.fromValue=path(old,oldSize)
+        anim.fromValue=path(old,oldSize,orbit:fromOrbit != nil)
         anim.toValue=mask.path
         anim.duration=growing ? 0.32:0.22
         anim.timingFunction=growing ? CAMediaTimingFunction(controlPoints:0.19,0.86,0.28,1) :
@@ -153,7 +160,8 @@ final class TopPanel:NSPanel {
             guard let self,let canvas,self.serial==revision else {return}
             self.closing=false
             self.holder.layer?.mask=nil
-            if shrinking {
+            if hideAfter {self.withdraw(canvas)}
+            else if shrinking {
                 self.display(canvas,page:page,at:desired,testing:testing)
                 canvas.displayIfNeeded()
             }

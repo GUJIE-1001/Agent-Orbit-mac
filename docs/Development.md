@@ -1,4 +1,4 @@
-[← 返回 Agent Island](../README.md)
+[← 返回 Agent Orbit](../README.md)
 
 # 构建与测试
 
@@ -18,6 +18,7 @@
 | [Sources/Antigravity.swift](../Sources/Antigravity.swift) | 按需查询独立的 Gemini 模型额度 |
 | [Sources/ChromeUsage.swift](../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../Sources/UsageSchedule.swift) | 本机通信、用量校验与查询调度 |
 | [Browser/](../Browser/) | Chrome Manifest V3 扩展、C 通信程序和安装脚本 |
+| [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitArt.swift](../OrbitArt.swift) | 实体刘海悬停、图标轨道与构建时生成的光环底图 |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | 应用图标生成和客户端图标许可 |
 | [Tests/](../Tests/) | Swift、JavaScript、Python 测试 |
 | [docs/images/](images/) | 1.3 版示例图存档 |
@@ -30,13 +31,20 @@
 bash test.sh
 bash verify.sh
 bash verify.sh --profile
+bash verify.sh --profile --orbit
 bash build.sh
 ```
 
 - `bash test.sh` 检查额度窗口、日期跨年、任务取消、结束去重、窗口遮挡、Token 去重和增量读取。基础测试使用模拟记录。
 - `bash verify.sh` 在 macOS 图形会话中运行，检查面板点击、任务滚动、语言切换、图表与动画。检查图来自实际图层，保存在 `build/verification/`。模糊背景由窗口合成器提供，透明 PNG 不包含桌面。
 - `bash verify.sh --profile` 启动独立的优化构建，使用 1 个模拟进行中任务、32 个最近任务和 180 天数据。先切换十次内存明细，再循环三次概览、任务、图表和收起，最后等待资源释放。测试不会向客户端发送消息。
-- `bash build.sh` 输出 `build/Agent-Island.zip`。编译缓存、检查图和生成物保存在 Git 忽略的 `build/` 下，临时构建目录在退出时清理。应用采用本地临时签名，未经 Apple 公证。更换构建后请检查系统辅助功能授权。
+- `bash build.sh` 输出 `build/Agent-Orbit.zip`。编译缓存、检查图和生成物保存在 Git 忽略的 `build/` 下，临时构建目录在退出时清理。应用采用本地临时签名，未经 Apple 公证。更换构建后请检查系统辅助功能授权。
+
+### 待机悬停
+
+只在带实体刘海的屏幕上启用。没有任务和可见客户端时，工作台退出屏幕，鼠标感应区缩到摄像头遮挡范围内。系统跟踪鼠标进出，无需轮询位置或新增辅助功能授权。鼠标悬停时才加载光环底图并启动 Core Animation，图标每 9.6 秒转一圈。鼠标离开时立即移除轨道与图标，空的黑色外框在 0.22 秒内收回。点击、出现任务或客户端窗口时，直接释放待机图层。系统开启「减弱动态效果」时不旋转。
+
+`bash verify.sh --profile --orbit` 在屏幕外比较待机、持续悬停 5 秒、再次隐藏 5 秒及连续 12 次快速进出的开销。测量只覆盖测试进程，不包含窗口服务器和 GPU。应用继续使用原有的 bundle ID、偏好设置、用量缓存、Chrome 扩展身份及通信目录，升级时无需重建账本。
 
 ### 如何比较资源占用
 

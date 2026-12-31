@@ -51,6 +51,38 @@ extension Controller {
             DispatchQueue.main.asyncAfter(deadline:.now()+t,execute:block)
         }
         sample("launch")
+        if args.contains("--orbit") {
+            let notch=IdleNotch(camera:NSRect(x:center,y:490,width:221,height:38)){}
+            notch.ignoresMouseEvents=true
+            notch.arm()
+            later(0.7) {
+                sample("idle")
+                notch.enter(Agent.allCases,animate:true)
+            }
+            later(1.6) {sample("hover")}
+            later(6.6) {
+                sample("hover 5s")
+                notch.leave()
+                precondition(notch.body?.sublayers?.isEmpty ?? true)
+            }
+            later(7.5) {
+                precondition(!notch.hovering && notch.body==nil && notch.camera.contains(notch.frame))
+                sample("returned")
+            }
+            later(12.5) {sample("hidden 5s")}
+            for i in 0..<12 {
+                let t=12.7+Double(i)*0.46
+                later(t) {notch.enter(Agent.allCases,animate:true)}
+                later(t+0.12) {notch.leave()}
+            }
+            later(19) {
+                precondition(notch.body==nil && notch.camera.contains(notch.frame))
+                sample("after 12 crossings")
+                notch.disarm()
+                exit(0)
+            }
+            return
+        }
         display(.mini)
         later(0.55) {sample("compact");display(.desk)}
         later(1.15) {sample("expanded")}

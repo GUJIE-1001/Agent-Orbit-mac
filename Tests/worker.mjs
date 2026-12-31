@@ -24,7 +24,7 @@ globalThis.chrome={
         ports.push(port);return port;
     }},
     alarms:{onAlarm:events(),create(...args){alarms.push(args)}},
-    action:{onClicked:events(),async setTitle({title}){assert.ok(title.startsWith("Agent Island"))}}
+    action:{onClicked:events(),async setTitle({title}){assert.ok(title.startsWith("Agent Orbit"))}}
 };
 await import("../Browser/GeminiBridge/worker.js");
 await chrome.runtime.onInstalled.fire();

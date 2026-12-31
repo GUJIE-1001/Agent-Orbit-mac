@@ -74,6 +74,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var foreground:Agent?
     private var exposed:Agent?
     private var compactVisible=false
+    private var idleNotch:IdleNotch?
     private var showPanel:Bool {page != .mini || compactVisible}
     private var secondary=[Job]()
     private var outside:Any?
@@ -228,6 +229,9 @@ final class Controller:NSObject,NSApplicationDelegate {
             nc.addObserver(self,selector:#selector(clientWindowsChanged(_:)),name:event,object:nil)
         }
         nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.didWakeNotification,object:nil)
+        nc.addObserver(self,selector:#selector(pauseHover),name:NSWorkspace.screensDidSleepNotification,object:nil)
+        nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.screensDidWakeNotification,object:nil)
+        nc.addObserver(self,selector:#selector(resetHover),name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
         nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
         NotificationCenter.default.addObserver(self,selector:#selector(environmentChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         sync.checkConnection()
@@ -287,7 +291,17 @@ final class Controller:NSObject,NSApplicationDelegate {
         if wasVisible != compactVisible {layout()}
         else if old != focus {redraw()}
     }
+    @objc private func pauseHover() {
+        idleNotch?.disarm()
+        idleNotch=nil
+    }
+    @objc private func resetHover() {
+        guard idleNotch != nil else {return}
+        pauseHover()
+        layout()
+    }
     @objc private func environmentChanged() {
+        pauseHover()
         activeChanged()
         if page != .banner {show(.mini)} else {layout()}
         if -previousSync.timeIntervalSinceNow > 8 {monitor.refresh()}
@@ -391,8 +405,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if next == .mini && !queued.isEmpty {advance()}
     }
     func layout() {
-        guard showPanel else {window.withdraw(canvas);return}
-        guard let s=WindowVisibility.islandScreen else {return}
+        guard let s=WindowVisibility.islandScreen else {pauseHover();window.withdraw(canvas);return}
         var center=s.frame.midX,anchor=s.frame.maxY
         if let a=s.auxiliaryTopLeftArea,let b=s.auxiliaryTopRightArea,s.safeAreaInsets.top>0 {
             cutout=ceil(b.minX-a.maxX)
@@ -401,6 +414,19 @@ final class Controller:NSObject,NSApplicationDelegate {
         } else {
             cutout=0;top=34;anchor=s.visibleFrame.maxY
         }
+        if !showPanel {
+            guard cutout>12,top>3 else {pauseHover();window.withdraw(canvas);return}
+            let camera=NSRect(x:center-cutout/2,y:anchor-top,width:cutout,height:top)
+            window.withdraw(canvas,to:testing ? nil:camera)
+            if idleNotch?.camera != camera {
+                pauseHover()
+                idleNotch=IdleNotch(camera:camera){[weak self] in self?.show(.desk)}
+                if !testing {idleNotch?.arm()}
+            }
+            return
+        }
+        let fromOrbit=idleNotch?.hovering==true && page == .desk ? idleNotch?.expanded:nil
+        pauseHover()
         let width:CGFloat,height:CGFloat
         switch page {
         case .mini:width=cutout+180;height=top
@@ -411,7 +437,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         case .banner:width=max(464,cutout+202);height=top+79
         }
         let desired=NSRect(x:(center-width/2).rounded(),y:anchor-height,width:width,height:height)
-        window.display(canvas,page:page,at:desired,testing:testing)
+        window.display(canvas,page:page,at:desired,testing:testing,fromOrbit:fromOrbit)
         redraw()
     }
     func redraw() {

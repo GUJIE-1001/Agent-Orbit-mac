@@ -1,13 +1,13 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="88" height="88" alt="Agent Island 应用图标">
+  <img src="docs/images/icon.png" width="88" height="88" alt="Agent Orbit 应用图标">
 </p>
 
-<h1 align="center">Agent Island</h1>
+<h1 align="center">Agent Orbit · 星轨</h1>
 
 <p align="center">
   <strong>在 MacBook 刘海两侧查看剩余额度、后台任务和 Token 用量。</strong>
   <br>
-  <sub>v2.0.6 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
+  <sub>v2.0.7 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
 </p>
 
 <p align="center">
@@ -19,6 +19,7 @@
 
 ## 主要功能
 
+- **待机时**，没有可见客户端和运行任务时，刘海两侧隐藏。将指针移到实体刘海上，Agent 图标会沿着黑洞光环旋转。单击展开概览，移开即停止旋转。
 - **收起时**，黑色面板贴合刘海。左侧显示当前客户端和剩余额度，右侧显示重置倒计时。其他客户端还有任务时，它的图标会叠在当前图标左下方。
 - **概览**显示三个客户端的会员标识、剩余额度、更新时间和今日 Token 用量。Gemini 一栏可切换成 Antigravity。两个服务使用同一个 Google 账号时共用会员标识，各自显示额度和重置时间。下方显示今日合计与近七天趋势。
 - **任务**把进行中和最近结束的任务并排显示，两栏可以独立滚动。最近保留 32 条。结束时显示用时和单个任务的用量，1M 表示一百万个 Token。主动取消不会触发完成提醒。
@@ -27,20 +28,22 @@
 
 ## 快速安装
 
-**2.0.6 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
+**2.0.7 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
 
 ```bash
 bash build.sh
-open -R build/Agent-Island.zip
+open -R build/Agent-Orbit.zip
 ```
 
-在 Finder 中解压，将 Agent Island.app 移至「应用程序」后启动。应用使用本地临时签名，未经 Apple 公证。请核实源码和构建来源，遇到安全提示可查看 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
+从 Agent Island 升级时，先退出旧应用，换成 Agent Orbit.app。可以保留原有用量记录、语言设置和 Gemini 连接。
 
-**旧版下载**　[1.3 测试版 DMG](https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/Agent-Island-macOS-arm64.dmg) · [版本说明与校验值](https://github.com/GUJIE-1001/Agent-Island-mac/releases/tag/v1.3.0-beta.1) · [1.3 界面示例](docs/images/overview.png)。这个安装包不含 2.x 功能。
+在 Finder 中解压，将 Agent Orbit.app 移至「应用程序」后启动。应用使用本地临时签名，未经 Apple 公证。请核实源码和构建来源，遇到安全提示可查看 [Apple 的说明](https://support.apple.com/zh-cn/102445)。
+
+**旧版下载**　[1.3 测试版 DMG](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v1.3.0-beta.1/Agent-Island-macOS-arm64.dmg) · [版本说明与校验值](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v1.3.0-beta.1) · [1.3 界面示例](docs/images/overview.png)。这个安装包不含 2.x 功能。
 
 ### 可选功能
 
-- 需要识别聊天状态或读取 Gemini 桌面用量页时，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Island，再打开 Gemini 的「设置 → 用量限额」。
+- 需要识别聊天状态或读取 Gemini 桌面用量页时，在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Orbit，再打开 Gemini 的「设置 → 用量限额」。
 - 若希望关闭用量页后仍能刷新 Gemini 额度，可安装 [Gemini 后台同步组件](docs/Gemini.md)。
 
 <details>
@@ -48,7 +51,7 @@ open -R build/Agent-Island.zip
 
 以下 1.3 组件只同步额度。需要自动识别会员时，请使用[新版扩展的安装或更新步骤](docs/Gemini.md)。预编译组件需要 Google Chrome 和 Python 3，未经 Apple 公证。主应用可独立使用。
 
-1. [下载 Gemini 可选组件](https://github.com/GUJIE-1001/Agent-Island-mac/releases/download/v1.3.0-beta.1/Agent-Island-Gemini-macOS-arm64.zip) 并解压，保留文件夹结构。
+1. [下载 Gemini 可选组件](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/download/v1.3.0-beta.1/Agent-Island-Gemini-macOS-arm64.zip) 并解压，保留文件夹结构。
 2. 在终端输入 `python3` 并留一个空格，将解压目录下的 `Browser/install.py` 拖入终端，确认路径后按回车。脚本会为当前用户安装预编译的本机通信程序。
 3. 打开 `chrome://extensions/`，开启开发者模式，点「加载已解压的扩展程序」。按 **⌘⇧G** 输入 `~/Library/Application Support/Agent Island/GeminiBridge`，回车确认并选择。
 4. 保持 Chrome 运行，确认它与 Gemini 桌面版使用同一 Google 账号。在概览页点 Gemini 旁的刷新图标，查看更新时间。
@@ -61,6 +64,7 @@ open -R build/Agent-Island.zip
 
 | 操作 | 效果 |
 | --- | --- |
+| 待机时悬停实体刘海 | 显示光环，移出后收起，单击打开概览 |
 | 点刘海任一侧 | 展开玻璃面板。点右上角向上箭头或面板外部收起 |
 | 点客户端图标、名称、额度或任务行 | 打开对应的本机客户端。点客户端旁的刷新箭头可单独更新额度 |
 | 点「今日 Token」或底部合计 | 查看单个客户端今天的图表，或查看全部客户端的用量趋势 |
@@ -69,7 +73,7 @@ open -R build/Agent-Island.zip
 | 点顶部内存读数 | 切换整台 Mac 的内存概况与明细。每三秒采样一次，收起即停止 |
 | 点齿轮或右键点刘海 | 切换简体中文和 English，或退出插件 |
 
-Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运行中的任务，刘海两侧自动隐藏。再次打开 Agent Island.app 即可调出工作台。
+Agent Orbit 没有 Dock 图标。待机光环显示后台仍在运行的客户端，全部退出时显示已安装的客户端。开启系统「减弱动态效果」时，图标静止。没有实体刘海的显示器继续使用原有隐藏方式，重新打开 Agent Orbit.app 即可调出工作台。
 
 ## 客户端支持
 
@@ -95,7 +99,7 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 [Claude 普通聊天与 Code 共用限额](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work)。同一段时间内两者都有活动时，从换算量中扣除这段时间已记录的 Code 数量，剩余部分在普通回复间均分。Code 任务始终保留日志原值。采样延迟、舍入、跨设备使用、同时运行多项任务或日志缺失都会影响普通聊天的精度。任务没有可归属的增量时显示横线。
 
-**核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.1](docs/Gemini.md#从旧版扩展更新)。
+**核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.2](docs/Gemini.md#从旧版扩展更新)。
 
 **普通聊天的换算方式**　周额度已用百分比乘以每周参考值。Pro 为 2.58 亿、Ultra 5× 为 12.91 亿、Ultra 20× 为 51.64 亿 Token。只在确认对应档位后换算，5 小时额度不参与。已记录的用量保留当时的基准。
 
@@ -116,7 +120,7 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 **更新后，辅助功能开着却无法识别聊天怎么办？**
 
-测试版和本地构建使用临时签名。更新后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Island.app 并开启。
+测试版和本地构建使用临时签名。更新后，macOS 可能仍保留旧授权。在辅助功能列表中用「−」移除原条目，再用「＋」添加当前安装位置的 Agent Orbit.app 并开启。
 
 **为什么 Gemini 的数字没有跟着更新？**
 
@@ -124,7 +128,7 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 **如何卸载？**
 
-在设置里退出应用，再将 Agent Island.app 移到废纸篓。可在系统设置中移除辅助功能授权。若安装过扩展，按[移除扩展与本机组件](docs/Gemini.md#移除扩展与本机组件)清理对应文件。
+在设置里退出应用，再将 Agent Orbit.app 移到废纸篓。可在系统设置中移除辅助功能授权。若安装过扩展，按[移除扩展与本机组件](docs/Gemini.md#移除扩展与本机组件)清理对应文件。
 
 </details>
 
@@ -132,4 +136,4 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 [构建与测试](docs/Development.md) · [Swift 源码](Sources/) · [Chrome 扩展与本机通信](Browser/) · [1.3 界面存档](docs/images/)
 
-项目采用 [MIT 许可证](LICENSE)。客户端图标来自 LobeHub，随附[原始许可](Assets/Lobe-LICENSE.txt)。Agent Island 是独立项目，与 OpenAI、Google 和 Anthropic 无隶属关系。
+项目采用 [MIT 许可证](LICENSE)。客户端图标来自 LobeHub，随附[原始许可](Assets/Lobe-LICENSE.txt)。Agent Orbit 是独立项目，与 OpenAI、Google 和 Anthropic 无隶属关系。

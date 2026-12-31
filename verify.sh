@@ -10,6 +10,10 @@ mkdir -p "$app/MacOS" "$app/Resources"
 /bin/cp -X Info.plist "$app/Info.plist"
 /usr/bin/plutil -replace CFBundleIdentifier -string local.island.PanelTests "$app/Info.plist"
 /bin/cp -X Sources/Archive.cjs "$app/Resources/"
+if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
+    /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png
+fi
+/bin/cp -X build/Orbit.png "$app/Resources/"
 for f in Assets/{openai-white,claude,gemini}.png; do
     /usr/bin/sips -Z 96 "$f" --out "$app/Resources/$(basename "$f")" >/dev/null
 done
@@ -23,6 +27,6 @@ for f in Sources/*.swift; do
 done
 /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -D VERIFY \
     -Osize -whole-module-optimization -module-cache-path "$PWD/build/Modules" \
-    "${files[@]}" "$stage/Controller.swift" -lsqlite3 -o "$app/MacOS/AgentIsland"
+    "${files[@]}" "$stage/Controller.swift" -lsqlite3 -o "$app/MacOS/AgentOrbit"
 /usr/bin/codesign --force --sign - --timestamp=none "$bundle"
-"$app/MacOS/AgentIsland" "$PWD/build/verification" "$@"
+"$app/MacOS/AgentOrbit" "$PWD/build/verification" "$@"

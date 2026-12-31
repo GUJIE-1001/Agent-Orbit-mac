@@ -24,7 +24,7 @@ for name in ['manifest.json','meter.js','worker.js']:
     shutil.copyfile(src/'GeminiBridge'/name,bundle/name)
 shutil.copyfile(src.parent/'build/GeminiLink',binfile)
 binfile.chmod(0o700)
-host={"name":host_name,"description":"Agent Island Gemini usage relay","path":str(binfile),"type":"stdio",
+host={"name":host_name,"description":"Agent Orbit Gemini usage relay","path":str(binfile),"type":"stdio",
       "allowed_origins":["chrome-extension://"+extension+"/"]}
 with manifest.open("x") as f:json.dump(host,f,indent=2)
 print("Local files verified",all((bundle/n).read_bytes()==(src/'GeminiBridge'/n).read_bytes() for n in ['manifest.json','meter.js','worker.js']))

@@ -1,10 +1,10 @@
-[← 返回 Agent Island](../README.md)
+[← 返回 Agent Orbit](../README.md)
 
 # Gemini 后台同步
 
-开启后，Agent Island 在 Gemini 桌面任务开始、进行中和结束后查询额度。用量限额设置页和 Gemini 网页都可以关闭。**需要 Chrome 保持运行**，可以最小化浏览器。
+开启后，Agent Orbit 在 Gemini 桌面任务开始、进行中和结束后查询额度。用量限额设置页和 Gemini 网页都可以关闭。**需要 Chrome 保持运行**，可以最小化浏览器。
 
-如果只偶尔看一次用量，可以跳过扩展。在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Island，打开 Gemini 桌面版的「设置 → 用量限额」即可同步。关闭该页后，面板保留上次有效读数，过期后自动失效。
+如果只偶尔看一次用量，可以跳过扩展。在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Orbit，打开 Gemini 桌面版的「设置 → 用量限额」即可同步。关闭该页后，面板保留上次有效读数，过期后自动失效。
 
 ## 初次安装
 
@@ -30,25 +30,25 @@ bash Browser/build.sh
    ~/Library/Application Support/Agent Island/GeminiBridge
    ```
 
-3. 确认「Agent Island · Gemini 用量」已启用。只在一个 Chrome 个人资料里加载该目录。使用期间请保留这个文件夹。
+3. 确认「Agent Orbit · Gemini 用量」已启用。只在一个 Chrome 个人资料里加载该目录。使用期间请保留这个文件夹。
 
 ### 3. 验证第一次同步
 
-关闭 Gemini 桌面用量页，在 Agent Island 概览中点 Gemini 旁的刷新图标，检查更新时间和额度。面板只显示更新时间。用同一账号核对读数即可，无需发送聊天消息。
+关闭 Gemini 桌面用量页，在 Agent Orbit 概览中点 Gemini 旁的刷新图标，检查更新时间和额度。面板只显示更新时间。用同一账号核对读数即可，无需发送聊天消息。
 
 ## 从旧版扩展更新
 
-扩展 1.1.1 支持核对 Gemini 与 Antigravity 的登录账号，所需 Chrome 权限保持不变。已经安装本项目 1.0.0 或 1.1.0 扩展的用户，可从新版仓库根目录更新以下两个文件。
+扩展 1.1.2 更新为 Agent Orbit 名称，沿用扩展 ID、原有权限和本机通信路径。1.1.1 仍可使用。旧版用户可从新版仓库根目录更新以下三个文件。
 
 ```bash
-cp Browser/GeminiBridge/manifest.json Browser/GeminiBridge/meter.js "$HOME/Library/Application Support/Agent Island/GeminiBridge/"
+cp Browser/GeminiBridge/manifest.json Browser/GeminiBridge/meter.js Browser/GeminiBridge/worker.js "$HOME/Library/Application Support/Agent Island/GeminiBridge/"
 ```
 
-在 `chrome://extensions/` 仅重新加载「Agent Island · Gemini 用量」，随后在概览刷新 Gemini 一次。
+在 `chrome://extensions/` 重新加载「Agent Island · Gemini 用量」，显示名称会变为「Agent Orbit · Gemini 用量」，随后在概览刷新 Gemini 一次。
 
 ## 核对 Ultra 档位
 
-Gemini 已返回具体档位时无需操作。只显示「Ultra ↗」时，请先确认已为 Agent Island 开启辅助功能，Chrome 当前个人资料的默认 Google 账号与 Gemini 一致。点会员标识后，保持 Google One 的方案页位于前台，等「当前计划」加载完成，再打开概览。切换档位后可再次点标识核对。
+Gemini 已返回具体档位时无需操作。只显示「Ultra ↗」时，请先确认已为 Agent Orbit 开启辅助功能，Chrome 当前个人资料的默认 Google 账号与 Gemini 一致。点会员标识后，保持 Google One 的方案页位于前台，等「当前计划」加载完成，再打开概览。切换档位后可再次点标识核对。
 
 插件只在点按后短暂检查前台 Chrome 的 Google One 方案页，读取当前计划标题。优先看 5× 或 20×，也可使用标题中与 Ultra 一同出现的套餐容量。[Google 的方案说明](https://support.google.com/googleone/answer/16476748?co=GENIE.Platform%3DDesktop&hl=zh-hant)列出 5× 对应 20 TB、20× 对应 30 TB。忽略定价、升级选项和其他存储空间。没有明确标题、信息冲突或家庭成员看不到方案时，保留 Ultra。仅在每周重置时间相同且套餐仍为 Ultra 时复用确认结果。Google One 的核对只读取套餐标题，无法排除不同 Chrome 个人资料之间的所有错配。
 
@@ -56,7 +56,7 @@ Gemini 已返回具体档位时无需操作。只显示「Ultra ↗」时，请�
 
 在概览点 Gemini 旁的双向箭头。该视图使用 [Antigravity CLI 的用量命令](https://antigravity.google/docs/cli/commands/usage/)，无需 Chrome 扩展。若提示登录，可在终端运行 `agy login`。使用 Gemini 自带命令行工具时可运行 `/Applications/Gemini.app/Contents/Helpers/agy login`。按 Google 提示完成登录，再刷新该栏。两个服务的剩余比例和重置时刻分别读取。
 
-- 安装扩展 1.1.1 后，若 Gemini 和 Antigravity CLI 登录同一 Google 账号，两个视图显示同一会员名。账号不同、未登录或无法核对时，只显示 Antigravity 自己提供的会员名，缺失则隐藏标识。切换账号后先刷新 Gemini，再切到 Antigravity 刷新一次。
+- 安装扩展 1.1.2 后，若 Gemini 和 Antigravity CLI 登录同一 Google 账号，两个视图显示同一会员名。账号不同、未登录或无法核对时，只显示 Antigravity 自己提供的会员名，缺失则隐藏标识。切换账号后先刷新 Gemini，再切到 Antigravity 刷新一次。
 - Antigravity 栏的「今日 Token」只统计本机当天日志中的 Gemini 模型调用。已有有效历史、当天未记录调用时显示 0M。没有可用日志时显示横线。切回 Gemini 或进入 Token 页，可以看到合并值。
 
 ## 什么时候会刷新
@@ -89,7 +89,7 @@ Chrome 通过 Native Messaging 启动 `GeminiLink`。它与主应用通过本机
 
 ### 移除扩展与本机组件
 
-只想暂停同步时，在 Chrome 扩展管理页停用此扩展即可。要完全移除扩展，请先在 Chrome 的扩展管理页移除「Agent Island · Gemini 用量」，再用 Finder 的「前往文件夹」清理以下项目。
+只想暂停同步时，在 Chrome 扩展管理页停用此扩展即可。要完全移除扩展，请先在 Chrome 的扩展管理页移除「Agent Orbit · Gemini 用量」，再用 Finder 的「前往文件夹」清理以下项目。
 
 - `~/Library/Application Support/Agent Island/GeminiBridge`
 - `~/Library/Application Support/Agent Island/GeminiLink`

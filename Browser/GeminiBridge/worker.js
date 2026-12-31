@@ -2,7 +2,7 @@ import {readMeter} from "./meter.js";
 const host="local.clearlove.agentisland.gemini";
 let port=null, outstanding=false, failures=0;
 const retry="island-link-reconnect";
-function title(text){chrome.action.setTitle({title:"Agent Island · "+text}).catch(()=>{});}
+function title(text){chrome.action.setTitle({title:"Agent Orbit · "+text}).catch(()=>{});}
 function openLink(){
   if(port) return;
   const here=chrome.runtime.connectNative(host);

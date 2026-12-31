@@ -463,7 +463,7 @@ final class IslandView:NSView {
         fill(r(x,y+53,w-x*2,0.7),rule)
         let quit=r(x,y+63,w-x*2,34)
         symbol("power",r(x,quit.minY,18,34),sub,13)
-        label(tr("退出插件","Quit Agent Island"),r(x+27,quit.minY,190,34),13.5,.medium)
+        label(tr("退出插件","Quit Agent Orbit"),r(x+27,quit.minY,190,34),13.5,.medium)
         tap(quit){NSApp.terminate(nil)}
     }
     private func banner() {
