@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 
 enum Agent: String, CaseIterable {
@@ -30,7 +31,7 @@ func tr(_ zh:String,_ en:String)->String {Language.english ? en:zh}
 
 func dict(_ data: Data) -> JSON? { (try? JSONSerialization.jsonObject(with: data)) as? JSON }
 func unix(_ x: Any?) -> Date? {
-    if let n = x as? NSNumber, n.doubleValue > 0 {
+    if let n = x as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), n.doubleValue > 0, n.doubleValue.isFinite {
         return Date(timeIntervalSince1970: n.doubleValue / (n.doubleValue > 1e11 ? 1000 : 1))
     }
     guard let s = x as? String else { return nil }
@@ -167,10 +168,11 @@ struct Job: Equatable {
     var isCodex = false
     var uncertain = false
     var isGravity:Bool {agent == .gemini && id.hasPrefix("ag:")}
-    var app: String {isGravity ? "Antigravity" : isCodex ? "Codex" : agent.rawValue}
+    var isClaudeCode:Bool {agent == .claude && id.hasPrefix("cc:")}
+    var app: String {isClaudeCode ? "Claude Code" : isGravity ? "Antigravity" : isCodex ? "Codex" : agent.rawValue}
     var displayTitle:String {
         if !title.isEmpty && !defaults.bool(forKey:"private") {return title}
-        let kind = isCodex || isGravity ? tr("任务","task"):tr("回复","reply")
+        let kind = isCodex || isGravity || isClaudeCode ? tr("任务","task"):tr("回复","reply")
         return app+" "+kind+"  ·  "+hm(start)
     }
 }
@@ -190,11 +192,31 @@ struct ResultEvent: Equatable {
     var end: End
     var at: Date
 }
+// Keep the full fractional weekly utilization. The display rounds to a
+// whole percent, which would hide many short Claude replies.
+struct ClaudeReading:Equatable,Codable {
+    let at:Date,reset:Date
+    let used:Int // millionths of a full week
+    let plan:String?
+    let scope:Data?
+    init?(_ sample:JSON,scope:Data?=nil) {
+        guard let date=unix(sample["t"]),date.timeIntervalSinceNow<=60,
+              let usage=sample["u"] as? JSON,let limit=usage["seven_day"] as? JSON,
+              let pct=limit["utilization"] as? NSNumber,CFGetTypeID(pct) != CFBooleanGetTypeID(),
+              (0...100).contains(pct.doubleValue),
+              let end=unix(limit["resets_at"] ?? limit["resetsAt"]),end>date,
+              end.timeIntervalSince(date)<=170*3600 else {return nil}
+        self.scope=scope ?? (sample["org"] as? String).map{Data(SHA256.hash(data:Data($0.utf8)).prefix(16))}
+        at=date;reset=end;used=Int((pct.doubleValue*10000).rounded())
+        plan=Quota.subscription(usage,claude:true) ?? Quota.subscription(sample,claude:true)
+    }
+}
 struct Snapshot: Equatable {
     var codex: Quota?
     var claude: Quota?
     var gemini: Quota?
     var claudeSample: Date?
+    var claudeReadings=[ClaudeReading]()
     var geminiCount: Int?
     var geminiSample: Date?
     var jobs: [Job] = []

@@ -18,6 +18,8 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var replies=[ResultEvent]()
     private var seeded=false
     private let ledgerKey="geminiTokenLedger"
+    private var claudeLedger=ClaudeLedger()
+    private let claudeKey="claudeTokenLedger"
     private var lastPlanCheck=Date.distantPast
     private(set) var claudePlan:String?
     func membership(_ a:Agent)->String? {
@@ -136,6 +138,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         visible.membership={ [weak self] value in
             guard let self,value != self.claudePlan else {return}
             self.claudePlan=value
+            self.recordClaude()
             if self.page == .desk {self.redraw()}
         }
         if !testing {
@@ -144,6 +147,11 @@ final class Controller:NSObject,NSApplicationDelegate {
                let prior=try? PropertyListDecoder().decode(GeminiLedger.self,from:stored) {
                 chat=prior
                 book.chat=chat.totals()
+            }
+            if let stored=defaults.data(forKey:claudeKey),
+               let prior=try? PropertyListDecoder().decode(ClaudeLedger.self,from:stored) {
+                claudeLedger=prior
+                book.claudeChat=prior.totals()
             }
             monitor.chatSince=max(chat.last ?? .distantPast,Date().addingTimeInterval(-7*86400))
         }
@@ -263,7 +271,10 @@ final class Controller:NSObject,NSApplicationDelegate {
             windows.refresh(accessibility:visible.enabled)
             if lastApp == .claude && foreground != .claude {visible.probe(.claude,hasCodex:true)}
             if foreground == .gemini || lastApp == .gemini {visible.readGemini()}
-            if foreground == .claude {visible.probe(.claude,hasCodex:true)}
+            if foreground == .claude {
+                visible.readClaudePlan()
+                visible.probe(.claude,hasCodex:true)
+            }
             configureTimers()
         }
     }
@@ -437,7 +448,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private func seed(_ previous:[ResultEvent]) {
         let after=chat.last ?? .distantPast
         replies=previous.filter{$0.at>after && $0.job.agent == .gemini && !$0.job.isGravity}
-        recent=Array((previous+book.gravityHistory).sorted{$0.at>$1.at}.prefix(32))
+        recent=Array((previous+book.indexedHistory).sorted{$0.at>$1.at}.prefix(32))
         seeded=true
         recordChats()
         if page == .tasks {redraw()}
@@ -448,6 +459,17 @@ final class Controller:NSObject,NSApplicationDelegate {
         if let date=chat.last {replies.removeAll{$0.at<=date}}
         if !testing,let saved=try? PropertyListEncoder().encode(chat) {defaults.set(saved,forKey:ledgerKey)}
         if page == .tokens || page == .tasks || page == .banner {canvas.updateTokens()}
+    }
+    private func recordClaude(_ events:[ResultEvent]=[]) {
+        let plan=membership(.claude)
+        let readings=overviewQuota(.claude) == nil ? []:data.claudeReadings
+        guard claudeLedger.record(readings,plan:plan,events:events,code:book.codeTimes) else {return}
+        if !testing,let saved=try? PropertyListEncoder().encode(claudeLedger) {defaults.set(saved,forKey:claudeKey)}
+        let next=claudeLedger.totals()
+        if book.claudeChat != next {
+            book.claudeChat=next
+            if page.dashboard || page == .banner {canvas.updateTokens()}
+        }
     }
     func tokens(for job:Job)->Int? {book.tokens(for:job)}
     func open(_ a:Agent) {
@@ -515,16 +537,19 @@ final class Controller:NSObject,NSApplicationDelegate {
                 var merged=value
                 merged.account=self.book.account
                 merged.chat=self.book.chat
-                let tasksChanged=self.book.gravityHistory != merged.gravityHistory
+                merged.claudeChat=self.book.claudeChat
+                let codeChanged=self.book.codeTimes != merged.codeTimes
+                let tasksChanged=self.book.gravityHistory != merged.gravityHistory || self.book.codeHistory != merged.codeHistory
                 if tasksChanged {
-                    let others=self.recent.filter{!$0.job.isGravity}
-                    self.recent=Array((others+merged.gravityHistory).sorted{$0.at>$1.at}.prefix(32))
+                    let others=self.recent.filter{!$0.job.isGravity && !$0.job.isClaudeCode}
+                    self.recent=Array((others+merged.indexedHistory).sorted{$0.at>$1.at}.prefix(32))
                 }
                 let unchangedHistory=self.indexed && self.page == .tokens && self.span != .today &&
                     self.book.account?.latest != nil && self.book.incomplete==merged.incomplete &&
                     self.book.hours[.gemini]==merged.hours[.gemini] && self.book.hours[.claude]==merged.hours[.claude]
                 let changed = !unchangedHistory && (!self.indexed || self.book != merged)
                 self.book=merged
+                if codeChanged && self.claudeLedger.needsCode {self.recordClaude()}
                 self.indexed=true
                 self.indexing=false
                 if tasksChanged && self.page == .tasks {self.redraw()}
@@ -559,6 +584,10 @@ final class Controller:NSObject,NSApplicationDelegate {
         synced=true
         if !testing {
             sync.update(state.jobs,events)
+            if state.claudeReadings.last != previous.claudeReadings.last || state.claude?.plan != previous.claude?.plan {
+                recordClaude()
+                if state.claude?.plan==nil && !state.claudeReadings.isEmpty {visible.readClaudePlan()}
+            }
             if page.dashboard && (state.jobs != previous.jobs || !events.isEmpty) {loadTokens()}
             handle(events)
             if !first || (state.codex.map{abs($0.date.timeIntervalSinceNow)<300} ?? false) {checkQuota(previous)}
@@ -595,6 +624,14 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private func handle(_ entries:[ResultEvent]) {
         guard !entries.isEmpty else {return}
+        let ordinary=entries.filter{$0.job.agent == .claude && !$0.job.isClaudeCode && $0.end != .stop && $0.end != .fail}
+        if !ordinary.isEmpty {
+            recordClaude(ordinary)
+            if !testing {
+                visible.readClaudePlan()
+                if ClaudeLedger.weekly(membership(.claude)) != nil {loadTokens()}
+            }
+        }
         if !page.dashboard && entries.contains(where:{$0.job.agent == .openAI && $0.end != .stop}) {loadTokens()}
         dispatched=dispatched.filter{-$0.value.timeIntervalSinceNow<1800}
         for e in entries where dispatched[e.job.id]==nil {

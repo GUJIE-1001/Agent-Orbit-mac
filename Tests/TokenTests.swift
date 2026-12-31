@@ -7,6 +7,7 @@ struct TokenTests {
             guard ok else {print("FAIL",what);exit(1)}
             print("PASS",what)
         }
+        try checkClaudeTokens(check)
         let root=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("build/.tokens-"+UUID().uuidString)
         defer {try? fm.removeItem(at:root)}
         let cache=root.appendingPathComponent("test.plist")
@@ -46,6 +47,25 @@ struct TokenTests {
         try out.close()
         let b=second.read(full:false)
         check(b.turns["A"]==4500 && second.scanned==1,"append only plus subtask attribution")
+        check(b.codeHistory.count==1 && b.codeHistory.first?.job.isClaudeCode==true &&
+              b.tokens(for:b.codeHistory[0].job)==100,"Code log yields one real task including cached tokens")
+        let copied=cl.deletingLastPathComponent().appendingPathComponent("fork.jsonl")
+        try Data((row+"\n").utf8).write(to:copied)
+        let shared=second.read()
+        check(shared.codeHistory.count==1 && shared.series(.today,now:now).count(.claude)==100,
+              "copied Claude message IDs across local transcripts count once")
+        try fm.removeItem(at:copied)
+        let stream=try FileHandle(forWritingTo:cl)
+        try stream.seekToEnd()
+        let revised=row.replacingOccurrences(of:"output_tokens\":20",with:"output_tokens\":21")+"\n"
+        try stream.write(contentsOf:Data(revised.prefix(30).utf8))
+        check(second.read().series(.today,now:now).count(.claude)==100,"ignore a partial Code record")
+        try stream.write(contentsOf:Data(revised.dropFirst(30).utf8))
+        try stream.close()
+        let beforeUpdate=second.scanned
+        let updated=second.read(full:false)
+        check(updated.series(.today,now:now).count(.claude)==101 && updated.codeHistory.count==1 && second.scanned==beforeUpdate+1,
+              "incremental Code read replaces a streamed message without another task")
         let today=b.series(.today,now:now)
         check(today.count(.openAI)==4000 && today.count(.claude)==100 && today.count(.gemini)==50 && today.count(nil)==4150,"local midnight and all three agent counters")
         check(b.series(.week,now:now).values.count==7 && b.series(.week,now:now).count(nil)==4650,"rolling seven days")

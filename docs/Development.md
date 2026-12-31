@@ -10,6 +10,7 @@
 | [Sources/IslandView.swift](../Sources/IslandView.swift) | Retina 绘制、局部更新和点击区域 |
 | [Sources/Panel.swift](../Sources/Panel.swift) · [TaskList.swift](../Sources/TaskList.swift) | 玻璃遮罩、展开与收起动画、两列原生滚动视图 |
 | [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [Chart.swift](../Sources/Chart.swift) | 会话增量索引、压缩归档读取、时间序列与图表 |
+| [Sources/ClaudeTokens.swift](../Sources/ClaudeTokens.swift) | Claude 周额度增量、桌面回复归属和 Claude Code 用量解析 |
 | [Sources/WindowVisibility.swift](../Sources/WindowVisibility.swift) | 当前屏幕的窗口遮挡判断与刘海显隐 |
 | [Sources/Model.swift](../Sources/Model.swift) | 客户端标识、额度、任务和系统内存 |
 | [Sources/Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) | 只读任务数据库、本地日志和用量读取 |
@@ -57,7 +58,13 @@ bash build.sh
 
 - 「全部」优先显示 `summary.lifetimeTokens`。图表和其他历史时段使用 `dailyUsageBuckets`，按返回的日历日期分组。末尾没有上报的日期不画成零。分日合计与累计不一致时保留累计并提示图表不完整。
 - 本机索引负责今天和单个任务。账户接口不可用时，历史页显示本机记录。每个时段只选一种 Codex 数据源，避免同一会话被计算两次。
-- Claude 只汇总本机日志中明确的 Token 计数。桌面额度记录更新时自动识别有效窗口，空样本会清除先前的额度。
+
+### Claude 普通聊天与 Claude Code
+
+- 桌面端的 `plan-usage-history.json` 提供时间、组织和用量采样。组织标识仅保留本机摘要，切换组织后重新建立起点。仅解析当前组织、同一周重置窗口的 `seven_day.utilization`，保存到小数点后四位。空记录清除额度。五小时额度和模型单独额度不参与换算。
+- `ClaudeLedger` 以首次读数为起点，按增量对应的订阅档位计算，忽略旧读数与重复事件。观测到的本机回复可先于或者晚于用量更新。跨周后保留历史小时合计及最近的任务用量。切换套餐不会用新的基准重算旧任务。
+- `~/.claude/projects` 下的 JSONL 记录按 assistant 消息 ID 去重。输入、输出、缓存创建及缓存读取合计，按前一条用户输入归组，工具返回不单独开任务。缓存保留计数、时间与消息 ID，不保留消息正文。首轮会重读旧版仅保存小时计数的 Code 文件。常规追加只处理上次读完的行之后的内容。
+- 单独发生的 Code 消耗只记本机日志。混合时段的普通聊天数量按 `max(0, 周增量换算值 − 同期 Code 日志数)` 分配。后到的日志可修正当周归属。共享额度无法精确还原逐条消耗。`Tests/ClaudeTokenTests.swift` 包含小数、重放、混合任务、重置、升级和图表一致性模拟。
 
 ### Antigravity 计数
 
@@ -75,7 +82,7 @@ bash build.sh
 - GeminiLedger 按周重置时间和采样时间拒绝重复读数、过期数据和重叠窗口。同一次增量按聊天开始时间去重后均分，整数余数按时间顺序分配。百分比相同时，只有新增的完成记录会参与最近一笔的分摊。
 - `geminiTokenLedger` 保存数值、时间和每笔增量对应的档位。旧版的 `geminiWeeklyBasis` 不参与识别。2.0.3 的当周读数只在周窗口匹配且套餐得到确认后迁移一次。切换套餐只影响新读数，进入下个周期时保留往期小时合计和最近的任务计数。
 - 仅解析 `getUsageInfo` 的当前订阅字段。`TIER2` 和 `TIER_NEON` 均按 Ultra 处理。明确的 5×、20× 或用户点按后从 Google One 当前方案标题确认的档位可参与换算。沿用 Ultra 倍率要求周重置时刻完全一致，明确变更或浏览器不再返回套餐时清除。
-- 套餐与额度窗口分别测试。模拟数据覆盖 Codex Pro、Plus、Team、Business、Free 和 Enterprise，Claude Free、Pro、Max、Team 和 Enterprise，Gemini Free、Plus、Pro、Ultra 和两种倍率，以及缺失、过期和冲突读数。模拟覆盖不代表使用每种付费账号做过实测。
+- 套餐与额度窗口分别测试。模拟数据覆盖 Codex Pro、Plus、Team、Business、Free 和 Enterprise，Claude Free、Pro、Max、Ultra、Team 和 Enterprise，Gemini Free、Plus、Pro、Ultra 和两种倍率，以及缺失、过期和冲突读数。模拟覆盖不代表使用每种付费账号做过实测。
 - TokenBook.series 合并普通聊天、Antigravity 和 Gemini CLI 的小时计数。单条聊天按时间匹配，Antigravity 单独按会话及输入步骤匹配，两条路径不会相加。
 
 ## Chrome 扩展与本机通信

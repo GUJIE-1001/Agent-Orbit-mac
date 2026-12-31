@@ -7,7 +7,7 @@
 <p align="center">
   <strong>在 MacBook 刘海两侧查看剩余额度、后台任务和 Token 用量。</strong>
   <br>
-  <sub>v2.0.5 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
+  <sub>v2.0.6 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 
 ## 快速安装
 
-**2.0.5 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
+**2.0.6 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
 
 ```bash
 bash build.sh
@@ -77,11 +77,23 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 | --- | --- | --- |
 | ChatGPT / Codex | 读取 Codex 额度与任务记录。普通聊天只能识别部分状态 | 历史优先读取 Codex 个人资料。今天与单个任务使用本机会话和归档 |
 | Gemini | 读取桌面用量页或通过可选组件同步，使用本机事件识别任务 | 普通聊天按周额度换算，Antigravity 和 Gemini CLI 使用本机日志中的 Token 数 |
-| Claude | 自动读取客户端新写入的有效额度，辅助功能可识别部分生成和结束状态 | Claude Code 项目日志中的输入、输出与缓存用量 |
+| Claude | 自动读取桌面端有效额度，通过辅助功能识别普通聊天 | 普通聊天按周额度变化换算，Claude Code 读取项目日志中的输入、输出与缓存用量 |
 
-**会员与额度**　ChatGPT Pro 在概览隐藏 5 小时额度，刘海只显示百分比和倒计时。Plus 等其他套餐按实际返回的有效窗口显示。Claude 可从本机用量数据或已打开的桌面端侧栏识别 Free、Pro、Max 等会员，读取侧栏需要辅助功能权限。Antigravity 无法确认会员时隐藏标识。额度缺失时不会填入 0%。
+**会员与额度**　ChatGPT Pro 在概览隐藏 5 小时额度，刘海只显示百分比和倒计时。Plus 等其他套餐按实际返回的有效窗口显示。Claude 可从本机用量数据或已打开的桌面端侧栏识别 Free、Pro、Max 和 Ultra 等会员，读取侧栏需要辅助功能权限。Antigravity 无法确认会员时隐藏标识。额度缺失时不会填入 0%。
 
 **核对 Codex 累计用量**　进入「Token」，选择 ChatGPT 和「全部」。看到「Codex 账户」时，累计值取自个人资料，近七天、近一个月、近一年按账户日记录汇总。最近记录日期可能早于今天。「今天」按 Mac 本地时间统计，单个任务按任务编号匹配，两者都不会再加到账户累计。账户数据不可用时，标题会标明「本机记录」，可读范围取决于保留的会话。切换账号后可在概览点 ChatGPT 旁的刷新箭头，再进入历史页。
+
+**核对 Claude 用量**　任务列表分开显示 Claude 回复和 Claude Code 任务，概览和 Token 图表合并两者。普通聊天需要桌面端写入有效周额度，并允许辅助功能识别回复。首次采样作为起点，不把本周此前的消耗计入今天。后续只换算与本机识别到的回复对应的周用量增量。
+
+| Claude 会员 | 每周参考值 | 每消耗 1 个百分点 |
+| --- | ---: | ---: |
+| Pro | 8.18 亿 | 8.18M |
+| Max | 40.9 亿 | 40.90M |
+| Ultra | 80.8 亿 | 80.80M |
+
+这些参考值由项目设定，不能当作 Anthropic 公布的 Token 上限。两个 Max 倍率共用 Max 基准。Free、Team、Enterprise 和未确认的套餐只统计可读取的 Claude Code 记录。
+
+[Claude 普通聊天与 Code 共用限额](https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work)。同一段时间内两者都有活动时，从换算量中扣除这段时间已记录的 Code 数量，剩余部分在普通回复间均分。Code 任务始终保留日志原值。采样延迟、舍入、跨设备使用、同时运行多项任务或日志缺失都会影响普通聊天的精度。任务没有可归属的增量时显示横线。
 
 **核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.1](docs/Gemini.md#从旧版扩展更新)。
 
@@ -95,7 +107,7 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 ## 隐私与资源占用
 
-任务识别和用量汇总在本机完成，无需录屏或填写 API 密钥。应用读取本地任务标题和会话用量，在用户缓存目录中保存文件标识、进度、按小时汇总的计数和任务编号。普通聊天的周额度变化和任务时间保存在本机偏好设置中。读取压缩归档时会短暂调用 ChatGPT 自带的 Node 进程。刷新 ChatGPT 额度或打开多日用量页时，应用可能通过已登录的 ChatGPT 客户端发起只读查询。账户累计和日记录仅在内存中临时保留。可选的 Gemini 扩展使用 Chrome 现有的登录状态查询 Google。核对 Antigravity 与 Gemini 是否使用同一账号时，插件仅在本机内存中比对临时摘要，不保存邮箱。核对 Ultra 时只识别 Google One 当前方案的标题。插件不访问付款记录，也不保存账单或信用卡信息。
+任务识别和用量汇总在本机完成，无需录屏或填写 API 密钥。应用读取本地任务标题和会话用量，在用户缓存目录中保存文件标识、进度、按小时汇总的计数和任务编号。Gemini 和 Claude 普通聊天的周额度变化和任务时间保存在本机偏好设置中。为区分 Claude 的组织，应用还保存一段组织标识摘要。读取压缩归档时会短暂调用 ChatGPT 自带的 Node 进程。刷新 ChatGPT 额度或打开多日用量页时，应用可能通过已登录的 ChatGPT 客户端发起只读查询。账户累计和日记录仅在内存中临时保留。可选的 Gemini 扩展使用 Chrome 现有的登录状态查询 Google。核对 Antigravity 与 Gemini 是否使用同一账号时，插件仅在本机内存中比对临时摘要，不保存邮箱。核对 Ultra 时只识别 Google One 当前方案的标题。插件不访问付款记录，也不保存账单或信用卡信息。
 
 面板展开时使用系统玻璃材质和 Core Animation。任务列表只绘制可见行及相邻缓冲行，更新内存读数和概览用量时只重画对应区域。收起后释放大图层和滚动视图。macOS 可能保留字体、绘图缓存和空闲内存页。测量方法见 [构建与测试](docs/Development.md)。
 

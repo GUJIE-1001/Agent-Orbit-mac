@@ -96,6 +96,7 @@ final class ClientLogs {
     private var claudeTime:Date?
     private var claudeQuota:Quota?
     private var lastClaude:Date?
+    private var readings=[ClaudeReading]()
     private let gem=GeminiEvents()
     private var tails=[String:Tail]()
     private var conversations=[String:Job]()
@@ -115,7 +116,7 @@ final class ClientLogs {
     }
     private func readClaude() {
         guard let attributes=try? fm.attributesOfItem(atPath:claudeFile) else {
-            claudeQuota=nil;lastClaude=nil;claudeTime=nil
+            claudeQuota=nil;lastClaude=nil;claudeTime=nil;readings=[]
             return
         }
         guard let stamp=attributes[.modificationDate] as? Date,stamp != claudeTime,
@@ -125,9 +126,23 @@ final class ClientLogs {
         claudeTime=stamp
         lastClaude=samples.last.flatMap{unix($0["t"])}
         claudeQuota=nil
+        readings=[]
         if let date=lastClaude,let sample=samples.last {
             let usage=sample["u"] as? JSON ?? [:]
             claudeQuota=Quota.parse(usage,date:date,claude:true)
+            if let last=ClaudeReading(sample),last.reset>Date() {
+                let org=sample["org"] as? String
+                readings.append(last)
+                for item in samples.dropLast().reversed() {
+                    guard item["org"] as? String == org else {break}
+                    guard let point=ClaudeReading(item,scope:last.scope) else {continue}
+                    guard abs(point.reset.timeIntervalSince(last.reset))<180 else {break}
+                    readings.append(point)
+                    // Only recently finished replies can still be attributed.
+                    if last.at.timeIntervalSince(point.at)>7200 {break}
+                }
+                readings.reverse()
+            }
             if claudeQuota?.plan==nil,let plan=Quota.subscription(usage,claude:true) ?? Quota.subscription(sample,claude:true) {
                 if claudeQuota==nil {claudeQuota=Quota(date:date)}
                 claudeQuota?.plan=plan
@@ -169,6 +184,7 @@ final class ClientLogs {
         readClaude()
         out.claude=claudeQuota
         out.claudeSample=lastClaude
+        out.claudeReadings=readings
         let logs=(try? fm.contentsOfDirectory(atPath:gemDir))?.filter{$0.hasPrefix("diagnostic") && $0.hasSuffix(".log")} ?? []
         if let file=logs.max() {
             if !ready,let chatSince {historySeed=previousChats(logs,since:chatSince)}

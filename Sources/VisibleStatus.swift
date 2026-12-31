@@ -79,6 +79,8 @@ private enum Access {
                     if ["侧边栏","側邊欄","sidebar","对话消息","對話訊息","conversation messages","chat history","聊天记录"].contains(name) {continue}
                 }
                 let boundary=role=="AXWebArea"
+                if boundary,agent == .claude,let url=attr(node,"AXURL") as? URL,
+                   let route=url.pathComponents.dropFirst().first,["code","cowork"].contains(route) {continue}
                 for child in children(node) {
                     todo.append((child,boundary ? 1:depth+1,web || boundary))
                 }

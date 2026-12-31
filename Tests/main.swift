@@ -44,6 +44,22 @@ func testClaudeSubscription() throws {
     require(snap.claude==nil,"discard previous Claude quota after plan change")
     try sample(["subscription_type":"Free"])
     require(snap.claude?.plan=="Free" && snap.claude?.valid==false,"Free membership can be displayed without inventing limits")
+    let tick=Date().addingTimeInterval(-120)
+    let until=tick.addingTimeInterval(3600).timeIntervalSince1970
+    func sampleAt(_ offset:Double,_ n:Double,_ org:String)->JSON {
+        ["org":org,"t":Int64(tick.addingTimeInterval(offset).timeIntervalSince1970*1000),
+         "u":["subscription_type":"max_20x","seven_day":["utilization":n,"resets_at":until]]]
+    }
+    let history=[sampleAt(0,20,"one"),sampleAt(15,1,"two"),sampleAt(30,1.25,"two")]
+    try JSONSerialization.data(withJSONObject:["samples":history]).write(to:file)
+    try fm.setAttributes([.modificationDate:tick],ofItemAtPath:file.path)
+    logs.update(&snap)
+    require(snap.claude?.plan=="Max" && snap.claudeReadings.map(\.used)==[10_000,12_500],
+            "Claude history restricts fractional samples to the current organization")
+    require(abs((snap.claudeSample ?? .distantPast).timeIntervalSince(tick)-30)<0.002,
+            "Claude millisecond sample timestamps")
+    require(Quota.claudeBadge("Claude Ultra")=="Ultra" && Quota.subscription(["plan":"Ultra"],claude:true)=="Ultra",
+            "Ultra from either sidebar or usage metadata")
 }
 try testClaudeSubscription()
 require(Quota.parse(["limit_id":"other","primary":["used_percent":32,"resets_at":Date().timeIntervalSince1970+10]],date:Date()) == nil,"unrelated limits are ignored")

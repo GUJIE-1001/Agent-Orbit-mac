@@ -13,6 +13,6 @@ build/check "$@"
     Sources/WindowVisibility.swift Tests/Visibility.swift -o build/visibility
 build/visibility "$@"
 /usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -Osize \
-    -module-cache-path "$PWD/build/Modules" Sources/{Model,Tokens}.swift \
-    Tests/TokenTests.swift -o build/tokens
+    -module-cache-path "$PWD/build/Modules" Sources/{Model,Tokens,ClaudeTokens}.swift \
+    Tests/TokenTests.swift Tests/ClaudeTokenTests.swift -o build/tokens
 build/tokens "$@"

@@ -245,7 +245,43 @@ extension Controller {
         data.claude=q(86,65,2)
         redraw()
         canvas.updateLayer()
-        check(canvas.chart==nil && book.series(.today).count(.claude)==nil,"quota alone never creates Claude tokens")
+        check(canvas.chart==nil && book.series(.today).count(.claude)==nil,"unknown plan and no observed chat create no Claude tokens")
+        let priorBook=book,priorRecent=recent
+        let priorPlan=claudePlan
+        claudePlan="Pro"
+        data.claude?.plan="Pro"
+        let end=now.addingTimeInterval(3600)
+        func point(_ used:Double,_ seconds:Double)->ClaudeReading {
+            ClaudeReading(["t":now.timeIntervalSince1970+seconds,
+                           "u":["seven_day":["utilization":used,"resets_at":end.timeIntervalSince1970]]])!
+        }
+        let codeJob=Job(id:"cc:sample",agent:.claude,title:"",start:now)
+        let chatJob=Job(id:"reply-sample",agent:.claude,title:"",start:now)
+        let chatEvent=ResultEvent(job:chatJob,end:.done,at:now.addingTimeInterval(2))
+        let codeEvent=ResultEvent(job:codeJob,end:.done,at:now.addingTimeInterval(1))
+        data.claudeReadings=[point(34,-120)]
+        recordClaude()
+        book.hours[.claude]=[Int(hour.timeIntervalSince1970):360_000]
+        book.codeTimes=[now:360_000]
+        book.turns[codeJob.id]=360_000
+        recent=[chatEvent,codeEvent]
+        recordClaude([chatEvent])
+        data.claudeReadings.append(point(35,5))
+        recordClaude()
+        redraw()
+        shot("31-Claude")
+        check(tokens(for:chatJob)==7_820_000 && tokens(for:codeJob)==360_000,
+              "Claude task rows show separate amounts from a mixed sample")
+        check(canvas.chart?.series.count(.claude)==8_180_000 && canvas.chart?.series.values.reduce(0,+)==8_180_000,
+              "Claude chart combines chat and measured Code tokens exactly once")
+        show(.tasks)
+        shot("32-ClaudeTasks")
+        show(.desk)
+        shot("33-ClaudeOverview")
+        check(book.series(.today).count(.claude)==8_180_000,"Claude total agrees with the chart in overview")
+        book=priorBook;recent=priorRecent;claudePlan=priorPlan
+        claudeLedger=ClaudeLedger()
+        data.claudeReadings=[]
         data.claude=nil
         click(75,top/2)
         click(94,top+27)

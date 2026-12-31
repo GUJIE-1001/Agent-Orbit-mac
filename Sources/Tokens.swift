@@ -162,6 +162,10 @@ struct TokenBook:Equatable {
     var gravityTokens:Int {gravityHours.values.reduce(0,+)}
     var gravityHistory=[ResultEvent]()
     var chat=ChatTotals()
+    var claudeChat=ChatTotals()
+    var codeTimes=[Date:Int]()
+    var codeHistory=[ResultEvent]()
+    var indexedHistory:[ResultEvent] {gravityHistory+codeHistory}
 
     // Reuse the local calendar buckets, including 23/25-hour days. The
     // combined chart already contains this usage and must not add it again.
@@ -172,6 +176,7 @@ struct TokenBook:Equatable {
 
     func tokens(for job:Job)->Int? {
         if job.agent == .gemini && !job.isGravity {return chat.turns[job.start] ?? turns[job.id]}
+        if job.agent == .claude && !job.isClaudeCode {return claudeChat.turns[job.start] ?? turns[job.id]}
         return turns[job.id]
     }
 
@@ -181,6 +186,7 @@ struct TokenBook:Equatable {
         // today's local activity, so never add session totals to the profile.
         var sources=hours
         if !chat.hours.isEmpty {sources[.gemini,default:[:]].merge(chat.hours,uniquingKeysWith:+)}
+        if !claudeChat.hours.isEmpty {sources[.claude,default:[:]].merge(claudeChat.hours,uniquingKeysWith:+)}
         let profile=span == .today || (span != .all && account?.latest==nil) ? nil:account
         if let profile {sources[.openAI]=profile.days}
         let start:Date, unit:Calendar.Component
@@ -251,6 +257,8 @@ private struct MeterFile:Codable {
         var end:Date,amount:Int,failed:Bool
     }
     var gravityTurns:[GravityTurn]?
+    var codeCalls:[ClaudeCall]?
+    var codeStart:Date?
     var gravitySteps:Int?
     var hours=[Int:Int](), turns=[String:Int]()
 
@@ -412,7 +420,8 @@ final class TokenIndex {
         let work=discover ? sources:updates.map{sources[$0]}
         for f in work {
             if let existing=meters[f.key],existing.size==f.size,existing.stamp==f.stamp,
-               existing.gravitySteps==nil || existing.gravityTurns != nil {continue}
+               existing.gravitySteps==nil || existing.gravityTurns != nil,
+               f.agent != .claude || existing.codeCalls != nil {continue}
             scanned+=1
             changed=true
             if f.file.pathExtension=="zst" {archived.append(f);continue}
@@ -430,7 +439,18 @@ final class TokenIndex {
                     m.offset=at
                 } else if f.agent == .gemini && f.file.lastPathComponent.hasPrefix("transcript") {
                     try readGravity(f.file,&m)
-                } else {try readClient(f,&m)}
+                } else if f.agent == .claude {
+                    if let old=meters[f.key],old.size<f.size,old.codeCalls != nil {m=old}
+                    var log=ClaudeLog(previous:m.codeCalls ?? [],start:m.codeStart)
+                    let input=try FileHandle(forReadingFrom:f.file)
+                    defer {try? input.close()}
+                    m.offset=try lines(input,from:m.offset,limit:1024*1024){line in
+                        if line.range(of:Self.usageKey) != nil || line.range(of:Self.inputKey) != nil,
+                           let item=dict(line) {log.accept(item)}
+                    }
+                    m.codeCalls=log.calls
+                    m.codeStart=log.start
+                } else {try readGemini(f,&m)}
                 m.size=f.size;m.stamp=f.stamp
                 meters[f.key]=m
             } catch {failed=true}
@@ -439,8 +459,28 @@ final class TokenIndex {
         if !cold && !changed && failed==last.incomplete {return last}
         var book=TokenBook()
         book.incomplete=failed
+        var seenCode=Set<String>()
+        let recent=Date().addingTimeInterval(-8*86400)
+        let calendar=Calendar.current
         for f in sources {
             guard let m=meters[f.key] else {continue}
+            if let calls=m.codeCalls {
+                var tasks=[Date:(Date,Int)]()
+                for call in calls where seenCode.insert(call.id).inserted {
+                    guard let hour=calendar.dateInterval(of:.hour,for:call.at)?.start else {continue}
+                    book.hours[.claude,default:[:]][Int(hour.timeIntervalSince1970),default:0]+=call.amount
+                    if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
+                    let prior=tasks[call.start]
+                    tasks[call.start]=(max(prior?.0 ?? call.at,call.at),(prior?.1 ?? 0)+call.amount)
+                }
+                for (start,(end,n)) in tasks.sorted(by:{$0.value.0>$1.value.0}).prefix(32) {
+                    let id="cc:\(f.key):\(start.timeIntervalSince1970)"
+                    let job=Job(id:id,agent:.claude,title:"",start:start)
+                    book.codeHistory.append(ResultEvent(job:job,end:.done,at:end))
+                    book.turns[id]=n
+                }
+                continue
+            }
             if let steps=m.gravitySteps {
                 book.gravitySteps+=steps
                 book.gravityHours.merge(m.hours,uniquingKeysWith:+)
@@ -455,6 +495,9 @@ final class TokenIndex {
             for (time,n) in m.hours {book.hours[f.agent,default:[:]][time,default:0]+=n}
             for (id,n) in m.turns {book.turns[id,default:0]+=n}
         }
+        book.codeHistory.sort{$0.at==$1.at ? $0.job.id<$1.job.id:$0.at>$1.at}
+        for e in book.codeHistory.dropFirst(32) {book.turns.removeValue(forKey:e.job.id)}
+        book.codeHistory=Array(book.codeHistory.prefix(32))
         book.gravityHistory.sort{$0.at==$1.at ? $0.job.id<$1.job.id:$0.at>$1.at}
         book.gravityHistory=Array(book.gravityHistory.prefix(32))
         if changed && (!archived.isEmpty || -lastSave.timeIntervalSinceNow>30),let cache {
@@ -547,17 +590,13 @@ final class TokenIndex {
         m.gravityTurns=Array(turns.suffix(32))
     }
 
-    private func readClient(_ f:Source,_ m:inout MeterFile) throws {
+    private static let usageKey=Data(#""usage""#.utf8)
+    private static let inputKey=Data(#""user""#.utf8)
+    private func readGemini(_ f:Source,_ m:inout MeterFile) throws {
         var seen=[String:(String,Int)]()
         func accept(_ item:JSON) {
             guard let time=item["timestamp"] as? String else {return}
-            if f.agent == .claude, item["type"] as? String=="assistant",
-               let message=item["message"] as? JSON,let usage=message["usage"] as? JSON,
-               let id=message["id"] as? String {
-                let n=["input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens"]
-                    .reduce(0){$0+min(1_000_000_000,max(0,usage[$1] as? Int ?? 0))}
-                seen[id]=(time,n)
-            } else if f.agent == .gemini,item["type"] as? String=="gemini",
+            if item["type"] as? String=="gemini",
                       let usage=item["tokens"] as? JSON,let n=usage["total"] as? Int {
                 seen[item["id"] as? String ?? time]=(time,n)
             }
@@ -568,7 +607,7 @@ final class TokenIndex {
         } else {
             let input=try FileHandle(forReadingFrom:f.file)
             defer {try? input.close()}
-            let key=Data((f.agent == .claude ? #""usage""#:#""tokens""#).utf8)
+            let key=Data(#""tokens""#.utf8)
             try lines(input,limit:1024*1024){line in
                 if line.range(of:key) != nil,let item=dict(line) {accept(item)}
             }
