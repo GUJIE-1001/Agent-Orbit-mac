@@ -154,6 +154,11 @@ extension Controller {
         check(page == .tokens && filter == .gemini && span == .today,"today row opens agent chart")
         selectAgent(.claude)
         shot("09-NoData")
+        data.claude=q(86,65,2)
+        redraw()
+        canvas.updateLayer()
+        check(canvas.chart==nil && book.series(.today).count(.claude)==nil,"quota alone never creates Claude tokens")
+        data.claude=nil
         click(75,top/2)
         click(94,top+27)
         check(page == .mini,"agent title opens the app route")
@@ -193,6 +198,31 @@ extension Controller {
             show(.tokens)
             selectAgent(nil);selectSpan(.all)
             shot("13-本机历史")
+            if args.contains("--live") {
+                let local=book.series(.today).count(.openAI)
+                accountDue = .distantPast
+                selectSpan(.today)
+                check(!readingAccount,"today does not query the account")
+                selectAgent(.openAI)
+                selectSpan(.all)
+                check(pendingAccount,"multi-day tab requests the account")
+                let deadline=Date().addingTimeInterval(15)
+                while readingAccount && deadline.timeIntervalSinceNow>0 {
+                    RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+                }
+                guard let account=book.account,let lifetime=account.lifetime else {
+                    print("FAIL Codex usage RPC");exit(2)
+                }
+                shot("14-Codex")
+                check(canvas.chart?.series.count(.openAI)==lifetime,"displayed all-time count matches Codex profile")
+                check(book.series(.today).count(.openAI)==local,"account query leaves today unchanged")
+                print("Codex lifetime",lifetime,"days",account.days.count,"daily sum",account.days.values.reduce(0,+))
+                selectAgent(nil)
+                shot("15-全部")
+                selectSpan(.week)
+                shot("16-本周")
+                check(!readingAccount && accountDue>Date(),"period changes reuse the profile")
+            }
         }
         show(.mini)
         canvas.updateLayer()

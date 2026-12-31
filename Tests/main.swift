@@ -21,6 +21,29 @@ let q=Quota.parse(["limit_id":"codex","primary":["used_percent":32,"window_minut
 require(q?.first?.left == 68 && q?.second == nil,"remaining and expired windows")
 require(Quota.parse(["five_hour":["utilization":10,"resets_at":Date().timeIntervalSince1970+10]],date:Date(),claude:true)?.first?.left==90,"Claude recognized schema")
 require(Quota.parse([:],date:Date(),claude:true)==nil,"empty is not zero")
+require(Quota.parse(["five_hour":["utilization":true,"resets_at":Date().timeIntervalSince1970+600]],date:Date(),claude:true)==nil,"boolean is not a percentage")
+func testClaudeSubscription() throws {
+    let dir=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("build/.claude-"+UUID().uuidString)
+    defer {try? fm.removeItem(at:dir)}
+    let file=dir.appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
+    try fm.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+    let logs=ClientLogs(root:dir.path)
+    var snap=Snapshot(),samples=[JSON]()
+    func sample(_ usage:Any) throws {
+        let date=Date().addingTimeInterval(Double(samples.count)-5)
+        samples.append(["t":date.timeIntervalSince1970,"u":usage])
+        try JSONSerialization.data(withJSONObject:["samples":samples]).write(to:file)
+        try fm.setAttributes([.modificationDate:date],ofItemAtPath:file.path)
+        logs.update(&snap)
+    }
+    try sample(JSON())
+    require(snap.claude==nil,"empty Claude usage")
+    try sample(["seven_day":["utilization":35,"resets_at":Date().timeIntervalSince1970+600]])
+    require(snap.claude?.second?.left==65 && snap.claude?.plan==nil,"Claude usage appears without restart or guessed plan")
+    try sample(NSNull())
+    require(snap.claude==nil,"discard previous Claude quota after plan change")
+}
+try testClaudeSubscription()
 require(Quota.parse(["limit_id":"other","primary":["used_percent":32,"resets_at":Date().timeIntervalSince1970+10]],date:Date()) == nil,"unrelated limits are ignored")
 if let m=MemorySample.read() {print("system",m.value,m.state)}
 if CommandLine.arguments.contains("--local") {

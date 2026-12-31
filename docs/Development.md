@@ -50,6 +50,14 @@ bash build.sh
 
 展开时按需读取会话目录，任务进行中每三秒检查最近写入的未压缩文件，目录和新会话在展开、任务变化和每分钟刷新时重新发现。只追加的 Codex 文件从上次完整行的末尾继续读取。缓存位于 `~/Library/Caches/local.clearlove.AgentIsland/tokens-v2.plist`，保存文件标识和时间戳、读取位置、计数与任务编号。常规收起状态不轮询会话目录，收到可计量的任务结束事件时会按需刷新。
 
+### Codex 账户与本机记录
+
+多日用量页通过 ChatGPT 自带的 `codex app-server --stdio` 调用只读方法 `account/usage/read`。首次打开时异步查询，成功后 15 分钟内复用，失败后至少间隔 90 秒再试。手动刷新 ChatGPT 额度会使旧统计失效。收起时不轮询账户历史。额度与历史查询通过同一串行队列执行。
+
+- 「全部」优先显示 `summary.lifetimeTokens`。图表和其他历史时段使用 `dailyUsageBuckets`，按返回的日历日期分组。末尾没有上报的日期不画成零。分日合计与累计不一致时保留累计并提示图表不完整。
+- 本机索引负责今天和单个任务。账户接口不可用时，历史页显示本机记录。每个时段只选一种 Codex 数据源，避免同一会话被计算两次。
+- Gemini 和 Claude 仅使用明确的 Token 计数。Claude 桌面额度记录更新时自动识别有效窗口，空样本会清除先前的额度。缺少数据时不参与合计。
+
 ## Chrome 扩展与本机通信
 
 扩展的离线测试需要 Python 3 和较新的 Node.js，已用 Node.js 24 验证。
@@ -74,6 +82,9 @@ bash test.sh --local
 
 # 验证归档读取与本机用量页面，输出可能包含个人数据
 bash verify.sh --local
+
+# 通过已登录客户端在线核对累计、分日合计和面板读数
+bash verify.sh --local --live
 
 # 完成 Chrome 离线测试后，可回放已有 Gemini 任务日志
 build/usage-timing --replay

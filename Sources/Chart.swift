@@ -127,9 +127,21 @@ extension IslandView {
         let series=controller.book.series(span,agent:a)
         let value=series.count(a)
         let y=top+17
-        let caption=(a?.rawValue ?? tr("全部 Agent","All agents"))+"  ·  "+tr("已记录 Token","Recorded tokens")
-        label(caption,r(49,y,w-470,21),12,.medium,sub)
-        label(controller.tokensBusy ? "…":exact(value),r(47,y+17,w-443,53),36,.medium,text,.left,true)
+        let waiting=controller.pendingAccount && (a==nil || a == .openAI)
+        let busy=waiting || (controller.tokensBusy && !(a == .openAI && series.profile != nil))
+        var source=tr("本机记录","Local records")
+        if waiting {source=tr("正在同步 Codex","Syncing Codex")}
+        else if let profile=series.profile {
+            source=a==nil ? tr("含 Codex 账户","Includes Codex profile"):tr("Codex 账户","Codex profile")
+            if let date=profile.latest {
+                let d=Calendar.current.dateComponents([.month,.day],from:date)
+                source+=tr(" · 最近记录 "," · Last record ")+"\(d.month!)/\(d.day!)"
+            }
+        }
+        let caption=(a?.rawValue ?? tr("全部 Agent","All agents"))+"  ·  "+source
+        setAccessibilityLabel(span.label+" · "+caption+" · "+(busy ? "…":exact(value))+" tokens")
+        label(caption,r(49,y,w-450,21),12,.medium,sub)
+        label(busy ? "…":exact(value),r(47,y+17,w-443,53),36,.medium,text,.left,true)
         let tabs=r(w-393,y+13,345,33)
         fill(tabs,wash,12)
         for (i,s) in TokenSpan.allCases.enumerated() {
@@ -141,11 +153,11 @@ extension IslandView {
         let divide=w-269
         fill(r(divide,y+82,0.75,176),rule)
         let plotBox=r(96,y+96,divide-130,138)
-        if value != nil {
+        if !busy,value != nil,series.shown>0 {
             let peak=max(1,series.values.max() ?? 0)
             let magnitude=pow(10.0,floor(log10(Double(peak))))
             let ceiling=max(2,Int(ceil(Double(peak)/magnitude*2)*magnitude/2))
-            let shown=span == .today ? series.dates.prefix(while:{$0<=Date()}).count:series.dates.count
+            let shown=series.shown
             let plot=Plot(box:plotBox,series:series,color:tint(a),ceiling:ceiling,shown:shown)
             chart=plot
             for i in 0...2 {
@@ -161,7 +173,8 @@ extension IslandView {
             curve((0..<shown).map(plot.point),plot.color,baseline:plotBox.maxY,small:false)
         } else {
             symbol("chart.xyaxis.line",r((divide+39)/2-14,plotBox.midY-24,28,25),muted,20)
-            label(controller.tokensBusy ? tr("正在读取用量…","Reading usage…"):tr("暂未读到 Token 记录","No token counts available"),r(47,plotBox.midY+9,divide-55,28),13,.medium,sub,.center)
+            let missing=value==nil ? tr("暂未读到 Token 记录","No token counts available"):tr("暂无分日记录","No daily records in this range")
+            label(busy ? tr("正在读取用量…","Reading usage…"):missing,r(47,plotBox.midY+9,divide-55,28),13,.medium,sub,.center)
         }
         let x=divide+18,width=w-x-39
         let agents:[Agent?]=[nil]+Agent.allCases
@@ -173,12 +186,15 @@ extension IslandView {
             else {symbol("square.grid.2x2",r(x+9,row.midY-10,20,20),mint,13)}
             label(item?.rawValue ?? tr("全部","All"),r(x+35,row.minY,78,38),13,selected ? .semibold:.medium,selected ? text:sub)
             let n=series.count(item)
-            label(million(n),r(row.maxX-106,row.minY,94,38),13,.medium,n==nil ? muted:selected ? tint(item):text,.right,true)
+            let reading=controller.pendingAccount && (item==nil || item == .openAI)
+            label(reading ? "…":million(n),r(row.maxX-106,row.minY,94,38),13,.medium,n==nil ? muted:selected ? tint(item):text,.right,true)
             tap(row){[unowned self] in controller.selectAgent(item)}
         }
-        let note=controller.book.incomplete ? tr("部分记录未能读取","Some files unavailable"):tr("—  表示没有可读记录","—  No readable counts")
-        if controller.book.incomplete || series.totals.count<Agent.allCases.count {
-            label(note,r(x+11,y+249,width,20),10.5,.regular,muted)
-        }
+        let note:String
+        if series.profile?.partial==true {note=tr("账户分日记录不完整","Partial daily records")}
+        else if controller.book.incomplete {note=tr("部分记录未能读取","Some files unavailable")}
+        else if series.totals.count<Agent.allCases.count {note=tr("—  表示没有可读记录","—  No readable counts")}
+        else {return}
+        label(note,r(x+11,y+249,width,20),10.5,.regular,muted)
     }
 }

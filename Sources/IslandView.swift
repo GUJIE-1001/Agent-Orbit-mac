@@ -346,10 +346,11 @@ final class IslandView:NSView {
             if i>0 {fill(r(start.rounded(),y+3,0.75,195),rule)}
             logo(a,x,y+3,21)
             let length=label(a.rawValue,r(x+29,y,96,26),17,.semibold)
-            let plan=q?.plan ?? a.plan
-            let badge=r(x+38+length,y+3,min(width-68-length,CGFloat(plan.count)*6.8+12),20)
-            fill(badge,wash,5)
-            label(plan,badge,11,.medium,sub,.center)
+            if let plan=q?.plan,!plan.isEmpty {
+                let badge=r(x+38+length,y+3,min(width-68-length,CGFloat(plan.count)*6.8+12),20)
+                fill(badge,wash,5)
+                label(plan,badge,11,.medium,sub,.center)
+            }
             let reload=r(x+width-24,y-1,28,28)
             let busy=(a == .openAI && controller.loading) || (a == .gemini && controller.sync.querying)
             symbol(busy ? "ellipsis":"arrow.clockwise",reload,muted,12)
@@ -395,7 +396,7 @@ final class IslandView:NSView {
         let m=label(controller.tokensBusy ? "…":exact(day.count(nil)),r(61+n,y+10,216,47),25,.medium,text,.left,true)
         label("tokens",r(68+n+m,y+16,60,39),12,.medium,sub)
         let series=controller.book.series(.week)
-        if series.count(nil) != nil {spark(series.values,in:r(w-355,y+22,156,25),color:mint)}
+        if series.count(nil) != nil {spark(Array(series.values.prefix(series.shown)),in:r(w-355,y+22,156,25),color:mint)}
     }
     private func settings() {
         let x:CGFloat=37

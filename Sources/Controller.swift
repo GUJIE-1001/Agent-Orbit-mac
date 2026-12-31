@@ -7,6 +7,9 @@ final class Controller:NSObject,NSApplicationDelegate {
     private let index=TokenIndex()
     private var indexing=false
     private var pendingScan=false
+    private lazy var accountDue:Date=testing ? .distantFuture:.distantPast
+    private var readingAccount=false
+    var pendingAccount:Bool {readingAccount && book.account==nil && span != .today}
     private(set) var book=TokenBook()
     private(set) var indexed=false
     private(set) var span:TokenSpan = .week
@@ -159,6 +162,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.monitor.refresh()
             if !self.sync.connected || self.hasUsageWindow {self.visible.readGemini()}
             if self.page.dashboard {self.loadTokens()}
+            if self.page == .tokens {self.loadAccount()}
             self.configureTimers()
         }
         #endif
@@ -271,6 +275,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         if next == .preferences {back=old.dashboard ? old:.desk}
         page=next
+        if next == .tokens {loadAccount()}
         if next == .mini {
             detail=false
             resetFocus(relayout:false)
@@ -328,7 +333,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         case .mini:text=focus.rawValue+" "+data.overview(focus)+tr("，点按展开工作台",", open dashboard")
         case .preferences:text=tr("设置，语言，退出插件","Settings, language, quit")
         case .tasks:text=tr("进行中","Running")+" \(jobs.count)   "+tr("最近结束","Recent")+" \(recent.count)"
-        case .tokens:text=span.label+" · "+million(book.series(span,agent:filter).count(filter))+" tokens"
+        case .tokens:return // The chart sets its label from the already computed series.
         default:text=Agent.allCases.map{$0.rawValue+" "+data.overview($0)}.joined(separator:", ")
         }
         canvas.setAccessibilityLabel(text)
@@ -341,7 +346,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if !testing {defaults.set(english ? "en":"zh",forKey:"language")}
         redraw()
     }
-    func selectSpan(_ s:TokenSpan){span=s;redraw()}
+    func selectSpan(_ s:TokenSpan){span=s;loadAccount();redraw()}
     func selectAgent(_ a:Agent?){filter=a;redraw()}
     func tokens(for job:Job)->Int? {book.turns[job.id]}
     func open(_ a:Agent) {
@@ -350,7 +355,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     func refresh(_ a:Agent) {
         guard !testing else {return}
-        if a == .openAI {reload();return}
+        if a == .openAI {book.account=nil;accountDue = .distantPast;reload();return}
         monitor.refresh()
         if a == .gemini {
             if sync.enabled {sync.manual()}
@@ -361,6 +366,23 @@ final class Controller:NSObject,NSApplicationDelegate {
         visible.readGemini(refresh:true)
         DispatchQueue.main.asyncAfter(deadline:.now()+0.85){[weak self] in self?.visible.readGemini()}
     }
+    // Only the multi-day chart needs the account history. Switching filters
+    // shares one in-flight request, with no background polling while closed.
+    private func loadAccount() {
+        guard page == .tokens,span != .today,!readingAccount,Date()>=accountDue else {return}
+        readingAccount=true
+        LiveQuery.queue.async { [weak self] in
+            let profile=autoreleasepool {LiveQuery.usage().flatMap{AccountTokens($0)}}
+            DispatchQueue.main.async {
+                guard let self else {return}
+                self.readingAccount=false
+                self.accountDue=Date().addingTimeInterval(profile == nil ? 90:900)
+                self.book.account=profile
+                if self.page == .tokens && self.span != .today {self.redraw()}
+                else if self.page == .desk {self.canvas.updateTokens()}
+            }
+        }
+    }
     private func loadTokens(full:Bool=true) {
         guard !testing else {return}
         if indexing {pendingScan=pendingScan || full;return}
@@ -369,8 +391,13 @@ final class Controller:NSObject,NSApplicationDelegate {
             guard let self else {return}
             let value=autoreleasepool {self.index.read(full:full)}
             DispatchQueue.main.async {
-                let changed = !self.indexed || self.book != value
-                self.book=value
+                var merged=value
+                merged.account=self.book.account
+                let unchangedHistory=self.indexed && self.page == .tokens && self.span != .today &&
+                    self.book.account?.latest != nil && self.book.incomplete==merged.incomplete &&
+                    self.book.hours[.gemini]==merged.hours[.gemini] && self.book.hours[.claude]==merged.hours[.claude]
+                let changed = !unchangedHistory && (!self.indexed || self.book != merged)
+                self.book=merged
                 self.indexed=true
                 self.indexing=false
                 if changed {self.canvas.updateTokens()}

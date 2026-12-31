@@ -146,14 +146,24 @@ final class CodexReader {
 }
 
 enum LiveQuery {
+    static let queue=DispatchQueue(label:"local.island.codex-rpc",qos:.utility)
     // Use the signed-in desktop client's own read-only RPC. No API keys or auth files.
     static func run() -> Quota? {
+        guard let result=read("account/rateLimits/read") else {return nil}
+        let map=result["rateLimitsByLimitId"] as? JSON
+        guard let raw=(map?["codex"] ?? result["rateLimits"]) as? JSON else {return nil}
+        return Quota.parse(raw,date:Date(),live:true)
+    }
+    static func usage() -> JSON? {read("account/usage/read")}
+
+    private static func read(_ method:String) -> JSON? {
         let path = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
         guard fm.isExecutableFile(atPath:path) else {return nil}
         let p=Process(), input=Pipe(), output=Pipe()
         p.executableURL=URL(fileURLWithPath:path)
         p.arguments=["app-server","--stdio"]
-        p.currentDirectoryURL=URL(fileURLWithPath:"/private/tmp")
+        p.currentDirectoryURL=fm.homeDirectoryForCurrentUser
+        p.qualityOfService = .utility
         p.standardInput=input; p.standardOutput=output; p.standardError=FileHandle.nullDevice
         do {try p.run()} catch {return nil}
         let timeout=DispatchWorkItem { if p.isRunning {p.terminate()} }
@@ -167,7 +177,7 @@ enum LiveQuery {
         }
         func send(_ line:String) throws { try input.fileHandleForWriting.write(contentsOf:Data((line+"\n").utf8)) }
         do {
-            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Island","version":"1.0.0"}}}"#)
+            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Island","version":"2.0.2"},"capabilities":{"experimentalApi":true}}}"#)
             var buf = Data()
             while buf.count<1048576 {
                 let data=output.fileHandleForReading.availableData
@@ -180,12 +190,8 @@ enum LiveQuery {
                     if obj["error"] != nil {return nil}
                     if id==0 {
                         try send(#"{"method":"initialized","params":{}}"#)
-                        try send(#"{"id":1,"method":"account/rateLimits/read","params":{}}"#)
-                    } else if id==1, let result=obj["result"] as? JSON {
-                        let map=result["rateLimitsByLimitId"] as? JSON
-                        guard let raw=(map?["codex"] ?? result["rateLimits"]) as? JSON else {return nil}
-                        return Quota.parse(raw,date:Date(),live:true)
-                    }
+                        try send(#"{"id":1,"method":"\#(method)","params":{}}"#)
+                    } else if id==1 {return obj["result"] as? JSON}
                 }
             }
         } catch {return nil}

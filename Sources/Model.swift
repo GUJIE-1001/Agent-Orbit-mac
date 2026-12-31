@@ -10,9 +10,6 @@ enum Agent: String, CaseIterable {
         case .claude: return "com.anthropic.claudefordesktop"
         }
     }
-    var plan: String {
-        switch self { case .openAI: return "Plus"; case .gemini: return "Pro"; case .claude: return "Free" }
-    }
     static func find(_ id: String?) -> Agent? { allCases.first { $0.bundle == id } }
     func openApp() {
         guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle) else {return}
@@ -70,7 +67,7 @@ struct WindowLimit: Equatable {
     init?(_ raw: Any?, minutes defaultMins: Int) {
         guard let x = raw as? JSON,
               let used = (x["usedPercent"] ?? x["used_percent"] ?? x["utilization"]) as? NSNumber,
-              (0...100).contains(used.doubleValue),
+              CFGetTypeID(used) != CFBooleanGetTypeID(),(0...100).contains(used.doubleValue),
               let date = unix(x["resetsAt"] ?? x["resets_at"]) else {return nil}
         self.init(left: Int((100-used.doubleValue).rounded()), reset: date,
                   minutes: (x["windowDurationMins"] ?? x["window_minutes"]) as? Int ?? defaultMins)

@@ -51,6 +51,36 @@ struct TokenTests {
         check(b.series(.week,now:now).values.count==7 && b.series(.week,now:now).count(nil)==4650,"rolling seven days")
         check((28...31).contains(b.series(.month,now:now).values.count) && (12...13).contains(b.series(.year,now:now).values.count),"calendar month and year")
         check(b.series(.all,agent:.claude,now:now).values.reduce(0,+)==100 && TokenBook().series(.all).count(nil)==nil,"filter plus unknown vs zero")
+        // A profile can include the same events as the local index, plus
+        // sessions from other machines. The two sources must never be added.
+        var zoned=Calendar(identifier:.gregorian)
+        zoned.timeZone=TimeZone(identifier:"America/Los_Angeles")!
+        let ref=zoned.date(from:DateComponents(year:2026,month:3,day:9,hour:12))!
+        let localHour=Int(ref.timeIntervalSince1970)
+        var profile=TokenBook(hours:[.openAI:[localHour:7],.claude:[localHour:2]],turns:["T":7])
+        let daily:[JSON]=[["startDate":"2024-02-29","tokens":100],["startDate":"2026-03-02","tokens":30],
+                          ["startDate":"2026-03-08","tokens":10],["startDate":"2026-03-09","tokens":8]]
+        let raw:JSON=["summary":["lifetimeTokens":148],"dailyUsageBuckets":daily+[daily[0]]]
+        profile.account=AccountTokens(raw,calendar:zoned)
+        func series(_ span:TokenSpan)->TokenSeries {profile.series(span,agent:.openAI,now:ref,calendar:zoned)}
+        check(series(.all).count(.openAI)==148 && series(.all).count(nil)==150 && series(.all).values.reduce(0,+)==148,
+              "profile replaces local Codex only, deduplicating repeated dates")
+        check(series(.week).values==[0,0,0,0,0,10,8] && series(.month).count(.openAI)==48 && series(.year).count(.openAI)==48,
+              "calendar labels survive DST and rolling range boundaries")
+        check(series(.today).count(nil)==9 && profile.turns["T"]==7,"today and per-task counts stay local")
+        profile.account=AccountTokens(["summary":["lifetimeTokens":172],"dailyUsageBuckets":daily],calendar:zoned)
+        check(series(.all).count(.openAI)==172 && profile.account?.partial==true,"lifetime authoritative with partial chart")
+        profile.account=AccountTokens(["dailyUsageBuckets":Array(daily.dropLast())],calendar:zoned)
+        check(series(.week).shown==6 && series(.today).count(.openAI)==7,"stop the chart before an unreported day")
+        check(profile.series(.week,now:ref,calendar:zoned).shown==7,"other agents can have newer records")
+        profile.account=AccountTokens(["summary":["lifetimeTokens":0]])
+        check(series(.all).count(.openAI)==0 && series(.all).shown==0 && series(.week).count(.openAI)==7,"real zero and local fallback for missing buckets")
+        profile.account=AccountTokens(["dailyUsageBuckets":daily],calendar:zoned)
+        check(series(.all).count(.openAI)==148,"daily records without lifetime summary")
+        profile.account=AccountTokens(["summary":["lifetimeTokens":true],"dailyUsageBuckets":[
+            ["startDate":"2026-02-29","tokens":12],["startDate":"2026-03-08","tokens":-1]]])
+        check(profile.account==nil && series(.all).count(.openAI)==7,"invalid profile does not hide local records")
+        check(b.series(.today,now:Date()).count(.gemini)==nil,"old CLI history is not proof of zero usage today")
         try Data((start+count(t,8,8)).utf8).write(to:file)
         check(second.read().turns["A"]==8,"truncated file replaces former buckets")
         try fm.removeItem(at:file)

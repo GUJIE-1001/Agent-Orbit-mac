@@ -13,11 +13,51 @@ enum TokenSpan:Int,CaseIterable {
     }
 }
 
+// Account dates are calendar labels. Parsing them as UTC instants shifts the
+// chart a day to the left west of Greenwich. Keep the profile in memory only.
+struct AccountTokens:Equatable {
+    let lifetime:Int?
+    let days:[Int:Int]
+    let latest:Date?
+    let partial:Bool
+
+    init?(_ result:JSON,calendar:Calendar = .current) {
+        func count(_ value:Any?)->Int? {
+            guard let x=value as? NSNumber,CFGetTypeID(x) != CFBooleanGetTypeID(),
+                  let n=x as? Int,(0...1_000_000_000_000_000).contains(n) else {return nil}
+            return n
+        }
+        lifetime=count((result["summary"] as? JSON)?["lifetimeTokens"])
+        var c=Calendar(identifier:.gregorian)
+        c.timeZone=calendar.timeZone
+        var rows=[Int:Int](),sum=0
+        for row in result["dailyUsageBuckets"] as? [JSON] ?? [] {
+            guard let label=row["startDate"] as? String,label.utf8.count==10,
+                  let n=count(row["tokens"]) else {continue}
+            let parts=label.split(separator:"-",omittingEmptySubsequences:false)
+            guard parts.count==3,parts[0].count==4,parts[1].count==2,parts[2].count==2,
+                  let y=Int(parts[0]),(2000...2100).contains(y),let m=Int(parts[1]),let d=Int(parts[2]) else {continue}
+            let dc=DateComponents(year:y,month:m,day:d)
+            guard dc.isValidDate(in:c),let date=c.date(from:dc) else {continue}
+            let key=Int(date.timeIntervalSince1970)
+            guard rows[key]==nil,sum<=Int.max/4-n else {continue}
+            rows[key]=n
+            sum+=n
+        }
+        guard lifetime != nil || !rows.isEmpty else {return nil}
+        days=rows
+        latest=rows.keys.max().map{Date(timeIntervalSince1970:Double($0))}
+        partial=lifetime.map{$0 != sum} ?? false
+    }
+}
+
 struct TokenSeries {
     let dates:[Date]
     let unit:Calendar.Component
     var values:[Int]
     var totals:[Agent:Int]
+    var profile:AccountTokens?
+    var shown:Int
     func count(_ agent:Agent?)->Int? {
         if let agent {return totals[agent]}
         return totals.isEmpty ? nil : totals.values.reduce(0,+)
@@ -28,9 +68,15 @@ struct TokenBook:Equatable {
     var hours=[Agent:[Int:Int]]()
     var turns=[String:Int]()
     var incomplete=false
+    var account:AccountTokens?
 
     func series(_ span:TokenSpan,agent:Agent?=nil,now:Date=Date(),calendar c:Calendar = .current)->TokenSeries {
         let today=c.startOfDay(for:now), tomorrow=c.date(byAdding:.day,value:1,to:today)!
+        // Each period uses one Codex source. A profile may already include
+        // today's local activity, so never add session totals to the profile.
+        var sources=hours
+        let profile=span == .today || (span != .all && account?.latest==nil) ? nil:account
+        if let profile {sources[.openAI]=profile.days}
         let start:Date, unit:Calendar.Component
         switch span {
         case .today:start=today;unit = .hour
@@ -38,7 +84,7 @@ struct TokenBook:Equatable {
         case .month:start=c.date(byAdding:.month,value:-1,to:tomorrow)!;unit = .day
         case .year:start=c.date(byAdding:.year,value:-1,to:tomorrow)!;unit = .month
         case .all:
-            let earliest=hours.values.compactMap{$0.keys.min()}.min()
+            let earliest=sources.compactMap{a,rows in agent == nil || agent==a ? rows.keys.min():nil}.min()
             start=earliest.map{min(today,c.startOfDay(for:Date(timeIntervalSince1970:Double($0))))} ?? today
             unit=(c.dateComponents([.day],from:start,to:today).day ?? 0)<45 ? .day:.month
         }
@@ -49,17 +95,29 @@ struct TokenBook:Equatable {
             dates.append(d)
             d=c.date(byAdding:unit,value:1,to:d)!
         }
-        var series=TokenSeries(dates:dates,unit:unit,values:Array(repeating:0,count:dates.count),totals:[:])
+        let includesCodex=agent==nil || agent == .openAI
+        var series=TokenSeries(dates:dates,unit:unit,values:Array(repeating:0,count:dates.count),totals:[:],
+                               profile:includesCodex ? profile:nil,shown:dates.count)
         let first=Int(start.timeIntervalSince1970), last=Int(tomorrow.timeIntervalSince1970)
-        for (a,rows) in hours where !rows.isEmpty {
-            var sum=0
+        var latest=Int.min
+        for (a,rows) in sources where !rows.isEmpty {
+            var sum:Int?
             for (time,n) in rows where time>=first && time<last {
-                sum+=n
+                sum=(sum ?? 0)+n
                 guard agent == nil || agent==a else {continue}
-                let bucket=unit == .hour ? time:Int(c.dateInterval(of:unit,for:Date(timeIntervalSince1970:Double(time)))!.start.timeIntervalSince1970)
+                latest=max(latest,time)
+                let aligned=unit == .hour || (unit == .day && a == .openAI && profile != nil)
+                let bucket=aligned ? time:Int(c.dateInterval(of:unit,for:Date(timeIntervalSince1970:Double(time)))!.start.timeIntervalSince1970)
                 if let i=bins[bucket] {series.values[i]+=n}
             }
             series.totals[a]=sum
+        }
+        if span == .all,let total=profile?.lifetime {series.totals[.openAI]=total}
+        if span == .today {
+            series.shown=dates.prefix(while:{$0<=now}).count
+        } else if series.profile != nil {
+            // Do not draw a plunge to zero for dates not yet reported.
+            series.shown=dates.prefix(while:{$0.timeIntervalSince1970<=Double(latest)}).count
         }
         return series
     }

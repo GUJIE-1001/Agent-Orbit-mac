@@ -86,9 +86,12 @@ final class GeminiEvents {
 }
 
 final class ClientLogs {
-    private let gemDir=home+"/Library/Caches/com.google.GeminiMacOS/Logs"
-    private let chatDir=home+"/Library/Logs/com.openai.codex"
-    private let claudeDir=home+"/Library/Application Support/Claude"
+    private let gemDir:String,chatDir:String,claudeDir:String
+    init(root:String=home) {
+        gemDir=root+"/Library/Caches/com.google.GeminiMacOS/Logs"
+        chatDir=root+"/Library/Logs/com.openai.codex"
+        claudeDir=root+"/Library/Application Support/Claude"
+    }
     private var claudeFile:String {claudeDir+"/plan-usage-history.json"}
     private var claudeTime:Date?
     private var claudeQuota:Quota?
@@ -107,15 +110,20 @@ final class ClientLogs {
         tail.scan(path,maxBytes:limit,consume:handler)
     }
     private func readClaude() {
-        guard let attributes=try? fm.attributesOfItem(atPath:claudeFile),
-              let stamp=attributes[.modificationDate] as? Date,stamp != claudeTime,
+        guard let attributes=try? fm.attributesOfItem(atPath:claudeFile) else {
+            claudeQuota=nil;lastClaude=nil;claudeTime=nil
+            return
+        }
+        guard let stamp=attributes[.modificationDate] as? Date,stamp != claudeTime,
               (attributes[.size] as? Int ?? Int.max)<8388608,
               let data=try? Data(contentsOf:URL(fileURLWithPath:claudeFile),options:.mappedIfSafe),
-              let samples=dict(data)?["samples"] as? [JSON],
-              let row=samples.last,let date=unix(row["t"]),let usage=row["u"] as? JSON else {return}
+              let samples=dict(data)?["samples"] as? [JSON] else {return}
         claudeTime=stamp
-        lastClaude=date
-        claudeQuota=Quota.parse(usage,date:date,claude:true)
+        lastClaude=samples.last.flatMap{unix($0["t"])}
+        claudeQuota=nil
+        if let date=lastClaude,let usage=samples.last?["u"] as? JSON {
+            claudeQuota=Quota.parse(usage,date:date,claude:true)
+        }
     }
     private func chat(_ line:String) {
         guard line.contains("chatgpt_conversation_refetch_completed"),
@@ -182,7 +190,7 @@ final class Monitor {
         q.async {
             guard !self.refreshing else {return}
             self.refreshing=true
-            DispatchQueue.global(qos:.utility).async {
+            LiveQuery.queue.async {
                 let x=LiveQuery.run()
                 self.q.async {
                     if let x=x {self.live=x}
