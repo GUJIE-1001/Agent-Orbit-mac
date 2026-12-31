@@ -2,8 +2,8 @@
 # Run from a Terminal only. Local protocol tests never contact Gemini.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p build
-platform=(-swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path /private/tmp/AgentIsland-modules)
+mkdir -p build/Modules
+platform=(-swift-version 5 -target arm64-apple-macosx14.0 -module-cache-path "$PWD/build/Modules")
 usage=(Sources/Model.swift Sources/UsageSchedule.swift Sources/ChromeUsage.swift)
 node Tests/meter.mjs
 node Tests/worker.mjs

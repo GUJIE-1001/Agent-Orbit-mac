@@ -15,15 +15,10 @@ enum Agent: String, CaseIterable {
     }
     static func find(_ id: String?) -> Agent? { allCases.first { $0.bundle == id } }
     func openApp() {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else {return}
-        NSWorkspace.shared.openApplication(at: url, configuration: .init())
-    }
-    func usage() {
-        switch self {
-        case .claude: NSWorkspace.shared.open(URL(string: "https://claude.ai/settings/usage")!)
-        case .gemini: NSWorkspace.shared.open(URL(string: "https://gemini.google.com/usage")!)
-        case .openAI: NSWorkspace.shared.open(URL(string: "https://chatgpt.com/codex/settings/usage")!)
-        }
+        guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle) else {return}
+        let config=NSWorkspace.OpenConfiguration()
+        config.activates=true
+        NSWorkspace.shared.openApplication(at:url, configuration:config)
     }
 }
 
@@ -31,20 +26,23 @@ typealias JSON = [String: Any]
 let home = FileManager.default.homeDirectoryForCurrentUser.path
 let fm = FileManager.default
 let defaults = UserDefaults.standard
+enum Language {
+    static var english = defaults.string(forKey:"language") == "en"
+}
+func tr(_ zh:String,_ en:String)->String {Language.english ? en:zh}
+
 func dict(_ data: Data) -> JSON? { (try? JSONSerialization.jsonObject(with: data)) as? JSON }
 func unix(_ x: Any?) -> Date? {
     if let n = x as? NSNumber, n.doubleValue > 0 {
         return Date(timeIntervalSince1970: n.doubleValue / (n.doubleValue > 1e11 ? 1000 : 1))
     }
     guard let s = x as? String else { return nil }
-    let f = ISO8601DateFormatter()
-    if let d = f.date(from:s) {return d}
-    f.formatOptions.insert(.withFractionalSeconds)
-    return f.date(from:s)
+    let style=Date.ISO8601FormatStyle(includingFractionalSeconds:s.contains("."))
+    return try? style.parse(s)
 }
 func shortRemaining(_ d: Date) -> String {
     let mins = Int(ceil(d.timeIntervalSinceNow / 60))
-    if mins <= 0 {return "待更新"}
+    if mins <= 0 {return tr("待更新","Pending")}
     if mins >= 1440 {return "\(mins/1440)d \(mins/60%24)h"}
     if mins >= 60 {return "\(mins/60)h \(mins%60)m"}
     return "\(mins)m"
@@ -64,9 +62,9 @@ struct WindowLimit: Equatable {
     let minutes: Int
     var fresh: Bool { reset > Date() }
     var label: String {
-        if minutes == 10080 { return "本周" }
-        if minutes == 1440 { return "每日" }
-        return minutes % 60 == 0 ? "\(minutes/60) 小时" : "\(minutes) 分钟"
+        if minutes == 10080 { return tr("每周","Weekly") }
+        if minutes == 1440 { return tr("每日","Daily") }
+        return minutes % 60 == 0 ? tr("\(minutes/60) 小时","\(minutes/60) hours") : tr("\(minutes) 分钟","\(minutes) min")
     }
     init(left:Int, reset:Date, minutes:Int) {self.left=left; self.reset=reset; self.minutes=minutes}
     init?(_ raw: Any?, minutes defaultMins: Int) {
@@ -103,8 +101,23 @@ struct Job: Equatable {
     var isCodex = false
     var uncertain = false
     var app: String { isCodex ? "Codex" : agent.rawValue }
+    var displayTitle:String {
+        if !title.isEmpty && !defaults.bool(forKey:"private") {return title}
+        let kind = isCodex ? tr("任务","task"):tr("回复","reply")
+        return app+" "+kind+"  ·  "+hm(start)
+    }
 }
-enum End: String { case done = "已完成", stop = "已停止", fail = "失败", unknown = "已结束" }
+enum End {
+    case done, stop, fail, unknown
+    var label:String {
+        switch self {
+        case .done:return tr("已完成","Completed")
+        case .stop:return tr("已停止","Stopped")
+        case .fail:return tr("失败","Failed")
+        case .unknown:return tr("已结束","Ended")
+        }
+    }
+}
 struct ResultEvent: Equatable {
     var job: Job
     var end: End
@@ -124,16 +137,17 @@ struct Snapshot: Equatable {
     func quota(_ a: Agent) -> Quota? {
         switch a {case .openAI: return codex; case .claude: return claude; case .gemini: return gemini}
     }
-    func overview(_ a: Agent) -> String {
-        if let q = quota(a), q.valid {
-            let first = q.first.map {($0.minutes == 300 ? "5h " : $0.label + " ") + "\($0.left)%"}
-            let week = q.second.map {"周 \($0.left)%"}
-            return [first,week].compactMap{$0}.joined(separator:"    ")
+    func timestamp(_ a:Agent)->Date? {
+        quota(a)?.date ?? (a == .gemini ? geminiSample : a == .claude ? claudeSample : nil)
+    }
+    func overview(_ a:Agent)->String {
+        let q=quota(a)
+        let values=[q?.first,q?.second].compactMap{$0}.map{$0.label+" \($0.left)%"}
+        if !values.isEmpty {return values.joined(separator:" · ")}
+        if a == .gemini, let n=geminiCount, n>0, let d=geminiSample, -d.timeIntervalSinceNow<86400 {
+            return tr("已达限额","Limit reached")
         }
-        if a == .gemini, let n=geminiCount, let d=geminiSample, -d.timeIntervalSinceNow < 86400 {
-            return n > 0 ? "\(n) 个模式超限" : "未提示超限"
-        }
-        return "查看用量"
+        return tr("暂无额度数据","Quota unavailable")
     }
 }
 
@@ -141,8 +155,9 @@ struct MemorySample {
     let used: Double, total: Double, wired: Double, compressed: Double
     let pressure: Int32
     var value: String { String(format:"%.1f / %.0f GB",used,total) }
+    var details:String {String(format:tr("联动 %.1f · 压缩 %.1f GB","Wired %.1f · Comp %.1f GB"),wired,compressed)}
     var state: String {
-        switch pressure { case 1:return "正常"; case 2:return "偏高"; case 4:return "高"; default:return "" }
+        switch pressure { case 1:return tr("正常","Normal"); case 2:return tr("偏高","Elevated"); case 4:return tr("高","High"); default:return "" }
     }
     // Activity Monitor uses physical compressed pages, not the uncompressed page count.
     // Subtract purgeable memory, and exclude the file cache from anonymous memory.

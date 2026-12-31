@@ -3,6 +3,7 @@ let out=URL(fileURLWithPath:CommandLine.arguments[1])
 for base in [16,32,128,256,512] {
     for scale in [1,2] {
         let n=base*scale
+        if n>512 {continue}
         let image=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:n,pixelsHigh:n,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
         NSGraphicsContext.saveGraphicsState()
         let gc=NSGraphicsContext(bitmapImageRep:image)!

@@ -132,31 +132,14 @@ final class VisibleStatus {
     private var seen=[Agent:Job]()
     private var idle=[Agent:Int]()
     private var last=[Agent:Date]()
-    private var previous=[Agent:ChatSignal]()
-    private var observed=[Agent:Date]()
     var result:(([Job],[ResultEvent])->Void)?
     var usage:((Quota?,Bool)->Void)?
     var active:Bool { !seen.isEmpty }
-    var enabled:Bool { defaults.bool(forKey:"buttonStatus") && AXIsProcessTrusted() }
-    var wantsAccess:Bool { defaults.bool(forKey:"buttonStatus") }
-    func toggle() {
-        if enabled {
-            defaults.set(false,forKey:"buttonStatus")
-            clear()
-        } else {
-            defaults.set(true,forKey:"buttonStatus")
-            if !AXIsProcessTrusted() {
-                let key=kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-                _=AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-            }
-        }
-    }
+    var enabled:Bool {AXIsProcessTrusted()}
     func clear() {
         seen.removeAll()
         last.removeAll()
         idle.removeAll()
-        previous.removeAll()
-        observed.removeAll()
         result?([],[])
     }
     func readGemini(refresh:Bool=false) {
@@ -175,23 +158,18 @@ final class VisibleStatus {
     }
     // A reply only creates a completion when we observed its start.
     func observe(_ a:Agent,_ state:ChatSignal,at now:Date)->ResultEvent? {
-        if observed[a] == nil || previous[a] != state {
-            observed[a]=now
-            previous[a]=state
-        }
         switch state {
         case .busy:
             if seen[a]==nil {
-                seen[a]=Job(id:UUID().uuidString,agent:a,title:a.rawValue+" 正在回复",start:now,uncertain:true)
+                seen[a]=Job(id:UUID().uuidString,agent:a,title:"",start:now,uncertain:true)
             }
             idle[a]=0
             last[a]=now
         case .idle,.finished,.stopped:
-            guard var job=seen[a] else {return nil}
+            guard let job=seen[a] else {return nil}
             idle[a,default:0]+=1
             if state == .idle && idle[a,default:0]<2 {return nil}
             seen.removeValue(forKey:a)
-            job=Job(id:job.id,agent:a,title:a.rawValue+" 回复",start:job.start,uncertain:true)
             return ResultEvent(job:job,end:state == .finished ? .done:state == .stopped ? .stop:.unknown,at:now)
         case .unknown:idle[a]=0
         }
@@ -222,5 +200,4 @@ final class VisibleStatus {
             }
         }
     }
-    func state(_ a:Agent)->String { previous[a]?.rawValue ?? "unset" }
 }

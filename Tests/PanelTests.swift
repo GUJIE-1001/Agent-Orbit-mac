@@ -1,0 +1,224 @@
+#if VERIFY
+extension Controller {
+    func verify(_ args:[String]) {
+        let folder=URL(fileURLWithPath:args[1])
+        func check(_ test:Bool,_ what:String) {
+            print(test ? "PASS":"FAIL",what)
+            fflush(stdout)
+            if !test {exit(2)}
+        }
+        func shot(_ name:String) {
+            // Capture the real layer tree, including scrollers and dynamic overlays.
+            if !window.isVisible {window.orderFrontRegardless()}
+            canvas.needsDisplay=true
+            canvas.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            guard let layer=canvas.layer else {exit(3)}
+            let scale=layer.contentsScale
+            let w=Int(canvas.w*scale),h=Int(canvas.h*scale)
+            guard let pixels=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,
+                samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
+                let context=NSGraphicsContext(bitmapImageRep:pixels)?.cgContext else {exit(3)}
+            context.scaleBy(x:scale,y:scale)
+            if layer.isGeometryFlipped {
+                context.translateBy(x:0,y:layer.bounds.height)
+                context.scaleBy(x:1,y:-1)
+            }
+            layer.render(in:context)
+            try! pixels.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
+            if name=="03-任务" {
+                let frame=canvas.columnFrame(1)
+                let x=Int((frame.minX+38)*scale),y=Int((frame.minY+18)*scale)
+                let ink=(x..<x+220).contains{(pixels.colorAt(x:$0,y:y)?.redComponent ?? 0)>0.75}
+                check(ink,"task text is visible on the first frame")
+            }
+            print(name,canvas.bounds.size)
+        }
+        func click(_ x:CGFloat,_ y:CGFloat) {
+            let at=canvas.convert(CGPoint(x:x,y:y),to:nil)
+            for kind in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                if let e=NSEvent.mouseEvent(with:kind,location:at,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1) {if kind == .leftMouseDown {check(window.contentView?.hitTest(at) === canvas,"click routed to panel");canvas.mouseDown(with:e)}}
+            }
+        }
+        func q(_ n:Int,_ week:Int,_ hours:Int)->Quota {
+            Quota(primary:WindowLimit(left:n,reset:Date().addingTimeInterval(Double(hours)*3600+480),minutes:300),
+                  week:WindowLimit(left:week,reset:Date().addingTimeInterval(371200),minutes:10080),
+                  date:Date().addingTimeInterval(-360),live:true)
+        }
+        Language.english=false
+        let now=Date()
+        foreground = .openAI;exposed = .openAI
+        data.codex=q(97,64,3);data.gemini=q(100,98,4);data.claude=q(76,46,1)
+        let labels=["整理调研记录与访谈摘要","Review pull request 1320","检查移动端的布局和导航","Update typography scale","复查颜色与对比度","Build release archive"]
+        var sample=TokenBook()
+        for i in 0..<12 {
+            let job=Job(id:"sample-\(i)",agent:Agent.allCases[i%3],title:labels[i%labels.count],start:now.addingTimeInterval(-Double(65+i*378)),isCodex:i%6==3)
+            if i<2 {data.jobs.append(job)}
+            else {recent.append(ResultEvent(job:job,end:i==5 ? .stop:.done,at:now.addingTimeInterval(-Double(i*321))))}
+            sample.turns[job.id]=(i+1)*1286934
+        }
+        let cal=Calendar.current
+        let hour=cal.dateInterval(of:.hour,for:now)!.start
+        for i in 0..<280 {
+            let bucket=Int(cal.date(byAdding:.day,value:-i,to:hour)!.timeIntervalSince1970)
+            for (j,a) in Agent.allCases.enumerated() {
+                let v=[18,9,13,6,16,8,7,1,1,5,4,8,2,17][i%14]
+                sample.hours[a,default:[:]][bucket]=v*1836712/(1+j*2)
+            }
+        }
+        book=sample
+        indexed=true
+        synced=true
+        show(.mini)
+        check(page == .mini && showPanel,"mini visible")
+        window.alphaValue=0;window.ignoresMouseEvents=true
+        shot("01-刘海")
+        if let s=WindowVisibility.islandScreen,let a=s.auxiliaryTopLeftArea,let b=s.auxiliaryTopRightArea {
+            check(abs(a.maxX-window.frame.minX-90)<1 && abs(window.frame.maxX-b.minX-90)<1,"camera clearance")
+        }
+        check(!Page.mini.outline(canvas.bounds.size).contains(CGPoint(x:3,y:9)) && Page.mini.outline(canvas.bounds.size).contains(CGPoint(x:7,y:1)),"concave shoulders")
+        click(45,top/2)
+        check(page == .desk && memory != nil,"open from left wing")
+        shot("02-概览")
+        let width=canvas.w
+        let imageBefore=canvas.layer?.contents as AnyObject?
+        click(width-150,top/2)
+        check(imageBefore != nil && imageBefore === (canvas.layer?.contents as AnyObject?),"RAM updates leave the main image intact")
+        canvas.updateTokens()
+        check(imageBefore === (canvas.layer?.contents as AnyObject?),"token totals leave the main image intact")
+        check(detail,"memory drill-down")
+        click(width-150,top/2)
+        click(154,top/2)
+        check(page == .tasks,"tasks nav")
+        shot("03-任务")
+        let scrollers=canvas.subviews.compactMap{$0 as? NSScrollView}
+        check(scrollers.count==2 && scrollers[1].documentView!.frame.height>scrollers[1].frame.height,"two independent native scroll views")
+        scrollers[1].contentView.scroll(to:CGPoint(x:0,y:34.5))
+        canvas.updateLayer()
+        check(abs(scrollers[1].contentView.bounds.minY-34.5)<1 && scrollers[0].contentView.bounds.minY==0,"sub-row scroll survives redraw")
+        let clip=scrollers[1].contentView
+        let document=clip.documentView!
+        var consistent=true
+        for offset in [0.0,12.5,58.5,311.0,339.0,140.5,0.0] {
+            clip.scroll(to:CGPoint(x:0,y:offset))
+            let tiles=document.layer?.sublayers?.filter{$0.contents != nil} ?? []
+            let visible=document.convertToLayer(clip.bounds).intersection(document.layer!.bounds)
+            let frames=tiles.map(\.frame).sorted{$0.minY<$1.minY}
+            var edge=visible.minY
+            for frame in frames where frame.minY<=edge && frame.width==visible.width {edge=max(edge,frame.maxY)}
+            consistent = consistent && tiles.count<=8 && edge>=visible.maxY
+        }
+        check(consistent,"rapid scrolling keeps the visible rows covered with at most eight tiles")
+        click(232,top/2)
+        check(page == .tokens,"token nav")
+        shot("04-用量")
+        check(canvas.subviews.allSatisfy{!($0 is NSScrollView)},"drop both lists on tab change")
+        check(canvas.chart?.series.values.count==7,"seven days plotted")
+        let probe=canvas.subviews.compactMap{$0 as? ChartProbe}.first!
+        let chartImage=canvas.layer?.contents as AnyObject?
+        for i in [0,3,6] {
+            let at=canvas.convert(canvas.chart!.point(i),to:nil)
+            let e=NSEvent.mouseEvent(with:.mouseMoved,location:at,modifierFlags:[],timestamp:0,windowNumber:window.windowNumber,
+                                     context:nil,eventNumber:1,clickCount:0,pressure:0)!
+            probe.mouseMoved(with:e)
+            probe.displayIfNeeded()
+            let patch=probe.layer?.sublayers?.first{$0.contents != nil}
+            check(patch != nil && patch!.frame.width<=167 && chartImage === (canvas.layer?.contents as AnyObject?),
+                  "hover updates just the label and pointer")
+        }
+        probe.reset()
+        probe.displayIfNeeded()
+        check(probe.layer?.sublayers?.isEmpty != false,"hover releases its pixels on exit")
+        for (i,s) in TokenSpan.allCases.enumerated() {
+            click(width-362+CGFloat(i)*67.8,top+45)
+            canvas.updateLayer()
+            check(span==s && canvas.chart != nil,"chart \(s)")
+        }
+        click(width-155,top+199)
+        check(filter == .gemini,"filter by agent")
+        shot("05-历史")
+        click(width-95,top/2)
+        check(page == .preferences,"settings")
+        shot("06-设置")
+        click(canvas.w-70,top+38)
+        check(Language.english,"language control")
+        shot("07-English")
+        click(canvas.w-57,top/2)
+        check(page == .tokens,"return to previous tab")
+        click(74,top/2)
+        check(page == .desk,"overview nav")
+        data.claude=nil
+        book.hours[.claude]=nil
+        shot("08-Overview")
+        click(366,top+205)
+        check(page == .tokens && filter == .gemini && span == .today,"today row opens agent chart")
+        selectAgent(.claude)
+        shot("09-NoData")
+        click(75,top/2)
+        click(94,top+27)
+        check(page == .mini,"agent title opens the app route")
+        chooseLanguage(false)
+        display(.finished(recent[0]))
+        shot("10-完成")
+        dismissBanner()
+        display(.low(.openAI,WindowLimit(left:5,reset:now.addingTimeInterval(4300),minutes:300)))
+        shot("11-低额度")
+        click(370,top+27)
+        check(page == .mini,"low quota is informational only")
+        data.jobs=[];exposed=nil;foreground=nil
+        updateJobs()
+        check(!showPanel && !window.isVisible,"no hit surface with no clients")
+        let item=Job(id:"new",agent:.claude,title:"",start:now)
+        secondary=[item];updateJobs()
+        check(showPanel && focus == item.agent,"background job wakes notch")
+        foreground = .openAI;exposed = .openAI;resetFocus()
+        check(focus == .openAI,"foreground client takes priority")
+        let event=ResultEvent(job:item,end:.done,at:now)
+        let n=recent.count
+        handle([event,event])
+        check(page == .banner && recent.count==n+1 && queued.isEmpty,"deduplicate completions")
+        dismissBanner()
+        handle([ResultEvent(job:recent[2].job,end:.stop,at:now)])
+        check(page == .mini,"cancel is silent")
+        if args.contains("--local") {
+            let c=CodexReader()
+            data.codex=c.update()
+            ClientLogs().update(&data)
+            data.gemini=GeminiUsage.cached()
+            book=TokenIndex(cache:nil).read()
+            check(!book.incomplete && book.series(.all).count(nil) != nil,"archive helper in bundle")
+            print("local task matches",c.historySeed.filter{book.turns[$0.job.id] != nil}.count,"of",c.historySeed.count)
+            show(.desk)
+            shot("12-本机概览")
+            show(.tokens)
+            selectAgent(nil);selectSpan(.all)
+            shot("13-本机历史")
+        }
+        show(.mini)
+        canvas.updateLayer()
+        check(canvas.subviews.isEmpty && (canvas.layer?.sublayers ?? []).isEmpty,"no expanded views or content layers while compact")
+        check(deskTimer==nil && outside==nil,"sampling stopped on collapse")
+        // Exercise the real CA path offscreen without changing other apps or sending input.
+        window.alphaValue=0
+        window.ignoresMouseEvents=true
+        let mini=window.frame.offsetBy(dx:-10000,dy:0)
+        let desk=NSRect(x:mini.midX-width/2,y:mini.maxY-top-310,width:width,height:top+310)
+        window.display(canvas,page:.mini,at:mini,testing:false)
+        page = .desk
+        window.display(canvas,page:.desk,at:desk,testing:false)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            check(window.contentView?.layer?.mask?.animation(forKey:"shape") != nil,"compositor expansion installed")
+        }
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.48) {
+            check(self.window.contentView?.layer?.mask==nil,"expansion finishes")
+            self.page = .mini
+            self.window.display(self.canvas,page:.mini,at:mini,testing:false)
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.36) {
+                check(!self.window.closing && self.window.frame.size==mini.size,"collapse restores compact hit area")
+                self.window.orderOut(nil)
+                exit(0)
+            }
+        }
+    }
+}
+#endif

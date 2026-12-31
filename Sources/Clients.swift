@@ -60,7 +60,7 @@ final class GeminiEvents {
         let end=msg.contains("Loop exited")
         guard (sent || done || end),let t=fmt.date(from:String(line.prefix(19))) else {return}
         if sent {
-            running.append(Job(id:"gem-"+String(line.prefix(19)),agent:.gemini,title:"Gemini 回复 · "+hm(t),start:t))
+            running.append(Job(id:"gem-"+String(line.prefix(19)),agent:.gemini,title:"",start:t))
             return
         }
         guard let i=msg.firstRange(of:"s]"),msg.hasPrefix("["),
@@ -98,6 +98,7 @@ final class ClientLogs {
     private var conversations=[String:Job]()
     private(set) var watches=[String]()
     private(set) var events=[ResultEvent]()
+    private(set) var historySeed=[ResultEvent]()
     private var ready=false
     private func scan(_ path:String,limit:UInt64,handler:(String)->Void) {
         let tail=tails[path] ?? Tail()
@@ -124,7 +125,7 @@ final class ClientLogs {
         guard !key.isEmpty,key != "null" else {return}
         if line.contains("statusAfter=streaming") || line.contains("statusAfter=active") {
             if conversations[key]==nil {
-                conversations[key]=Job(id:"gpt"+key+String(d.timeIntervalSince1970),agent:.openAI,title:"ChatGPT 回复",start:d,uncertain:true)
+                conversations[key]=Job(id:"gpt"+key+String(d.timeIntervalSince1970),agent:.openAI,title:"",start:d,uncertain:true)
             }
         } else if line.contains("statusAfter=idle"),let j=conversations.removeValue(forKey:key) {
             events.append(ResultEvent(job:j,end:.unknown,at:d))
@@ -157,6 +158,7 @@ final class ClientLogs {
         conversations=conversations.filter{-($0.value.start.timeIntervalSinceNow)<7200}
         out.jobs+=gem.running+Array(conversations.values)
         tails=tails.filter{watches.contains($0.key)}
+        if !ready {historySeed=Array(events.suffix(32))}
         events.removeAll{ !ready || abs($0.at.timeIntervalSinceNow)>90 }
         ready=true
     }
@@ -173,6 +175,7 @@ final class Monitor {
     private var live:Quota?
     private var refreshing=false
     var callback:((Snapshot,[ResultEvent])->Void)?
+    var history:(([ResultEvent])->Void)?
     var liveDone:((Bool)->Void)?
     func refresh() {q.async {self.readAll(force:true)}}
     func requestLive() {
@@ -209,6 +212,10 @@ final class Monitor {
             out.jobs.sort{$0.start<$1.start}
             let events=codex.events+clients.events
             watch(Set(codex.watches+clients.watches))
+            if last==nil {
+                let previous=Array((codex.historySeed+clients.historySeed).sorted{$0.at>$1.at}.prefix(32))
+                DispatchQueue.main.async {self.history?(previous)}
+            }
             if force || last != out || !events.isEmpty {
                 last=out
                 let snap=out

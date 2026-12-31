@@ -32,6 +32,7 @@ final class CodexReader {
     private(set) var watches: [String] = []
     private(set) var available=false
     private(set) var events: [ResultEvent] = []
+    private(set) var historySeed=[ResultEvent]()
     var current: [Job] {Array(running.values)}
     let base = home + "/.codex/"
     private var sessions: String { base + "sessions/" }
@@ -54,7 +55,7 @@ final class CodexReader {
         defer {sqlite3_finalize(list)}
         guard let turn=h.statement("""
             SELECT turn_id,status,started_at,completed_at FROM thread_turns
-            WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT 1
+            WHERE thread_id=?1 ORDER BY rollout_ordinal DESC LIMIT \(ready ? 1:32)
             """) else {available=false;return latest}
         defer {sqlite3_finalize(turn)}
         var next = running.filter { -$0.value.start.timeIntervalSinceNow < 12*3600 }
@@ -73,32 +74,41 @@ final class CodexReader {
                 if let q=readLimit(file), latest == nil || q.date > latest!.date {latest=q}
             }
             index+=1
-            if old && next[key] == nil {continue}
+            if ready && old && next[key] == nil {continue}
             let last = String(file.dropLast(6).suffix(36))
             let thread = UUID(uuidString:last) != nil ? last : key
             sqlite3_reset(turn)
             _ = thread.withCString{ sqlite3_bind_text(turn,1,$0,-1,unsafeBitCast(-1,to:sqlite3_destructor_type.self)) }
-            guard sqlite3_step(turn)==SQLITE_ROW else {continue}
-            let tid=field(turn,0), state=field(turn,1)
-            let start=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,2)))
-            let stop=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,3)))
             let name=String(field(list,2).split(whereSeparator:\.isNewline).joined(separator:" ").prefix(90))
             let codex = field(list,4) != "codex_work_desktop"
-            let job=Job(id:tid,agent:.openAI,title:name.isEmpty ? (codex ? "Codex 任务" : "ChatGPT 任务") : name,start:start,isCodex:codex)
-            if state=="inProgress" && !old {
-                next[key]=job
-            } else if let end = ["completed":End.done,"failed":.fail,"interrupted":.stop][state] {
-                let previous=next.removeValue(forKey:key)
-                let changed = lastSeen[key] != tid+"-"+state
-                if ready && changed && (previous?.id == tid || abs(stop.timeIntervalSinceNow)<12) {
-                    events.append(ResultEvent(job:job,end:end,at:stop.timeIntervalSince1970>0 ? stop:Date()))
+            var newest=true
+            while sqlite3_step(turn)==SQLITE_ROW {
+                defer {newest=false}
+                let tid=field(turn,0), state=field(turn,1)
+                let start=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,2)))
+                let stop=Date(timeIntervalSince1970:Double(sqlite3_column_int64(turn,3)))
+                let job=Job(id:tid,agent:.openAI,title:name,start:start,isCodex:codex)
+                let end=["completed":End.done,"failed":.fail,"interrupted":.stop][state]
+                if !ready,let end,stop.timeIntervalSince1970>0 {
+                    historySeed.append(ResultEvent(job:job,end:end,at:stop))
                 }
+                guard newest else {continue}
+                if state=="inProgress" && !old {
+                    next[key]=job
+                } else if let end {
+                    let previous=next.removeValue(forKey:key)
+                    let changed=lastSeen[key] != tid+"-"+state
+                    if ready && changed && (previous?.id==tid || abs(stop.timeIntervalSinceNow)<12) {
+                        events.append(ResultEvent(job:job,end:end,at:stop.timeIntervalSince1970>0 ? stop:Date()))
+                    }
+                }
+                lastSeen[key]=tid+"-"+state
             }
-            lastSeen[key]=tid+"-"+state
         }
         lastRead=lastRead.filter{files.contains($0.key)}
         lastSeen=lastSeen.filter{keep.contains($0.key)}
         running=next.filter{keep.contains($0.key)}
+        if !ready {historySeed=Array(historySeed.sorted{$0.at>$1.at}.prefix(32))}
         available=true
         ready=true
         return latest

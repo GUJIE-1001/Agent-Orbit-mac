@@ -1,0 +1,28 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+mkdir -p build/Modules build/verification
+stage="$(/usr/bin/mktemp -d "$PWD/build/.verify.XXXXXXXX")"
+trap '/bin/rm -rf -- "$stage"' EXIT
+bundle="$stage/Island Tests.app"
+app="$bundle/Contents"
+mkdir -p "$app/MacOS" "$app/Resources"
+/bin/cp -X Info.plist "$app/Info.plist"
+/usr/bin/plutil -replace CFBundleIdentifier -string local.island.PanelTests "$app/Info.plist"
+/bin/cp -X Sources/Archive.cjs "$app/Resources/"
+for f in Assets/{openai-white,claude,gemini}.png; do
+    /usr/bin/sips -Z 96 "$f" --out "$app/Resources/$(basename "$f")" >/dev/null
+done
+suite=PanelTests
+if [[ "${1:-}" == --profile ]]; then suite=Performance; fi
+# Compile the fixture next to the controller so its private hooks never ship.
+cat Sources/Controller.swift "Tests/$suite.swift" > "$stage/Controller.swift"
+files=()
+for f in Sources/*.swift; do
+    if [[ "$f" != Sources/Controller.swift ]]; then files+=("$f"); fi
+done
+/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -D VERIFY \
+    -Osize -whole-module-optimization -module-cache-path "$PWD/build/Modules" \
+    "${files[@]}" "$stage/Controller.swift" -lsqlite3 -o "$app/MacOS/AgentIsland"
+/usr/bin/codesign --force --sign - --timestamp=none "$bundle"
+"$app/MacOS/AgentIsland" "$PWD/build/verification" "$@"

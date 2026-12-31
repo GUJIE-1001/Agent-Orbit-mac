@@ -7,7 +7,9 @@
 | 路径 | 用途 |
 | --- | --- |
 | [Sources/Controller.swift](../Sources/Controller.swift) | 面板状态、客户端切换、提醒队列与计时器 |
-| [Sources/IslandView.swift](../Sources/IslandView.swift) | AppKit 绘制、外观、点击和滚动 |
+| [Sources/IslandView.swift](../Sources/IslandView.swift) | Retina 绘制、局部更新和点击区域 |
+| [Sources/Panel.swift](../Sources/Panel.swift) · [TaskList.swift](../Sources/TaskList.swift) | 玻璃遮罩、展开与收起动画、两列原生滚动视图 |
+| [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [Chart.swift](../Sources/Chart.swift) | 会话增量索引、压缩归档读取、时间序列与图表 |
 | [Sources/WindowVisibility.swift](../Sources/WindowVisibility.swift) | 当前屏幕的窗口遮挡判断与刘海显隐 |
 | [Sources/Model.swift](../Sources/Model.swift) | 客户端标识、额度、任务和系统内存 |
 | [Sources/Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) | 只读任务数据库、本地日志和用量读取 |
@@ -16,25 +18,41 @@
 | [Browser/](../Browser/) | Chrome Manifest V3 扩展、C 通信程序和安装脚本 |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | 应用图标生成和客户端图标许可 |
 | [Tests/](../Tests/) | Swift、JavaScript、Python 测试 |
-| [docs/images/](images/) | README 使用的示例图 |
+| [docs/images/](images/) | 1.3 版示例图存档 |
 
 ## 主应用
 
 所有命令均在仓库根目录运行。目标为 `arm64-apple-macosx14.0`。构建脚本调用 Apple 命令行工具中的 Swift 编译器、图标工具与本地签名工具。
 
 ```bash
-bash build.sh
 bash test.sh
+bash verify.sh
+bash verify.sh --profile
+bash build.sh
 ```
 
-- `build/Agent-Island.zip` 是签名后应用的压缩包。`build/Unsigned` 是构建中间目录。
-- `build/last-signed-app.txt` 记录临时签名应用路径。重新构建会更新这个路径。
-- `bash test.sh` 检查额度窗口、日期跨年、任务取消和结束去重、窗口遮挡与显隐等行为。普通测试不会向客户端发送消息。
-- 当前为本地临时签名，没有做 Apple 分发公证。变更应用标识或替换签名后，应检查辅助功能授权。
+- `bash test.sh` 检查额度窗口、日期跨年、任务取消、结束去重、窗口遮挡、Token 去重和增量读取。基础测试使用模拟记录。
+- `bash verify.sh` 在 macOS 图形会话中运行，检查面板点击、任务滚动、语言切换、图表与动画。检查图来自实际图层，保存在 `build/verification/`。模糊背景由窗口合成器提供，透明 PNG 不包含桌面。
+- `bash verify.sh --profile` 启动独立的优化构建，使用 1 个模拟进行中任务、32 个最近任务和 180 天数据。先切换十次内存明细，再循环三次概览、任务、图表和收起，最后等待资源释放。测试不会向客户端发送消息。
+- `bash build.sh` 输出 `build/Agent-Island.zip`。编译缓存、检查图和生成物保存在 Git 忽略的 `build/` 下，临时构建目录在退出时清理。应用采用本地临时签名，未经 Apple 公证。更换构建后请检查系统辅助功能授权。
+
+### 如何比较资源占用
+
+用相同的 Mac、屏幕缩放和辅助功能设置分别运行多次 `bash verify.sh --profile`。每次启动新进程，按阶段比较数据。不要将首次展开前的数值与多轮切页后的数值混用。
+
+| 输出 | 含义 |
+| --- | --- |
+| `footprint` | 采样时该进程的物理内存占用，单位为 MiB |
+| `high-water` | 从启动至采样时的最高物理内存占用。收起后请看 `footprint` |
+| `CPU +` | 自上次采样以来该进程的用户态和内核态 CPU 时间，单位为毫秒 |
+
+这项测试隔离了界面开销。它不包括客户端、窗口服务器、实际日志读取和首次建立压缩归档索引时的辅助进程。应用按需调用 ChatGPT 自带的 Node 读取 Zstandard 格式的 Codex 归档。缺少解压支持时，图表会提示部分记录无法读取。
+
+展开时按需读取会话目录，任务进行中每三秒检查最近写入的未压缩文件，目录和新会话在展开、任务变化和每分钟刷新时重新发现。只追加的 Codex 文件从上次完整行的末尾继续读取。缓存位于 `~/Library/Caches/local.clearlove.AgentIsland/tokens-v2.plist`，保存文件标识和时间戳、读取位置、计数与任务编号。常规收起状态不轮询会话目录，收到可计量的任务结束事件时会按需刷新。
 
 ## Chrome 扩展与本机通信
 
-主应用不依赖 Node.js。要运行扩展的离线测试，另需 Python 3 和较新的 Node.js，已用 Node.js 24 验证。
+扩展的离线测试需要 Python 3 和较新的 Node.js，已用 Node.js 24 验证。
 
 ```bash
 bash Browser/build.sh
@@ -54,6 +72,9 @@ bash Browser/test.sh
 # 查询本机任务状态和可见窗口
 bash test.sh --local
 
+# 验证归档读取与本机用量页面，输出可能包含个人数据
+bash verify.sh --local
+
 # 完成 Chrome 离线测试后，可回放已有 Gemini 任务日志
 build/usage-timing --replay
 
@@ -69,15 +90,3 @@ build/live-task --read
 ```
 
 </details>
-
-## 更新效果图
-
-首页总览使用 [overview.png](images/overview.png)，两种主题分别使用 [dashboard.png](images/dashboard.png) 和 [glass.png](images/glass.png)。其余单张图片在 [images/](images/) 中。保持文件名不变即可替换。
-
-用本地构建生成界面检查图时，可运行以下命令。
-
-```bash
-"$(cat build/last-signed-app.txt)/Contents/MacOS/AgentIsland" --verify "$PWD/build/verification"
-```
-
-检查图在 `build/verification/` 下。它们可能包含本机的真实读数，仅供本地检查。项目首页使用示例任务和模拟读数，发布截图前请逐张检查隐私信息。

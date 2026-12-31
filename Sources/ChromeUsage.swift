@@ -5,17 +5,7 @@ import Darwin
 // a local stream just long enough for a single bounded result.
 enum BridgeError:String,Error {
     case offline,network,format,signin,limited,busy,account,timeout
-    var description:String {
-        switch self {
-        case .offline:return "Chrome 扩展未连接"
-        case .signin:return "检查 Gemini 登录"
-        case .account:return "核对 Chrome 账号"
-        case .limited:return "用量查询受限"
-        case .format:return "用量格式已变化"
-        case .busy:return "稍后重试"
-        default:return "同步暂时不可用"
-        }
-    }
+
 }
 enum BridgeOutput {
     case ok(Quota)
@@ -109,33 +99,19 @@ final class UsageSync {
     private let queue=DispatchQueue(label:"local.island.usage",qos:.utility)
     private let socket:UsageSocket
     init(socket:UsageSocket=UsageSocket()){self.socket=socket}
-    private var generation=0
     private(set) var querying=false
-    private(set) var error:BridgeError?
+    private var error:BridgeError?
     private(set) var connected=false
-    private(set) var updated:Date?
-    private(set) var lastReason:UsageSchedule.Trigger?
     var reference:(()->Quota?)?
     var report:((Quota?,BridgeError?,UsageSchedule.Trigger)->Void)?
     var onState:(()->Void)?
     var enabled:Bool {!defaults.bool(forKey:"disableGeminiBridge")}
-    func toggle(){
-        defaults.set(enabled,forKey:"disableGeminiBridge")
-        generation+=1
-        clock?.invalidate();clock=nil;armed=nil
-        schedule=UsageSchedule()
-        querying=false;error=nil;connected=false
-        if enabled {checkConnection()}
-        onState?()
-    }
     func checkConnection(){
         guard enabled,!querying else {return}
-        let current=generation
         queue.async { [weak self] in
             guard let self=self else {return}
             let ok=self.socket.ping()
             DispatchQueue.main.async {
-                guard self.generation==current else {return}
                 if self.connected != ok || (ok && self.error == .offline) {
                     self.connected=ok
                     if ok && self.error == .offline {self.error=nil}
@@ -176,14 +152,12 @@ final class UsageSync {
     private func query(){
         guard enabled,!querying else {return}
         guard let reason=schedule.take(now:Date()) else {arm();return}
-        querying=true;lastReason=reason
+        querying=true
         if reason == .manual {onState?()}
-        let current=generation
         queue.async{[weak self] in
             guard let self=self else {return}
             let out=self.socket.fetch()
             DispatchQueue.main.async {
-                guard current==self.generation else {return}
                 self.querying=false
                 let received:Quota?
                 var delay:Double?
@@ -193,7 +167,6 @@ final class UsageSync {
                     if UsageSocket.consistent(x,with:self.reference?()) {
                         self.error=nil
                         received=x
-                        self.updated=x.date
                     } else {self.error = .account;received=nil;delay=180}
                 case let .error(problem,retry):
                     self.connected=problem != .offline

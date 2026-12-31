@@ -4,7 +4,7 @@
 
 开启后，Agent Island 在 Gemini 桌面任务开始、进行中和结束后查询额度。用量限额设置页和 Gemini 网页都可以关闭。**需要 Chrome 保持运行**，可以最小化浏览器。
 
-如果只偶尔看一次用量，可以跳过扩展。开启 Agent Island 的「辅助功能 · 聊天状态和用量页」并完成 macOS 授权，打开 Gemini 桌面版的「设置 → 用量限额」即可同步。关闭该页后，面板保留上次有效读数，过期后自动失效。
+如果只偶尔看一次用量，可以跳过扩展。在 macOS「系统设置 → 隐私与安全性 → 辅助功能」中允许 Agent Island，打开 Gemini 桌面版的「设置 → 用量限额」即可同步。关闭该页后，面板保留上次有效读数，过期后自动失效。
 
 ## 初次安装
 
@@ -34,7 +34,7 @@ bash Browser/build.sh
 
 ### 3. 验证第一次同步
 
-右键点刘海两侧，确认「Gemini 任务期间自动刷新 · Chrome」已开启。设置里的 Gemini 状态应显示「Chrome 已连接」。再打开工作台，选择 Gemini 主卡，点右上角刷新。读数旁出现「Chrome」与更新时间，表示已收到浏览器数据。这一步无需发送聊天消息。
+关闭 Gemini 桌面用量页，在 Agent Island 概览中点 Gemini 旁的刷新图标，检查更新时间和额度。面板只显示更新时间。用同一账号核对读数即可，无需发送聊天消息。
 
 ## 什么时候会刷新
 
@@ -50,9 +50,9 @@ bash Browser/build.sh
 
 ## 连接排查
 
-| 面板提示 | 检查方法 |
+| 排查项 | 检查方法 |
 | --- | --- |
-| 等待 Chrome 扩展连接 | 确认 Chrome 正在运行，扩展已启用，并且加载的是上述目录。点扩展卡片上的重新加载图标，再打开刘海设置。 |
+| 等待 Chrome 扩展连接 | 确认 Chrome 正在运行，扩展已启用，并且加载的是上述目录。点扩展卡片上的重新加载图标，再回到概览手动刷新。 |
 | 检查 Gemini 登录 | 在安装扩展的 Chrome 个人资料中打开 Gemini，确认已登录并能查看用量。 |
 | 核对 Chrome 账号 | 浏览器和桌面端的每周重置时间相差至少 3 分钟时，主应用会拒绝新读数。确认默认账号后，打开桌面端用量页重新同步。这个检查只能发现部分账号错配。 |
 | 用量查询受限 | 等待冷却结束，避免反复点击刷新。 |
@@ -66,7 +66,7 @@ Chrome 通过 Native Messaging 启动 `GeminiLink`。它与主应用通过本机
 
 ### 移除扩展与本机组件
 
-只想暂停同步时，在刘海设置中关闭自动刷新即可。要完全移除扩展，请先在 Chrome 的扩展管理页移除「Agent Island · Gemini 用量」，再用 Finder 的「前往文件夹」清理以下项目。
+只想暂停同步时，在 Chrome 扩展管理页停用此扩展即可。要完全移除扩展，请先在 Chrome 的扩展管理页移除「Agent Island · Gemini 用量」，再用 Finder 的「前往文件夹」清理以下项目。
 
 - `~/Library/Application Support/Agent Island/GeminiBridge`
 - `~/Library/Application Support/Agent Island/GeminiLink`

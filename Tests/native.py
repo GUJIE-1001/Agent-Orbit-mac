@@ -6,7 +6,11 @@ binary='build/GeminiLink'
 origin="chrome-extension://"+Path("Browser/Native/extension-id.txt").read_text().strip()+"/"
 @contextmanager
 def fakechrome():
-    with tempfile.TemporaryDirectory(dir='/private/tmp',prefix='gi-') as home:
+    # Keep fixtures in the checkout when the 104-byte macOS socket path fits.
+    parent = Path.cwd()
+    if len(os.fsencode(parent / '.t-12345678/Library/Application Support/Agent Island/usage.sock')) >= 104:
+        parent = Path('/private/tmp')
+    with tempfile.TemporaryDirectory(dir=parent,prefix='.t-') as home:
         path=Path(home)/'Library/Application Support/Agent Island'
         path.mkdir(mode=0o700,parents=True)
         env=dict(os.environ,HOME=home)
