@@ -1,12 +1,21 @@
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {extract,discover,identify,readMeter,currentPlan} from '../Browser/GeminiBridge/meter.js';
+import {extract,discover,identify,readMeter,currentPlan,googleTag} from '../Browser/GeminiBridge/meter.js';
 const manifest=JSON.parse(readFileSync('Browser/GeminiBridge/manifest.json','utf8'));
 const id=createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32).replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)));
 assert.equal(id,readFileSync('Browser/Native/extension-id.txt','utf8').trim());
 assert.deepEqual(manifest.permissions,['nativeMessaging','alarms']);
 console.log('PASS stable extension identity and minimal permissions');
+const active=JSON.stringify({oPEP7c:"TEST@example.invalid",support:"other@example.invalid"});
+const tag=await googleTag(active);
+assert.equal(tag.split(":")[1],createHash("sha256").update(tag.split(":")[0]+":test@example.invalid").digest("base64"));
+assert.equal(await googleTag('{"oPEP7c":"test@example.invalid"}'),tag);
+assert.notEqual(await googleTag('{"oPEP7c":"other@example.invalid"}'),tag);
+assert.equal(await googleTag(active+'{"oPEP7c":"other@example.invalid"}'),undefined);
+assert.equal(await googleTag('{"email":"test@example.invalid"}'),undefined);
+assert.ok(!tag.includes("@"));
+console.log("PASS only a unique signed-in account produces a session-specific comparison tag");
 const now=Date.now();
 const pool=(poolType,percentageUsed,span)=>({poolType,percentageUsed,gxu:{windowRefreshesAt:new Date(now+span).toISOString()}});
 const response=(rows)=>")]}'\n"+JSON.stringify([{data:{viewer:{a:{rpcs:{getUsageInfo:{pools:rows,unrelated:'ignored'}}}}}}]);
@@ -43,7 +52,7 @@ const files=new Map([['https://gemini.google.com/usage','<script src="'+assets+'
  [assets+'usage-19.js','import("./UsagePageSurface-x.js")'],
  [assets+'UsagePageSurface-x.js','import("./shared-query.js")'],
  [assets+'shared-query.js','{id:"2/fakeUsageId",metadata:{},name:"UsagePageQuery"}']]);
-let stats={data:0,assets:0},limited=false;
+let stats={data:0,assets:0},limited=false,fixture=valid;
 globalThis.fetch=async (url,options)=>{
   if(url.startsWith(assets)) assert.equal(options.credentials,'omit');
   else assert.equal(options.credentials,'include');
@@ -51,16 +60,29 @@ globalThis.fetch=async (url,options)=>{
   assert.equal(new URL(url).origin,'https://gemini.google.com');
   assert.equal(new URL(url).searchParams.get('query_signature'),'2/fakeUsageId');
   stats.data++;
-  return limited ? new Response('',{status:429,headers:{'Retry-After':'75'}}):new Response(valid);
+  return limited ? new Response('',{status:429,headers:{'Retry-After':'75'}}):new Response(fixture);
 };
 assert.equal(await discover(AbortSignal.timeout(1000)),'2/fakeUsageId');
 assert.deepEqual(await readMeter(),meter);
 const first=stats.assets;
 assert.deepEqual(await readMeter(),meter);
 assert.equal(stats.assets,first);
+files.set("https://gemini.google.com/usage",active);
+fixture=valid.replace('"getUsageInfo":{','"getUsageInfo":{"subscriptionTier":"TIER1",');
+assert.deepEqual(await readMeter(),{...meter,plan:"Pro",googleTag:tag});
+const reads=stats.assets;
+assert.equal((await readMeter()).googleTag,tag);
+assert.equal(stats.assets,reads);
+files.set("https://gemini.google.com/usage",'{"oPEP7c":"other@example.invalid"}');
+fixture=fixture.replace("TIER1","TIER2");
+assert.notEqual((await readMeter()).googleTag,tag);
+fixture=fixture.replace("TIER2","FREE");
+files.set("https://gemini.google.com/usage","no account");
+assert.deepEqual(await readMeter(),{...meter,plan:"Free"});
+console.log("PASS account recheck after plan changes, reuse and missing identity");
 limited=true;
 await assert.rejects(readMeter,e=>e.code==='limited' && e.retry===75);
 await assert.rejects(readMeter,e=>e.code==='limited' && e.retry>=74);
-assert.equal(stats.data,3);
+assert.equal(stats.data,7);
 console.log('PASS metadata discovery, cache reuse, no repeated queries during backoff');
 

@@ -106,8 +106,24 @@ async function body(url,signal) {
   return result;
 }
 
-export async function discover(signal) {
-  const page=await body(web+"/usage",signal);
+// Bind only the signed-in user from the usage page. Other addresses can
+// appear in help links or the account switcher. Rotate the salt per worker.
+const salt=crypto.randomUUID();
+export async function googleTag(page) {
+  const matches=page.matchAll(/"oPEP7c"\s*:\s*"([\w.+-]{1,64}@[\w.-]{1,189})"/g);
+  let email;
+  for(const [,value] of matches) {
+    if(email && value.toLowerCase()!==email) return;
+    email=value.toLowerCase();
+  }
+  if(!email) return;
+  const bytes=new TextEncoder().encode(salt+":"+email);
+  const digest=await crypto.subtle.digest("SHA-256",bytes);
+  return salt+":"+btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
+
+export async function discover(signal,page=undefined) {
+  page ??= await body(web+"/usage",signal);
   let id=identify(page);
   if(id) return id;
   const seen=new Set(), candidates=[];
@@ -138,9 +154,9 @@ export async function discover(signal) {
   invalid(/accounts\.google\.com\/(?:ServiceLogin|v3\/signin)/i.test(page)?"signin":"format");
 }
 
-// Public front-end query name only. The worker keeps it in memory, alongside
-// a short cooldown. There is no page, cookie, message or user identifier cache.
-let cachedId="", expires=0, cooldown=0, blockCode="";
+// Only a short-lived salted tag is retained in memory. No account address,
+// page content or cookie is stored or sent to the native host.
+let cachedId="", expires=0, cooldown=0, blockCode="", account;
 export async function readMeter(){
   const time=Date.now();
   if(time<cooldown) throw new MeterProblem(blockCode,Math.ceil((cooldown-time)/1000));
@@ -148,13 +164,26 @@ export async function readMeter(){
   try {
     let hadCache=!!cachedId && expires>time;
     for(let i=0;i<2;i++){
+      let page;
       if(!cachedId || expires<=time) {
-        cachedId=await discover(signal);
+        page=await body(web+"/usage",signal);
+        cachedId=await discover(signal,page);
         expires=Date.now()+6*3600000;
       }
       const search=new URLSearchParams({query_signature:cachedId,variables:JSON.stringify(requestVariables)});
       try {
-        return extract(await body(web+path+"?"+search,signal));
+        const result=extract(await body(web+path+"?"+search,signal));
+        const key=result.plan+"/"+result.weekReset;
+        if(!result.plan) account=undefined;
+        else if(page || account?.key!==key || time>=account.until) {
+          account={key,until:time+900000};
+          try {
+            page ??= await body(web+"/usage",AbortSignal.any([signal,AbortSignal.timeout(3500)]));
+            account.tag=await googleTag(page);
+          } catch { /* Missing identity must never hide valid quota readings. */ }
+        }
+        if(account?.tag) result.googleTag=account.tag;
+        return result;
       } catch(e) {
         if(e.code!=="format") throw e;
         cachedId="";
@@ -163,6 +192,7 @@ export async function readMeter(){
       }
     }
   } catch(e) {
+    account=undefined;
     const code=e instanceof MeterProblem?e.code:"network";
     const delay=e.retry || (code==="signin"?120:code==="format"?180:12);
     cooldown=Date.now()+delay*1000;

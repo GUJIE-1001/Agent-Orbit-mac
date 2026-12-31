@@ -89,15 +89,33 @@ extension Controller {
         redraw()
         let width=canvas.w
         let swap=49+(width-56)/3*2-42-42
+        data.gemini?.googleTag="account-A"
         let ordinaryQuota=data.gemini
+        let today=book.series(.today)
+        book.gravityHours[Int(hour.timeIntervalSince1970)]=2_342_000
+        let beforeSwap=today.count(nil)
         self.gravity=q(84,39,2)
+        self.gravity?.googleTag="account-A"
         self.gravity?.date=now.addingTimeInterval(-3600)
         self.gravity?.week=WindowLimit(left:39,reset:now.addingTimeInterval(620000),minutes:10080)
         click(swap,top+31)
         check(page == .desk && showingGravity && overviewQuota(.gemini)?.first?.left==84 &&
               overviewQuota(.gemini)?.date != data.gemini?.date && overviewQuota(.gemini)?.week != data.gemini?.week,
               "switch to independent Antigravity balances, update and reset")
+        check(membership(.gemini)=="Ultra 20×" && overviewQuota(.gemini)?.plan==nil,
+              "same Google account shares the badge without replacing quota fields")
+        check(book.gravityToday(today)==2_342_000 && today.count(.gemini) != 2_342_000 &&
+              book.series(.today).count(nil)==beforeSwap,"separate Antigravity today preserves combined totals")
         shot("23-Antigravity")
+        self.gravity?.googleTag="account-B"
+        check(membership(.gemini)==nil,"different Google account has no borrowed badge")
+        shot("30-SeparateAccounts")
+        self.gravity?.plan="Plus"
+        check(membership(.gemini)=="Plus","independent subscription still visible for another account")
+        self.gravity?.plan=nil;self.gravity?.googleTag=nil
+        data.gemini?.googleTag=nil
+        check(membership(.gemini)==nil,"two missing account tags never count as a match")
+        data.gemini=ordinaryQuota
         click(swap+32,top+31)
         check(showingGravity && page == .desk && !sync.querying && data.gemini==ordinaryQuota,
               "Antigravity refresh is isolated")
@@ -265,7 +283,7 @@ extension Controller {
             claudePlan=VisibleStatus.currentClaudePlan()
             if args.contains("--live") {
                 if case let .ok(value)=UsageSocket().fetch() {data.gemini=value}
-                if case let .success(value)=AntigravityUsage.read() {self.gravity=value}
+                if case let .success(value)=AntigravityUsage.read(matching:data.gemini?.googleTag) {self.gravity=value}
             }
             print("Local tiers",membership(.openAI) ?? "-",membership(.gemini) ?? "-",membership(.claude) ?? "-")
             book=TokenIndex(cache:nil).read()
@@ -285,6 +303,13 @@ extension Controller {
             shot("12-本机概览")
             if let g=self.gravity {
                 selectGravity(true)
+                let localDay=book.series(.today)
+                let amount=book.gravityToday(localDay)
+                print("Local Antigravity",membership(.gemini) ?? "-", "today",amount ?? -1)
+                check((amount ?? 0)<=(localDay.count(.gemini) ?? 0),"live Antigravity day is a subset of Gemini")
+                if let tag=g.googleTag,tag==data.gemini?.googleTag {
+                    check(membership(.gemini)==data.gemini?.plan,"live same-account Antigravity membership")
+                }
                 shot("28-本机独立额度")
                 check(overviewQuota(.gemini)==g && g.valid,"live Antigravity group visible in overview")
                 selectGravity(false)

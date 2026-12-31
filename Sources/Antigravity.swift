@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 
 // The Gemini group in agy has its own limits. Chat, third-party model groups
 // and AI credits never supply a missing window or reset date here.
@@ -42,21 +43,40 @@ enum AntigravityUsage {
         return q.valid ? q:nil
     }
 
+    // Never pass the CLI email to Chrome or retain it in a snapshot.
+    static func matches(_ status:Data,tag:String)->Bool {
+        guard status.count<=1024,let line=String(data:status,encoding:.utf8),
+              let address=GeminiUsage.match(#"^\s*Signed in as ([\w.+-]+@[\w.-]+)(?: \([^\r\n()]*\)\.?)?\s*$"#,line)?[1],
+              let salt=tag.split(separator:":").first,UUID(uuidString:String(salt)) != nil else {return false}
+        let digest=SHA256.hash(data:Data((String(salt)+":"+address.lowercased()).utf8))
+        return tag==String(salt)+":"+Data(digest).base64EncodedString()
+    }
+
     // Invoked on demand on a utility queue. Use only the client's own login.
-    static func read()->Result<Quota,Failure> {
+    static func read(matching tag:String?=nil)->Result<Quota,Failure> {
         let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.gemini.bundle)
         var paths=[home+"/.local/bin/agy","/opt/homebrew/bin/agy","/usr/local/bin/agy"]
         if let app {paths.append(app.appendingPathComponent("Contents/Helpers/agy").path)}
         guard let exe=paths.first(where:fm.isExecutableFile(atPath:)) else {return .failure(.missing)}
+        guard let body=run(exe,["usage","--json"]) else {return .failure(.unavailable)}
+        guard let raw=dict(body),var q=parse(raw) else {
+            let msg=String(decoding:body.prefix(512),as:UTF8.self).lowercased()
+            return .failure(msg.contains("sign in") || msg.contains("not logged in") ? .signIn:.unavailable)
+        }
+        if let tag,let status=run(exe,["login","--status"]),matches(status,tag:tag) {q.googleTag=tag}
+        return .success(q)
+    }
+
+    private static func run(_ exe:String,_ args:[String])->Data? {
         let p=Process(),output=Pipe()
         p.executableURL=URL(fileURLWithPath:exe)
-        p.arguments=["usage","--json"]
+        p.arguments=args
         p.currentDirectoryURL=fm.homeDirectoryForCurrentUser
         p.qualityOfService = .utility
         p.standardInput=FileHandle.nullDevice
         p.standardOutput=output
         p.standardError=output
-        do {try p.run()} catch {return .failure(.unavailable)}
+        do {try p.run()} catch {return nil}
         let timeout=DispatchWorkItem{if p.isRunning {p.terminate()}}
         DispatchQueue.global(qos:.utility).asyncAfter(deadline:.now()+15,execute:timeout)
         defer {
@@ -67,12 +87,8 @@ enum AntigravityUsage {
         var body=Data()
         while let chunk=try? output.fileHandleForReading.read(upToCount:8192),!chunk.isEmpty {
             body.append(chunk)
-            if body.count>128*1024 {return .failure(.unavailable)}
+            if body.count>128*1024 {return nil}
         }
-        guard let raw=dict(body),let q=parse(raw) else {
-            let msg=String(decoding:body.prefix(512),as:UTF8.self).lowercased()
-            return .failure(msg.contains("sign in") || msg.contains("not logged in") ? .signIn:.unavailable)
-        }
-        return .success(q)
+        return body
     }
 }

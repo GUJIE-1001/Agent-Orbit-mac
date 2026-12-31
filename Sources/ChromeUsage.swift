@@ -83,7 +83,12 @@ struct UsageSocket {
         let p=limit("session",300),w=limit("week",10080)
         let plan=GeminiBasis.plan(raw["plan"] as? String)
         guard p != nil || w != nil || plan != nil else {return .error(.format,nil)}
-        return .ok(Quota(primary:p,week:w,date:now,plan:plan,live:true))
+        var q=Quota(primary:p,week:w,date:now,plan:plan,live:true)
+        if let tag=raw["googleTag"] as? String,tag.utf8.count==81,tag.dropFirst(36).first==":",
+           UUID(uuidString:String(tag.prefix(36))) != nil,Data(base64Encoded:String(tag.suffix(44)))?.count==32 {
+            q.googleTag=tag
+        }
+        return .ok(q)
     }
     static func consistent(_ incoming:Quota,with native:Quota?)->Bool {
         guard let a=incoming.second,let b=native?.second else {return true}

@@ -93,6 +93,8 @@ enum GeminiUsage {
     static func resolved(_ next:Quota,previous:Quota?)->Quota {
         var value=next
         guard let a=next.second,let previous,let b=previous.second,abs(a.reset.timeIntervalSince(b.reset))<180 else {return value}
+        if let tag=next.googleTag,let prior=previous.googleTag,tag != prior {return next}
+        if !next.live,a.reset==b.reset,next.plan==nil || next.plan==previous.plan {value.googleTag=previous.googleTag}
         if (next.plan==nil && !next.live) ||
             (next.plan=="Ultra" && previous.plan?.hasPrefix("Ultra ")==true && a.reset==b.reset) {
             value.plan=previous.plan

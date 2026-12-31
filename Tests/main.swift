@@ -107,6 +107,10 @@ func checkAccounts() {
     ultra.plan="Ultra 5×"
     sample.plan="Ultra";sample.live=true
     require(GeminiUsage.resolved(sample,previous:ultra).plan=="Ultra 5×","Google One verification stays in the same week")
+    ultra.googleTag="old"
+    sample.googleTag="new"
+    require(GeminiUsage.resolved(sample,previous:ultra).plan=="Ultra","changing Google accounts never inherits a verified multiplier")
+    sample.googleTag="old"
     sample.week=WindowLimit(left:21,reset:future.addingTimeInterval(1),minutes:10080)
     require(GeminiUsage.resolved(sample,previous:ultra).plan=="Ultra","different reset cannot inherit Ultra multiplier")
     sample=active
@@ -122,6 +126,15 @@ func checkAccounts() {
         let unrelated:JSON=["id":"3p-5h","window":"5h","remaining_fraction":0.99,"reset_time":short]
         let groups:[JSON]=[["name":"Claude and GPT models","buckets":[unrelated]],["name":"Gemini Models","buckets":items]]
         return AntigravityUsage.parse(["status":"SUCCESS","command":["name":"usage","data":["groups":groups]]],now:now)
+    }
+    let tag="59798a28-d106-49ad-9a4c-fea296a54070:JbWBrIA4OtOgy+yPDjARJF7LyTU3zrGZGGOmaAn+dfU="
+    let login=Data("Signed in as Tester@example.invalid (Google OAuth).\n".utf8)
+    require(AntigravityUsage.matches(login,tag:tag),"matching CLI login and browser tag ignore case")
+    require(!AntigravityUsage.matches(login,tag:"") &&
+            !AntigravityUsage.matches(login,tag:"invalid:"+tag.suffix(44)),"invalid comparison tags cannot grant a badge")
+    for line in ["Signed in as other@example.invalid","Signed in as tester+work@example.invalid","Not signed in",
+                 "Signed in as tester@example.invalid\nSigned in as other@example.invalid","Contact tester@example.invalid"] {
+        require(!AntigravityUsage.matches(Data(line.utf8),tag:tag),"reject mismatched, missing and ambiguous CLI account")
     }
     let g=gravity([seven,five])
     require(g?.limits(.gemini).map(\.left)==[73,33] && g?.plan==nil && g?.week?.reset==Date(timeIntervalSince1970:Double(week)),

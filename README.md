@@ -7,7 +7,7 @@
 <p align="center">
   <strong>在 MacBook 刘海两侧查看剩余额度、后台任务和 Token 用量。</strong>
   <br>
-  <sub>v2.0.4 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
+  <sub>v2.0.5 源码　·　macOS 14+　·　Apple silicon　·　Swift + AppKit　·　MIT</sub>
 </p>
 
 <p align="center">
@@ -20,14 +20,14 @@
 ## 主要功能
 
 - **收起时**，黑色面板贴合刘海。左侧显示当前客户端和剩余额度，右侧显示重置倒计时。其他客户端还有任务时，它的图标会叠在当前图标左下方。
-- **概览**显示三个客户端的会员标识、剩余额度、更新时间和今日 Token 用量。Gemini 一栏可切换成 Antigravity，两者各自显示额度和重置时间，共用同一份 Token 合计。下方显示今日合计与近七天趋势。
+- **概览**显示三个客户端的会员标识、剩余额度、更新时间和今日 Token 用量。Gemini 一栏可切换成 Antigravity。两个服务使用同一个 Google 账号时共用会员标识，各自显示额度和重置时间。下方显示今日合计与近七天趋势。
 - **任务**把进行中和最近结束的任务并排显示，两栏可以独立滚动。最近保留 32 条。结束时显示用时和单个任务的用量，1M 表示一百万个 Token。主动取消不会触发完成提醒。
 - **Token** 支持今天、近七天、近一个月、近一年和全部历史。可按客户端筛选，并将指针移到曲线上查看具体时段的数值。
 - **提醒**在额度降至 10% 或以下时自动出现，耗尽时再次提示。点击低额度提醒可收起。
 
 ## 快速安装
 
-**2.0.4 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
+**2.0.5 通过源码构建。** 适用于 Apple 芯片 Mac，系统要求为 macOS 14 或更高版本。安装 Xcode Command Line Tools 后，在仓库根目录运行以下命令。
 
 ```bash
 bash build.sh
@@ -64,7 +64,7 @@ open -R build/Agent-Island.zip
 | 点刘海任一侧 | 展开玻璃面板。点右上角向上箭头或面板外部收起 |
 | 点客户端图标、名称、额度或任务行 | 打开对应的本机客户端。点客户端旁的刷新箭头可单独更新额度 |
 | 点「今日 Token」或底部合计 | 查看单个客户端今天的图表，或查看全部客户端的用量趋势 |
-| 点 Gemini 旁的双向箭头 | 切换 Gemini 与 Antigravity 额度。刷新按钮只更新当前一侧 |
+| 点 Gemini 旁的双向箭头 | 切换到 Antigravity 后，「今日 Token」只显示它当日的用量。刷新按钮只更新当前一侧 |
 | 在「Token」页选择 Gemini | 查看普通聊天、Antigravity 和 Gemini CLI 的合并曲线。套餐随账号识别 |
 | 点顶部内存读数 | 切换整台 Mac 的内存概况与明细。每三秒采样一次，收起即停止 |
 | 点齿轮或右键点刘海 | 切换简体中文和 English，或退出插件 |
@@ -79,11 +79,11 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 | Gemini | 读取桌面用量页或通过可选组件同步，使用本机事件识别任务 | 普通聊天按周额度换算，Antigravity 和 Gemini CLI 使用本机日志中的 Token 数 |
 | Claude | 自动读取客户端新写入的有效额度，辅助功能可识别部分生成和结束状态 | Claude Code 项目日志中的输入、输出与缓存用量 |
 
-**会员与额度**　ChatGPT Pro 在概览隐藏 5 小时额度，刘海只显示百分比和倒计时。Plus 等其他套餐按实际返回的有效窗口显示。Claude 可从本机用量数据或已打开的桌面端侧栏识别 Free、Pro、Max 等会员，读取侧栏需要辅助功能权限。未提供会员信息时显示「未识别」，额度缺失时不会填入 0%。
+**会员与额度**　ChatGPT Pro 在概览隐藏 5 小时额度，刘海只显示百分比和倒计时。Plus 等其他套餐按实际返回的有效窗口显示。Claude 可从本机用量数据或已打开的桌面端侧栏识别 Free、Pro、Max 等会员，读取侧栏需要辅助功能权限。Antigravity 无法确认会员时隐藏标识。额度缺失时不会填入 0%。
 
 **核对 Codex 累计用量**　进入「Token」，选择 ChatGPT 和「全部」。看到「Codex 账户」时，累计值取自个人资料，近七天、近一个月、近一年按账户日记录汇总。最近记录日期可能早于今天。「今天」按 Mac 本地时间统计，单个任务按任务编号匹配，两者都不会再加到账户累计。账户数据不可用时，标题会标明「本机记录」，可读范围取决于保留的会话。切换账号后可在概览点 ChatGPT 旁的刷新箭头，再进入历史页。
 
-**核对 Gemini 用量**　概览、图表与侧栏使用同一份合计。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。
+**核对 Gemini 用量**　Gemini 栏、底部合计和 Token 图表都包含普通聊天、Antigravity 和 Gemini CLI 的用量。切换到 Antigravity 后，该栏只显示本机当天记录的 Antigravity 用量，底部合计与图表保持不变。任务列表分别显示 Gemini 普通聊天和 Antigravity 的用量。Antigravity 按用户输入归组，累加 Gemini 模型的输入、缓存读取和输出。同一模型步骤只计一次。Gemini 应用与 Antigravity 有各自的[基础额度](https://support.google.com/googleone/answer/14534406?hl=en)，可在概览分开查看。Antigravity 需要已登录的 [agy 命令行工具](https://antigravity.google/docs/cli/commands/usage/)，其登录状态与浏览器相互独立。要匹配会员，请安装或更新到 [Gemini 扩展 1.1.1](docs/Gemini.md#从旧版扩展更新)。
 
 **普通聊天的换算方式**　周额度已用百分比乘以每周参考值。Pro 为 2.58 亿、Ultra 5× 为 12.91 亿、Ultra 20× 为 51.64 亿 Token。只在确认对应档位后换算，5 小时额度不参与。已记录的用量保留当时的基准。
 
@@ -95,7 +95,7 @@ Agent Island 没有 Dock 图标。如果所有客户端都不可见且没有运�
 
 ## 隐私与资源占用
 
-任务识别和用量汇总在本机完成，无需录屏或填写 API 密钥。应用读取本地任务标题和会话用量，在用户缓存目录中保存文件标识、进度、按小时汇总的计数和任务编号。普通聊天的周额度变化和任务时间保存在本机偏好设置中。读取压缩归档时会短暂调用 ChatGPT 自带的 Node 进程。刷新 ChatGPT 额度或打开多日用量页时，应用可能通过已登录的 ChatGPT 客户端发起只读查询。账户累计和日记录仅在内存中临时保留。可选的 Gemini 扩展使用 Chrome 现有的登录状态查询 Google。核对 Ultra 时只识别 Google One 当前方案的标题。插件不访问付款记录，也不保存账单或信用卡信息。
+任务识别和用量汇总在本机完成，无需录屏或填写 API 密钥。应用读取本地任务标题和会话用量，在用户缓存目录中保存文件标识、进度、按小时汇总的计数和任务编号。普通聊天的周额度变化和任务时间保存在本机偏好设置中。读取压缩归档时会短暂调用 ChatGPT 自带的 Node 进程。刷新 ChatGPT 额度或打开多日用量页时，应用可能通过已登录的 ChatGPT 客户端发起只读查询。账户累计和日记录仅在内存中临时保留。可选的 Gemini 扩展使用 Chrome 现有的登录状态查询 Google。核对 Antigravity 与 Gemini 是否使用同一账号时，插件仅在本机内存中比对临时摘要，不保存邮箱。核对 Ultra 时只识别 Google One 当前方案的标题。插件不访问付款记录，也不保存账单或信用卡信息。
 
 面板展开时使用系统玻璃材质和 Core Animation。任务列表只绘制可见行及相邻缓冲行，更新内存读数和概览用量时只重画对应区域。收起后释放大图层和滚动视图。macOS 可能保留字体、绘图缓存和空闲内存页。测量方法见 [构建与测试](docs/Development.md)。
 

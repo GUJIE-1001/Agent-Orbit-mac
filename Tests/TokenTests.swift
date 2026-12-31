@@ -109,6 +109,23 @@ struct TokenTests {
         let a=second.read()
         check(a.gravitySteps==3 && a.gravityTokens==122 && a.series(.today,now:now).count(.gemini)==172,
               "Antigravity counts each Gemini conversation/step once, includes cache and preserves CLI")
+        let sameDay=a.series(.today,now:now)
+        check(a.gravityToday(sameDay)==122 && sameDay.count(.gemini)==172 && b.gravityToday(today)==nil,
+              "Antigravity today excludes CLI and unavailable logs stay blank")
+        let tomorrow=cal.date(byAdding:.day,value:1,to:now)!
+        check(a.gravityToday(a.series(.today,now:tomorrow))==0,"Antigravity today resets at local midnight without re-indexing")
+        var cross=a
+        cross.chat.hours[Int(midnight.timeIntervalSince1970)]=2_580_000
+        cross.gravityHours[Int(cal.dateInterval(of:.hour,for:midnight.addingTimeInterval(-2))!.start.timeIntervalSince1970)]=100
+        let combinedDay=cross.series(.today,now:now)
+        check(cross.gravityToday(combinedDay)==122 && combinedDay.count(.gemini)==2_580_172 &&
+              combinedDay.count(nil)==sameDay.count(nil)!+2_580_000,"overview isolates today without double counting chat, CLI or yesterday")
+        for (month,day,length) in [(3,8,23),(11,1,25)] {
+            let time=zoned.date(from:DateComponents(year:2026,month:month,day:day,hour:12))!
+            let series=a.series(.today,now:time,calendar:zoned)
+            cross.gravityHours=Dictionary(uniqueKeysWithValues:series.dates.map{(Int($0.timeIntervalSince1970),1)})
+            check(series.dates.count==length && cross.gravityToday(series)==length,"Antigravity day follows daylight saving changes")
+        }
         check(a.gravityHistory.count==2 && a.gravityHistory.allSatisfy{$0.job.isGravity} &&
               a.gravityHistory.compactMap{a.tokens(for:$0.job)}.sorted()==[40,82],
               "Antigravity calls share their own task only")
@@ -117,7 +134,7 @@ struct TokenTests {
         try handle.write(contentsOf:Data((step(1,7)+step(2,6)+step(3,8).dropLast()).utf8))
         try handle.close()
         let appended=second.read(full:false)
-        check(appended.gravitySteps==4 && appended.gravityTokens==163,"replayed and unfinished steps do not inflate totals")
+        check(appended.gravitySteps==4 && appended.gravityTokens==163 && appended.gravityToday(sameDay)==163,"replayed and unfinished steps do not inflate totals")
         let user = #"{"step_index":1,"type":"USER_INPUT","created_at":"\#(t)"}"#+"\n"
         try Data((step(0,5)+user+step(2,7)+step(2,6)).utf8).write(to:main)
         let split=second.read()
@@ -220,7 +237,7 @@ struct TokenTests {
             let baseline=Date()
             let warm=fresh.read()
             print("warm",-baseline.timeIntervalSinceNow,"seconds, rescans",fresh.scanned)
-            check(warm.gravitySteps==book.gravitySteps && warm.gravityTokens==book.gravityTokens && warm.gravityHistory==book.gravityHistory,"Antigravity cache round trip")
+            check(warm.gravitySteps==book.gravitySteps && warm.gravityHours==book.gravityHours && warm.gravityHistory==book.gravityHistory,"Antigravity cache round trip")
             check(warm.series(.all).count(nil) ?? 0 >= book.series(.all).count(nil) ?? 0,"live warm load")
         }
     }

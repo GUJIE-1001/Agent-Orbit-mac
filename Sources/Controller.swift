@@ -22,6 +22,8 @@ final class Controller:NSObject,NSApplicationDelegate {
     private(set) var claudePlan:String?
     func membership(_ a:Agent)->String? {
         if a == .claude,let claudePlan {return claudePlan}
+        if a == .gemini,showingGravity,let tag=gravity?.googleTag,tag==data.gemini?.googleTag,
+           gravity?.valid==true,let plan=data.gemini?.plan {return plan}
         return overviewQuota(a)?.plan
     }
     private var back:Page = .desk
@@ -47,11 +49,12 @@ final class Controller:NSObject,NSApplicationDelegate {
     private func refreshGravity(manual:Bool=false) {
         guard !testing,!gravityBusy,showingGravity,page == .desk,
               manual || -gravityAttempt.timeIntervalSinceNow>=180 else {return}
+        let tag=data.gemini?.googleTag
         gravityAttempt=Date()
         gravityBusy=true
         redraw()
         DispatchQueue.global(qos:.utility).async { [weak self] in
-            let result=AntigravityUsage.read()
+            let result=AntigravityUsage.read(matching:tag)
             DispatchQueue.main.async {
                 guard let self else {return}
                 self.gravityBusy=false
@@ -59,7 +62,10 @@ final class Controller:NSObject,NSApplicationDelegate {
                 case let .success(q):self.gravity=q;self.gravityError=nil
                 case let .failure(problem):self.gravity=nil;self.gravityError=problem
                 }
-                if self.showingGravity && self.page == .desk {self.redraw()}
+                if self.showingGravity && self.page == .desk {
+                    if tag != self.data.gemini?.googleTag {self.refreshGravity(manual:true)}
+                    self.redraw()
+                }
             }
         }
     }
@@ -158,6 +164,13 @@ final class Controller:NSObject,NSApplicationDelegate {
                 GeminiUsage.cache(reading)
                 self.recordChats()
                 self.checkQuota(old)
+                if reading.googleTag != old.gemini?.googleTag {
+                    self.gravityAttempt = .distantPast
+                    if reading.googleTag != nil {self.refreshGravity()}
+                }
+            } else if err == .signin || err == .account {
+                self.data.gemini?.googleTag=nil
+                self.gravity?.googleTag=nil
             } else if err == .offline && reason == .manual && self.hasUsageWindow && self.visible.enabled {
                 self.nativeRefresh()
             }
@@ -404,7 +417,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             text=Agent.allCases.map { a in
                 if a == .gemini && showingGravity {
                     let limits=gravity?.limits(a).map{$0.label+" \($0.left)%"} ?? []
-                    return "Antigravity "+(gravityError?.message ?? limits.joined(separator:", "))
+                    return ["Antigravity",membership(a),gravityError?.message ?? limits.joined(separator:", ")].compactMap{$0}.joined(separator:" ")
                 }
                 return a.rawValue+" "+(membership(a) ?? "")+" "+data.overview(a)
             }.joined(separator:", ")
@@ -456,7 +469,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private func syncPlanIfNeeded() {
         guard !testing,sync.enabled,-lastPlanCheck.timeIntervalSinceNow>900,
-              data.gemini?.plan==nil || -(data.gemini?.date ?? .distantPast).timeIntervalSinceNow>900 else {return}
+              data.gemini?.googleTag==nil || -(data.gemini?.date ?? .distantPast).timeIntervalSinceNow>900 else {return}
         lastPlanCheck=Date()
         sync.manual()
     }

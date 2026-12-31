@@ -29,6 +29,11 @@ struct UsageClientTest {
             guard case let .ok(value)=UsageSocket.parse(item,now:date),value.plan==(plan.hasPrefix("Upgrade") ? nil:plan)
                 else {fatalError("subscription parsing")}
         }
+        let tag="59798a28-d106-49ad-9a4c-fea296a54070:JbWBrIA4OtOgy+yPDjARJF7LyTU3zrGZGGOmaAn+dfU="
+        for value in [tag,"tester@example.invalid","",String(repeating:"0",count:81)] {
+            guard case let .ok(q)=UsageSocket.parse(["plan":"Pro","googleTag":value]),
+                  q.googleTag==(value==tag ? tag:nil) else {fatalError("Google tag validation")}
+        }
         print("PASS validation")
     }
 }

@@ -341,11 +341,11 @@ final class IslandView:NSView {
         let plan=controller.membership(agent)
         let googlePlan=google && !ag && plan?.hasPrefix("Ultra")==true && controller.overviewQuota(agent)?.second != nil
         let verify=googlePlan && plan=="Ultra"
-        let badge=verify ? "Ultra ↗":plan ?? tr("未识别","Unknown")
+        let badge=verify ? "Ultra ↗":plan ?? (ag ? "":tr("未识别","Unknown"))
         let name=ag ? "Antigravity":agent.rawValue
         let end=x+width-(google ? 58:30)
         let badgeSize:CGFloat=ag || (google && badge.count>6) ? 10:11
-        let badgeWidth=ceil((badge as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:badgeSize,weight:.medium)]).width)+9
+        let badgeWidth=badge.isEmpty ? 0:ceil((badge as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:badgeSize,weight:.medium)]).width)+9
         let space=end-x-32-badgeWidth
         let natural=(name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:17,weight:.semibold)]).width
         let size=min(17,floor(17*(space-1)/natural*2)/2)
@@ -361,9 +361,11 @@ final class IslandView:NSView {
         } else {logo(agent,x,y+3,21)}
         let length=label(name,r(x+27,y,space,26),size,.semibold)
         let box=r(x+32+length,y+3,badgeWidth,20)
-        fill(box,wash,6)
-        label(badge,box,badgeSize,.medium,verify ? mint:plan==nil ? muted:sub,.center)
-        if googlePlan {tap(box){[unowned self] in controller.checkUltra()}}
+        if !badge.isEmpty {
+            fill(box,wash,6)
+            label(badge,box,badgeSize,.medium,verify ? mint:plan==nil ? muted:sub,.center)
+            if googlePlan {tap(box){[unowned self] in controller.checkUltra()}}
+        }
         if google {
             let swap=r(x+width-54,y+1,25,24)
             fill(swap,ag ? rgb(0x99BCFF,0.18):wash,8)
@@ -414,8 +416,7 @@ final class IslandView:NSView {
                 }
             }
             fill(r(x,y+170,width,0.65),rule)
-            let today=isGravity ? tr("今日合计","Total today"):tr("今日 Token","Tokens today")
-            label(today,r(x,y+179,width-93,22),12,.medium,sub)
+            label(tr("今日 Token","Tokens today"),r(x,y+179,width-93,22),12,.medium,sub)
             tap(r(x-5,y+54,width+10,112)){[unowned self] in controller.open(a)}
             tap(r(x-5,y+173,width+10,36)){[unowned self] in controller.selectAgent(a);controller.selectSpan(.today);controller.show(.tokens)}
         }
@@ -430,7 +431,8 @@ final class IslandView:NSView {
         let day=controller.book.series(.today),span=(w-56)/3
         for (i,a) in Agent.allCases.enumerated() {
             let x=49+CGFloat(i)*span,width=span-42,y=top+18
-            label(controller.tokensBusy ? "…":million(day.count(a)),r(x+width-104,y+178,104,24),15,.semibold,day.count(a)==nil ? muted:text,.right,true)
+            let amount=a == .gemini && controller.showingGravity ? controller.book.gravityToday(day):day.count(a)
+            label(controller.tokensBusy ? "…":million(amount),r(x+width-104,y+178,104,24),15,.semibold,amount==nil ? muted:text,.right,true)
         }
         let y=top+235
         let n=label(day.totals.count<Agent.allCases.count ? tr("今日已记录","Recorded today"):tr("今日合计","Today"),r(49,y+12,112,44),13,.medium,sub)

@@ -157,9 +157,18 @@ struct TokenBook:Equatable {
     var turns=[String:Int]()
     var incomplete=false
     var account:AccountTokens?
-    var gravityTokens=0,gravitySteps=0
+    var gravityHours=[Int:Int]()
+    var gravitySteps=0
+    var gravityTokens:Int {gravityHours.values.reduce(0,+)}
     var gravityHistory=[ResultEvent]()
     var chat=ChatTotals()
+
+    // Reuse the local calendar buckets, including 23/25-hour days. The
+    // combined chart already contains this usage and must not add it again.
+    func gravityToday(_ day:TokenSeries)->Int? {
+        guard day.unit == .hour,!gravityHours.isEmpty else {return nil}
+        return day.dates.reduce(0){$0+(gravityHours[Int($1.timeIntervalSince1970)] ?? 0)}
+    }
 
     func tokens(for job:Job)->Int? {
         if job.agent == .gemini && !job.isGravity {return chat.turns[job.start] ?? turns[job.id]}
@@ -434,7 +443,7 @@ final class TokenIndex {
             guard let m=meters[f.key] else {continue}
             if let steps=m.gravitySteps {
                 book.gravitySteps+=steps
-                book.gravityTokens+=m.hours.values.reduce(0,+)
+                book.gravityHours.merge(m.hours,uniquingKeysWith:+)
                 let conversation=f.file.pathComponents.dropLast(3).last ?? f.key
                 for turn in m.gravityTurns ?? [] {
                     let id="ag:\(conversation):\(turn.index)"

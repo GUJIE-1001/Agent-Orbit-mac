@@ -115,6 +115,8 @@ struct Quota: Equatable {
     var date: Date
     var plan: String?
     var live = false
+    // Session-scoped, never included in the on-disk meter or token index.
+    var googleTag:String?
     var valid: Bool { first != nil || second != nil }
     var first: WindowLimit? {primary?.fresh == true ? primary : nil}
     var second: WindowLimit? {week?.fresh == true ? week : nil}
