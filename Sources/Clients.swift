@@ -125,8 +125,13 @@ final class ClientLogs {
         claudeTime=stamp
         lastClaude=samples.last.flatMap{unix($0["t"])}
         claudeQuota=nil
-        if let date=lastClaude,let usage=samples.last?["u"] as? JSON {
+        if let date=lastClaude,let sample=samples.last {
+            let usage=sample["u"] as? JSON ?? [:]
             claudeQuota=Quota.parse(usage,date:date,claude:true)
+            if claudeQuota?.plan==nil,let plan=Quota.subscription(usage,claude:true) ?? Quota.subscription(sample,claude:true) {
+                if claudeQuota==nil {claudeQuota=Quota(date:date)}
+                claudeQuota?.plan=plan
+            }
         }
     }
     private func chat(_ line:String) {

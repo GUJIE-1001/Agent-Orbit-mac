@@ -74,6 +74,7 @@ struct ChatTotals:Codable,Equatable {
 struct GeminiLedger:Codable {
     private struct Change:Codable {
         let at:Date, points:Int, starts:[Date]
+        var basis:GeminiBasis?
     }
     private var reset:Date?
     private var changes=[Change]()
@@ -81,14 +82,15 @@ struct GeminiLedger:Codable {
     private var used:Int {changes.reduce(0){$0+$1.points}}
     var last:Date? {changes.last?.at}
 
-    mutating func record(_ quota:Quota?,basis:GeminiBasis,finished:[ResultEvent],running:[Job]=[])->Bool {
+    mutating func record(_ quota:Quota?,finished:[ResultEvent],running:[Job]=[])->Bool {
         guard let q=quota,let week=q.second,week.minutes==10080,(0...100).contains(week.left),
               week.reset>q.date,week.reset.timeIntervalSince(q.date)<=170*3600 else {return false}
+        guard let basis=GeminiBasis.confirmed(q.plan) else {return false}
         let points=100-week.left
         if let reset,abs(week.reset.timeIntervalSince(reset))>=180 {
             // Ignore an older response or another account with an overlapping window.
             guard week.reset>reset,q.date>=reset.addingTimeInterval(-180) else {return false}
-            history=totals(basis)
+            history=totals()
             if history.turns.count>64 {
                 for key in history.turns.keys.sorted().dropLast(64) {history.turns[key]=nil}
             }
@@ -96,10 +98,17 @@ struct GeminiLedger:Codable {
             self.reset=week.reset
             if points==0 {return true}
         }
-        let since=last ?? week.reset.addingTimeInterval(-7*86400-180)
-        let delta=points-used
-        guard points>0,delta>=0,q.date>since else {return false}
+        // Upgrade a v2.0.3 ledger only after the same weekly window reports
+        // a real tier. Never adopt the legacy manual preference.
+        var migrated=false
+        for i in changes.indices where changes[i].basis==nil {
+            changes[i].basis=basis
+            migrated=true
+        }
         let earliest=week.reset.addingTimeInterval(-7*86400-180)
+        let since=last ?? earliest
+        let delta=points-used
+        guard points>0,delta>=0,q.date>since,q.date>=earliest else {return migrated}
         var times=Set<Date>()
         func include(_ job:Job) {
             if job.agent == .gemini && !job.isGravity && (earliest...q.date).contains(job.start) {
@@ -109,20 +118,20 @@ struct GeminiLedger:Codable {
         for e in finished where e.at>since && e.at<=q.date && e.end != .fail && e.end != .stop {include(e.job)}
         if delta>0 {
             running.forEach(include)
-            changes.append(Change(at:q.date,points:delta,starts:times.sorted()))
+            changes.append(Change(at:q.date,points:delta,starts:times.sorted(),basis:basis))
         } else {
             // Percentages are whole numbers. A new reply can share the latest
             // increment, but a refresh alone must not change any attribution.
-            guard !times.isEmpty,let previous=changes.last else {return false}
+            guard !times.isEmpty,let previous=changes.last,previous.basis==basis else {return migrated}
             times.formUnion(previous.starts)
-            guard times.count>previous.starts.count else {return false}
-            changes[changes.count-1]=Change(at:q.date,points:previous.points,starts:times.sorted())
+            guard times.count>previous.starts.count else {return migrated}
+            changes[changes.count-1]=Change(at:q.date,points:previous.points,starts:times.sorted(),basis:basis)
         }
         reset=week.reset
         return true
     }
 
-    func totals(_ basis:GeminiBasis,calendar:Calendar = .current)->ChatTotals {
+    func totals(calendar:Calendar = .current)->ChatTotals {
         var out=history
         func add(_ n:Int,_ date:Date) {
             if let hour=calendar.dateInterval(of:.hour,for:date)?.start {
@@ -130,6 +139,7 @@ struct GeminiLedger:Codable {
             }
         }
         for item in changes {
+            guard let basis=item.basis else {continue}
             let n=basis.tokens(item.points),count=item.starts.count
             if count==0 {add(n,item.at);continue}
             for (i,start) in item.starts.enumerated() {

@@ -53,8 +53,8 @@ func hm(_ d: Date) -> String {
     let c = Calendar.current.dateComponents([.hour,.minute], from:d)
     return String(format:"%02d:%02d",c.hour ?? 0,c.minute ?? 0)
 }
-// Configurable Gemini Apps reference amounts, not provider-reported limits.
-enum GeminiBasis:String,CaseIterable {
+// Only a confirmed Gemini Apps tier can select a weekly reference amount.
+enum GeminiBasis:String,CaseIterable,Codable {
     case pro="Pro",ultra5="Ultra 5×",ultra20="Ultra 20×"
     var weekly:Int {
         switch self {
@@ -64,6 +64,23 @@ enum GeminiBasis:String,CaseIterable {
         }
     }
     func tokens(_ percent:Int)->Int {weekly/100*percent}
+
+    static func plan(_ name:String?)->String? {
+        guard let name,name.utf8.count<96 else {return nil}
+        var key=name.lowercased().replacingOccurrences(of:"×",with:"x")
+        key.removeAll{$0.isWhitespace || "_-()".contains($0)}
+        if key.hasPrefix("googleai") {key.removeFirst(8)}
+        switch key {
+        case "pro":return pro.rawValue
+        case "ultra5x","ultrax5":return ultra5.rawValue
+        case "ultra20x","ultrax20":return ultra20.rawValue
+        case "ultra":return "Ultra"
+        case "free":return "Free"
+        case "plus":return "Plus"
+        default:return nil
+        }
+    }
+    static func confirmed(_ name:String?)->Self? {plan(name).flatMap(Self.init(rawValue:))}
 }
 
 struct WindowLimit: Equatable {
@@ -82,8 +99,14 @@ struct WindowLimit: Equatable {
               let used = (x["usedPercent"] ?? x["used_percent"] ?? x["utilization"]) as? NSNumber,
               CFGetTypeID(used) != CFBooleanGetTypeID(),(0...100).contains(used.doubleValue),
               let date = unix(x["resetsAt"] ?? x["resets_at"]) else {return nil}
-        self.init(left: Int((100-used.doubleValue).rounded()), reset: date,
-                  minutes: (x["windowDurationMins"] ?? x["window_minutes"]) as? Int ?? defaultMins)
+        let duration=x["windowDurationMins"] ?? x["window_minutes"]
+        var mins=defaultMins
+        if let duration {
+            guard let n=duration as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  let value=n as? Int,(1...525600).contains(value) else {return nil}
+            mins=value
+        }
+        self.init(left:Int((100-used.doubleValue).rounded()),reset:date,minutes:mins)
     }
 }
 struct Quota: Equatable {
@@ -95,14 +118,43 @@ struct Quota: Equatable {
     var valid: Bool { first != nil || second != nil }
     var first: WindowLimit? {primary?.fresh == true ? primary : nil}
     var second: WindowLimit? {week?.fresh == true ? week : nil}
+    func limits(_ agent:Agent)->[WindowLimit] {
+        let visible=[first,second].compactMap{$0}
+        return agent == .openAI && plan=="Pro" ? visible.filter{$0.minutes != 300}:visible
+    }
+    static func claudeBadge(_ label:String)->String? {
+        var name=label.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+        if name.hasSuffix(" plan") {name.removeLast(5)}
+        if ["免费","免費","免费版","免費版"].contains(name) {return "Free"}
+        if name.hasPrefix("claude ") {name.removeFirst(7)}
+        guard ["free","pro","max","max 5x","max 20x","max 5×","max 20×","team","enterprise","ultra"].contains(name) else {return nil}
+        return name.hasPrefix("max") ? "Max":name.capitalized
+    }
+    static func subscription(_ raw:JSON,claude:Bool=false)->String? {
+        let keys=claude ? ["planType","plan_type","subscription_type","plan","rate_limit_tier"]:["planType","plan_type"]
+        for k in keys {
+            guard let s=raw[k] as? String,s.utf8.count<64 else {continue}
+            var key=s.lowercased().replacingOccurrences(of:"×",with:"x").filter{$0.isLetter || $0.isNumber}
+            for prefix in ["chatgpt","defaultclaude","claude"] where key.hasPrefix(prefix) {key.removeFirst(prefix.count)}
+            switch key {
+            case "pro","prolite","pro5x","pro20x","pro100","pro200":return "Pro"
+            case "max","max5x","max20x":return "Max"
+            case "free","plus","team","business","enterprise","edu","go","ultra":return key.capitalized
+            default:continue
+            }
+        }
+        return nil
+    }
     static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false) -> Quota? {
         if !claude && ((raw["limitId"] ?? raw["limit_id"]) as? String)?.lowercased() != "codex" {return nil}
         var p = WindowLimit(raw[claude ? "five_hour":"primary"], minutes:300)
         var w = WindowLimit(raw[claude ? "seven_day":"secondary"], minutes:10080)
         // Some Codex plans expose just one seven-day limit as "primary".
-        if !claude,p?.minutes==10080,w==nil {w=p;p=nil}
+        if !claude,p?.minutes==10080 {
+            if w?.minutes==10080 {p=nil} else {swap(&p,&w)}
+        }
         guard p != nil || w != nil else {return nil}
-        return Quota(primary:p,week:w,date:date,plan:((raw["planType"] ?? raw["plan_type"]) as? String)?.capitalized, live:live)
+        return Quota(primary:p,week:w,date:date,plan:subscription(raw,claude:claude),live:live)
     }
 }
 struct Job: Equatable {
@@ -155,7 +207,7 @@ struct Snapshot: Equatable {
     }
     func overview(_ a:Agent)->String {
         let q=quota(a)
-        let values=[q?.first,q?.second].compactMap{$0}.map{$0.label+" \($0.left)%"}
+        let values=(q?.limits(a) ?? []).map{$0.label+" \($0.left)%"}
         if !values.isEmpty {return values.joined(separator:" · ")}
         if a == .gemini, let n=geminiCount, n>0, let d=geminiSample, -d.timeIntervalSinceNow<86400 {
             return tr("已达限额","Limit reached")

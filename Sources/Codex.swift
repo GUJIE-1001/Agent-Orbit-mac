@@ -177,7 +177,7 @@ enum LiveQuery {
         }
         func send(_ line:String) throws { try input.fileHandleForWriting.write(contentsOf:Data((line+"\n").utf8)) }
         do {
-            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Island","version":"2.0.3"},"capabilities":{"experimentalApi":true}}}"#)
+            try send(#"{"id":0,"method":"initialize","params":{"clientInfo":{"name":"agent_island","title":"Agent Island","version":"2.0.4"},"capabilities":{"experimentalApi":true}}}"#)
             var buf = Data()
             while buf.count<1048576 {
                 let data=output.fileHandleForReading.availableData

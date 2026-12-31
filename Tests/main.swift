@@ -42,6 +42,8 @@ func testClaudeSubscription() throws {
     require(snap.claude?.second?.left==65 && snap.claude?.plan==nil,"Claude usage appears without restart or guessed plan")
     try sample(NSNull())
     require(snap.claude==nil,"discard previous Claude quota after plan change")
+    try sample(["subscription_type":"Free"])
+    require(snap.claude?.plan=="Free" && snap.claude?.valid==false,"Free membership can be displayed without inventing limits")
 }
 try testClaudeSubscription()
 require(Quota.parse(["limit_id":"other","primary":["used_percent":32,"resets_at":Date().timeIntervalSince1970+10]],date:Date()) == nil,"unrelated limits are ignored")
@@ -66,6 +68,95 @@ if CommandLine.arguments.contains("--live") {
 let future=Date().addingTimeInterval(3600)
 let weeklyOnly=Quota.parse(["limit_id":"codex","primary":["used_percent":10,"window_minutes":10080,"resets_at":Int(future.timeIntervalSince1970)]],date:Date())
 require(weeklyOnly?.primary==nil && weeklyOnly?.second?.left==90,"Codex weekly-only limit populates one weekly row")
+func checkAccounts() {
+    let now=Date(),short=Int(now.timeIntervalSince1970+600),week=Int(now.timeIntervalSince1970+36000)
+    let hourly:JSON=["usedPercent":65,"windowDurationMins":300,"resetsAt":short]
+    let weekly:JSON=["usedPercent":12,"windowDurationMins":10080,"resetsAt":week]
+    func codex(_ plan:String,_ p:JSON,_ w:JSON?)->Quota? {
+        var row:JSON=["planType":plan,"limitId":"codex","primary":p]
+        row["secondary"]=w
+        return Quota.parse(row,date:now)
+    }
+    for plan in ["pro","pro_lite","ProLite","chatgpt-pro","pro_5x","pro_20x"] {
+        let q=codex(plan,hourly,weekly)
+        require(q?.plan=="Pro" && q?.limits(.openAI).map(\.left)==[88],"Codex \(plan) uses weekly balance")
+    }
+    for plan in ["plus","team","business","free","enterprise","unknown"] {
+        let q=codex(plan,hourly,weekly)
+        require(q?.limits(.openAI).map(\.left)==[35,88],"Codex \(plan) keeps both reported windows")
+    }
+    require(codex("Plus",weekly,hourly)?.limits(.openAI).map(\.left)==[35,88] &&
+            codex("Free",weekly,nil)?.limits(.openAI).map(\.left)==[88],"weekly primary and alternate order")
+    var expired=hourly
+    expired["resetsAt"]=short-720
+    require(codex("plus",expired,weekly)?.limits(.openAI).map(\.left)==[88],"expired session does not get a placeholder")
+    let pro=codex("Pro",hourly,nil)
+    require(pro?.limits(.openAI).isEmpty==true && pro?.first?.left==35,"Pro hides 5h in overview, keeps a fallback for the notch")
+    for plan in ["Pro","Max","Max 5x","Max 20×","Team","Enterprise","Free"] {
+        let q=Quota.parse(["subscription_type":plan,"five_hour":["utilization":80,"resets_at":short],
+                           "seven_day":["utilization":45,"resets_at":week]],date:now,claude:true)
+        require(q?.plan==Quota.claudeBadge(plan) && q?.limits(.claude).map(\.left)==[20,55],"Claude \(plan) badge and quota windows")
+    }
+    require(Quota.claudeBadge("Upgrade to Max")==nil && Quota.claudeBadge("")==nil &&
+            Quota.claudeBadge("Free plan")=="Free","Claude rejects upsells and missing membership")
+    var active=Quota(week:WindowLimit(left:92,reset:future,minutes:10080),date:now,plan:"Pro")
+    var sample=active
+    sample.plan=nil
+    require(GeminiUsage.resolved(sample,previous:active).plan=="Pro","matching native and browser week")
+    var ultra=active
+    ultra.plan="Ultra 5×"
+    sample.plan="Ultra";sample.live=true
+    require(GeminiUsage.resolved(sample,previous:ultra).plan=="Ultra 5×","Google One verification stays in the same week")
+    sample.week=WindowLimit(left:21,reset:future.addingTimeInterval(1),minutes:10080)
+    require(GeminiUsage.resolved(sample,previous:ultra).plan=="Ultra","different reset cannot inherit Ultra multiplier")
+    sample=active
+    require(GeminiUsage.resolved(sample,previous:ultra).plan=="Pro","explicit downgrade replaces Ultra")
+    sample.live=true; sample.plan=nil
+    require(GeminiUsage.resolved(sample,previous:ultra).plan==nil,"missing browser tier clears Google One verification")
+    sample.live=false
+    active.week=WindowLimit(left:5,reset:future.addingTimeInterval(3600),minutes:10080)
+    require(GeminiUsage.resolved(sample,previous:active).plan==nil,"no subscription copied from another weekly window")
+    let five:JSON=["id":"gemini-5h","window":"5h","remaining_fraction":0.73,"reset_time":short]
+    let seven:JSON=["id":"gemini-weekly","window":"weekly","remaining_fraction":0.33,"reset_time":week]
+    func gravity(_ items:[JSON])->Quota? {
+        let unrelated:JSON=["id":"3p-5h","window":"5h","remaining_fraction":0.99,"reset_time":short]
+        let groups:[JSON]=[["name":"Claude and GPT models","buckets":[unrelated]],["name":"Gemini Models","buckets":items]]
+        return AntigravityUsage.parse(["status":"SUCCESS","command":["name":"usage","data":["groups":groups]]],now:now)
+    }
+    let g=gravity([seven,five])
+    require(g?.limits(.gemini).map(\.left)==[73,33] && g?.plan==nil && g?.week?.reset==Date(timeIntervalSince1970:Double(week)),
+            "Antigravity uses the correct model family and independent reset dates")
+    require(gravity([seven])?.limits(.gemini).map(\.left)==[33] && gravity([])==nil,"Antigravity partial and missing data")
+    for invalid in [true,-1.0,1.1,"0.9"] as [Any] {
+        var bad=five;bad["remaining_fraction"]=invalid
+        require(gravity([bad])==nil,"Antigravity rejects invalid ratios")
+    }
+    var old=five;old["reset_time"]=short-900
+    var disabled=five;disabled["disabled"]=true
+    require(gravity([old,disabled])==nil,"Antigravity expired and disabled buckets")
+}
+checkAccounts()
+require(GeminiUsage.planPage(GeminiUsage.planURL) && GeminiUsage.planPage(URL(string:"https://one.google.com/settings?expand=upgrade")!),
+        "only Google One plan settings")
+for url in ["https://one.google.com/settings?expand=upgrade&authuser=1","https://one.google.com/u/2/settings?expand=upgrade",
+            "https://one.google.com/settings","https://one.google.com.example.org/settings?expand=upgrade",
+            "https://payments.google.com/settings?expand=upgrade","http://one.google.com/settings?expand=upgrade"] {
+    require(!GeminiUsage.planPage(URL(string:url)!),"skip other account, origin or page")
+}
+require(GeminiUsage.currentHeading("当前计划") && GeminiUsage.currentHeading("Current plan") &&
+        !GeminiUsage.currentHeading("升级选项") && !GeminiUsage.currentHeading("Upgrade options") &&
+        !GeminiUsage.currentHeading("Your current plan has expired"),"current plan heading excludes upgrade offers")
+for (title,expected) in [("Google AI Pro 套餐 (5TB)","Pro"),("Google AI Ultra（5x）","Ultra 5×"),
+                        ("Google AI Ultra 20×","Ultra 20×"),("Google AI Ultra (20 TB)","Ultra 5×"),
+                        ("Google AI Ultra 套餐 (30TB)","Ultra 20×"),("Google AI Ultra 5 倍","Ultra 5×"),
+                        ("Google AI Ultra 5x (30 TB)","Ultra"),("Google AI Ultra 120 TB","Ultra"),
+                        ("Google AI Ultra $99.99","Ultra")] {
+    require(GeminiUsage.planTitle(title)==expected,"Google One title \(title)")
+}
+for other in ["$99.99","20 TB","Google AI Ultra upgrade offer","Switch to Google AI Ultra 5x",
+              "Google AI Pro 升级到 Google AI Ultra 5x","Previous subscription Google AI Ultra 20x"] {
+    require(GeminiUsage.planTitle(other)==nil,"Google One ignores price, storage alone, previous plans and ads")
+}
 let nowISO=ISO8601DateFormatter()
 let local=TimeZone(identifier:"Europe/Rome")!
 var cal=Calendar(identifier:.gregorian)
@@ -78,6 +169,8 @@ let gem1=GeminiUsage.parse(["方案的用量限额 更新时间：6 分钟前 �
 require(gem1?.primary?.left==77 && gem1?.week?.left==98 && gem1?.primary?.reset==resets && gem1?.week?.reset==nextWeek && gem1?.date==start.addingTimeInterval(-360),"Gemini 23% used and next year's weekly reset")
 let gem2=GeminiUsage.parse(["更新时间：刚刚","当前用量","已使用 0%","重置时间：20:41","每周限额","已使用 2%","重置时间：1月5日06:41"],now:later,calendar:cal)
 require(gem2?.primary?.left==100 && gem2?.week?.left==98 && gem2?.week?.reset==nextWeek,"Gemini zero used and split labels")
+let desktop=GeminiUsage.parse(["Current plan Google AI Ultra 20×","Current usage 5% used Resets at 5:55 PM","Weekly limit 3% used Resets at Jan 5, 6:41 AM"],now:later,calendar:cal)
+require(desktop?.plan=="Ultra 20×" && gem2?.plan==nil,"desktop current plan only")
 let gem3=GeminiUsage.parse(["当前用量 已使用 50％ 重置时间：01:08 每周限额 已使用 99% 重置时间：1月5日06:41"],now:nowISO.date(from:"2026-12-30T23:11:00+01:00")!,calendar:cal)
 require(gem3?.primary?.reset==nowISO.date(from:"2026-12-31T01:08:00+01:00")! && gem3?.week?.left==1,"Midnight rollover and full-width percent")
 let expired=GeminiUsage.parse(["当前用量 已使用 23% 重置时间：05:41 每周限额 已使用 2% 重置时间：1月5日06:41"],now:later,calendar:cal)

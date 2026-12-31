@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {extract,discover,identify,readMeter} from '../Browser/GeminiBridge/meter.js';
+import {extract,discover,identify,readMeter,currentPlan} from '../Browser/GeminiBridge/meter.js';
 const manifest=JSON.parse(readFileSync('Browser/GeminiBridge/manifest.json','utf8'));
 const id=createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32).replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)));
 assert.equal(id,readFileSync('Browser/Native/extension-id.txt','utf8').trim());
@@ -12,6 +12,23 @@ const pool=(poolType,percentageUsed,span)=>({poolType,percentageUsed,gxu:{window
 const response=(rows)=>")]}'\n"+JSON.stringify([{data:{viewer:{a:{rpcs:{getUsageInfo:{pools:rows,unrelated:'ignored'}}}}}}]);
 const valid=response([pool('GXU_WEEKLY',0.02,6*86400000),pool('GXU_FIVE_HOURLY',0.23,600000),pool('OVERAGE_CREDITS',1,5e6)]);
 const meter=extract(valid,now);
+for(const [id,plan] of [["TIER1","Pro"],["TIER2","Ultra"],["TIER_NEON","Ultra"],["TIER_HELIUM","Plus"],["FREE","Free"]]){
+  const getUsageInfo={subscriptionTier:id,pools:[]};
+  const payload={data:{viewer:{if_can_see_usage_limits:{rpcs:{getUsageInfo}}}}};
+  assert.deepEqual(extract(JSON.stringify(payload),now),{plan});
+  getUsageInfo.pools.push(pool("GXU_WEEKLY",0.02,360000));
+  assert.equal(extract(JSON.stringify(payload),now).plan,plan);
+}
+assert.equal(currentPlan({subscriptionTier:"USER_TIER_UNSPECIFIED"}),undefined);
+console.log("PASS Gemini web tier enums with and without quota pools");
+for(const [name,plan] of [["Google AI Pro","Pro"],["ULTRA_5X","Ultra 5×"],["Ultra (20×)","Ultra 20×"],["Ultra","Ultra"],["Google AI Plus","Plus"],["Free","Free"]]){
+  const usage={getUsageInfo:{activePlan:{displayName:name},pools:[pool("GXU_WEEKLY",0.15,360000)]}};
+  assert.equal(extract(JSON.stringify(usage),now).plan,plan);
+}
+assert.equal(currentPlan({currentPlan:"Pro",upgrade:{plan:"Ultra"}}),"Pro");
+assert.equal(currentPlan({currentPlan:"Pro",currentTier:"Ultra"}),undefined);
+assert.equal(currentPlan({offers:[{plan:"Pro"}],title:"Ultra",model:"Pro",name:"Pro",plan:"Upgrade to Pro"}),undefined);
+console.log("PASS Gemini active subscriptions, conflicting labels and upgrade offers");
 assert.deepEqual(meter,{week:98,weekReset:Math.floor((now+6*86400000)/1000),session:77,sessionReset:Math.floor((now+600000)/1000)});
 assert.equal(extract(response([pool('GXU_FIVE_HOURLY',0,600000)]),now).session,100);
 assert.equal(extract(response([pool('GXU_WEEKLY',1,600000)]),now).week,0);

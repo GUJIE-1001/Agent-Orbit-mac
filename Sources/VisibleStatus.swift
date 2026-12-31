@@ -90,6 +90,59 @@ private enum Access {
     }
     private static let kAXLinkRoleName="AXLink"
 
+    // The account button is in the sidebar next to the window splitter.
+    // Read just the tier under the button, skipping the name and chat area.
+    static func claudePlan(_ pid:pid_t)->String? {
+        let root=app(pid)
+        guard let window=(attr(root,kAXWindowsAttribute) as? [AXUIElement])?.first else {return nil}
+        var todo=[(window,false)]
+        let start=ProcessInfo.processInfo.systemUptime
+        for _ in 0..<120 {
+            guard let (node,sidebar)=todo.popLast(),ProcessInfo.processInfo.systemUptime-start<0.45 else {break}
+            let role=text(node,kAXRoleAttribute)
+            if sidebar && role==kAXPopUpButtonRole {
+                guard let group=children(node,limit:4).last,let badge=children(group,limit:3).last,
+                      text(badge,kAXRoleAttribute)==kAXStaticTextRole else {continue}
+                if let plan=Quota.claudeBadge(text(badge,kAXValueAttribute)) {return plan}
+                continue
+            }
+            guard [kAXWindowRole,kAXGroupRole,kAXScrollAreaRole,"AXWebArea",kAXSplitGroupRole].contains(role) else {continue}
+            let items=children(node,limit:16)
+            if !sidebar,let divider=items.firstIndex(where:{text($0,kAXRoleAttribute)==kAXSplitterRole}),divider>0 {
+                todo.append((items[divider-1],true))
+            } else {
+                for child in sidebar ? items:Array(items.reversed()) {todo.append((child,sidebar))}
+            }
+        }
+        return nil
+    }
+
+    // Called only for a user-initiated Ultra check. Inspect the frontmost
+    // Google One settings page and stop at its first current-plan title.
+    static func onePlan(_ pid:pid_t)->String? {
+        let root=app(pid)
+        guard let focused=attr(root,kAXFocusedWindowAttribute),CFGetTypeID(focused)==AXUIElementGetTypeID() else {return nil}
+        let window=unsafeBitCast(focused,to:AXUIElement.self)
+        guard text(window,kAXTitleAttribute).contains("Google One") else {return nil}
+        var todo=[(window,false)],heading=false
+        let start=ProcessInfo.processInfo.systemUptime
+        for _ in 0..<230 {
+            guard let (node,inside)=todo.popLast(),ProcessInfo.processInfo.systemUptime-start<0.6 else {break}
+            let role=text(node,kAXRoleAttribute)
+            if role=="AXWebArea" {
+                guard !inside,let url=attr(node,"AXURL") as? URL,GeminiUsage.planPage(url) else {continue}
+            } else if inside && role=="AXHeading" {
+                guard !heading else {return nil}
+                if let title=children(node,limit:1).first {heading=GeminiUsage.currentHeading(text(title,kAXValueAttribute))}
+                continue
+            } else if inside && heading && role==kAXStaticTextRole {
+                return GeminiUsage.planTitle(text(node,kAXValueAttribute))
+            } else if ![kAXGroupRole,kAXScrollAreaRole,kAXWindowRole,kAXSplitGroupRole,kAXListRole,"AXTabGroup"].contains(role) {continue}
+            for child in children(node,limit:32).reversed() {todo.append((child,inside || role=="AXWebArea"))}
+        }
+        return nil
+    }
+
     // Native SwiftUI settings use individual and combined accessibility labels.
     // Only descend into the Gemini Usage limits window. Never inspect a chat window.
     static func gemini(_ pid:pid_t,refresh:Bool)->(Quota?,Bool) {
@@ -129,6 +182,42 @@ final class VisibleStatus {
     private let queue=DispatchQueue(label:"local.island.buttons",qos:.utility)
     private var busy=false
     private var reading=false
+    private var checkingPlan=false
+    var membership:((String?)->Void)?
+    static let chrome="com.google.Chrome"
+    static func currentGooglePlan()->String? {
+        guard AXIsProcessTrusted(),let app=NSWorkspace.shared.frontmostApplication,app.bundleIdentifier==chrome else {return nil}
+        return Access.onePlan(app.processIdentifier)
+    }
+    func checkGooglePlan(_ done:@escaping(String)->Void) {
+        guard enabled,let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Self.chrome) else {return}
+        NSWorkspace.shared.open([GeminiUsage.planURL],withApplicationAt:app,configuration:.init()) { _,error in
+            guard error==nil else {return}
+            func read(_ remaining:Int) {
+                self.queue.asyncAfter(deadline:.now()+2) {
+                    if let plan=Self.currentGooglePlan() {
+                        DispatchQueue.main.async {done(plan)}
+                    } else if remaining>1 {read(remaining-1)}
+                }
+            }
+            read(6)
+        }
+    }
+    static func currentClaudePlan()->String? {
+        guard AXIsProcessTrusted(),let app=NSRunningApplication.runningApplications(withBundleIdentifier:Agent.claude.bundle).first else {return nil}
+        return Access.claudePlan(app.processIdentifier)
+    }
+    func readClaudePlan() {
+        guard !checkingPlan else {return}
+        checkingPlan=true
+        queue.async { [weak self] in
+            let value=VisibleStatus.currentClaudePlan()
+            DispatchQueue.main.async {
+                self?.checkingPlan=false
+                self?.membership?(value)
+            }
+        }
+    }
     private var seen=[Agent:Job]()
     private var idle=[Agent:Int]()
     private var last=[Agent:Date]()

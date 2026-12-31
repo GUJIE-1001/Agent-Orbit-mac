@@ -81,8 +81,9 @@ struct UsageSocket {
             return WindowLimit(left:n.intValue,reset:reset,minutes:duration)
         }
         let p=limit("session",300),w=limit("week",10080)
-        guard p != nil || w != nil else {return .error(.format,nil)}
-        return .ok(Quota(primary:p,week:w,date:now,live:true))
+        let plan=GeminiBasis.plan(raw["plan"] as? String)
+        guard p != nil || w != nil || plan != nil else {return .error(.format,nil)}
+        return .ok(Quota(primary:p,week:w,date:now,plan:plan,live:true))
     }
     static func consistent(_ incoming:Quota,with native:Quota?)->Bool {
         guard let a=incoming.second,let b=native?.second else {return true}

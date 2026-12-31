@@ -28,15 +28,37 @@ export function identify(s) {
   }
   return null;
 }
+// Only active membership metadata from getUsageInfo. The usage page groups
+// TIER2 and TIER_NEON under Ultra without disclosing a multiplier.
+const tiers=new Map([
+  ["TIER1","Pro"],["TIER2","Ultra"],["TIER_NEON","Ultra"],["TIER_HELIUM","Plus"],
+  ["FREE","Free"],["PRO","Pro"],["PLUS","Plus"],["ULTRA","Ultra"],
+  ["ULTRA_5X","Ultra 5×"],["ULTRA_20X","Ultra 20×"]
+]);
+export function currentPlan(info) {
+  const values=new Set();
+  for(const field of [info?.subscriptionTier,info?.currentTier,info?.currentPlan,info?.activePlan]) {
+    const raw=typeof field==="string"?field:field?.displayName;
+    if(typeof raw!=="string" || raw.length>64) continue;
+    const key=raw.trim().toUpperCase().replace(/×/g,"X").replace(/[()\s_-]+/g,"_")
+      .replace(/_$/,"").replace(/^GOOGLE_AI_/,"");
+    const plan=tiers.get(key);
+    if(plan) values.add(plan);
+  }
+  if(values.has("Ultra 5×") || values.has("Ultra 20×")) values.delete("Ultra");
+  return values.size===1?[...values][0]:undefined;
+}
 export function extract(s,now=Date.now()) {
   let payload;
   try {payload=JSON.parse(s.replace(/^\s*\)\]\}'\s*/,''));} catch {invalid();}
   const stack=[payload];
-  let budget=18000;
+  let budget=18000, membership;
   while(stack.length && --budget) {
     const node=stack.pop();
     if(!node || typeof node!=="object") continue;
     const pools=node.getUsageInfo?.pools;
+    const plan=currentPlan(node.getUsageInfo);
+    if(plan) membership=plan;
     if(Array.isArray(pools)){
       const answer={};
       for (const [type,prefix,span] of [["GXU_FIVE_HOURLY","session",6],["GXU_WEEKLY","week",170]]){
@@ -48,10 +70,14 @@ export function extract(s,now=Date.now()) {
         answer[prefix]=100-Math.round(100*pct);
         answer[prefix+"Reset"]=Math.floor(at/1000);
       }
-      if(Object.keys(answer).length) return answer;
+      if(Object.keys(answer).length) {
+        if(plan) answer.plan=plan;
+        return answer;
+      }
     }
     for (const value of Object.values(node)) if(value && typeof value==="object") stack.push(value);
   }
+  if(membership) return {plan:membership};
   invalid();
 }
 

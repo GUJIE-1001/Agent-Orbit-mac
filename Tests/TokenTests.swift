@@ -129,10 +129,10 @@ struct TokenTests {
         check(second.read().gravityTokens==40,"deleted conversation evicts its buckets")
         let current=cal.startOfDay(for:Date()).addingTimeInterval(9*3600)
         let reset=current.addingTimeInterval(3*86400)
-        func reading(_ used:Int,_ offset:Double=0,_ end:Date?=nil)->Quota {
+        func reading(_ used:Int,_ offset:Double=0,_ end:Date?=nil,_ plan:String?="Pro")->Quota {
             Quota(primary:WindowLimit(left:1,reset:reset,minutes:300),
                   week:WindowLimit(left:100-used,reset:end ?? reset,minutes:10080),
-                  date:current.addingTimeInterval(offset))
+                  date:current.addingTimeInterval(offset),plan:plan)
         }
         func reply(_ seconds:Double)->ResultEvent {
             let at=current.addingTimeInterval(seconds)
@@ -142,7 +142,7 @@ struct TokenTests {
         let old=reply(-86400),new=reply(-100),later=reply(30)
         var ledger=GeminiLedger()
         func record(_ q:Quota?,_ jobs:[ResultEvent]=[])->Bool {
-            ledger.record(q,basis:.pro,finished:jobs)
+            ledger.record(q,finished:jobs)
         }
         var invalid=reading(99)
         invalid.week=nil
@@ -152,7 +152,7 @@ struct TokenTests {
         let separate=ResultEvent(job:ag,end:.done,at:new.at)
         check(record(reading(2),[old,new,new,separate,later]),"first weekly share attributed to matching chats")
         var merged=TokenBook(hours:[.gemini:[Int(cal.dateInterval(of:.hour,for:current)!.start.timeIntervalSince1970):119]],turns:[ag.id:119])
-        merged.chat=ledger.totals(.pro)
+        merged.chat=ledger.totals()
         check(merged.tokens(for:ag)==119 && merged.tokens(for:new.job)==2_580_000 && merged.tokens(for:later.job)==nil,
               "same-time chat and Antigravity tasks keep distinct amounts")
         for span in TokenSpan.allCases {
@@ -164,29 +164,47 @@ struct TokenTests {
         let stored=try PropertyListEncoder().encode(ledger)
         ledger=try PropertyListDecoder().decode(GeminiLedger.self,from:stored)
         check(!record(reading(2,5)) && !record(reading(1,10)) && !record(reading(3,-1)) &&
-              !record(reading(4,5,reset.addingTimeInterval(7200))) && ledger.totals(.pro)==merged.chat,
+              !record(reading(4,5,reset.addingTimeInterval(7200))) && ledger.totals()==merged.chat,
               "restart, replay, stale and overlapping weekly readings are idempotent")
-        check(GeminiBasis.allCases.map{ledger.totals($0).hours.values.reduce(0,+)}==[5_160_000,25_820_000,103_280_000],
-              "weekly bases only change the ordinary chat share")
+        let plans:[(String?,Int)]=[("Google AI Pro",5_160_000),("Ultra 5x",25_820_000),("Ultra 20×",103_280_000),
+                                   ("Ultra",0),("Free",0),("Plus",0),("Upgrade to Pro",0),(nil,0)]
+        for (plan,amount) in plans {
+            var customer=GeminiLedger()
+            let changed=customer.record(reading(2,0,nil,plan),finished:[new])
+            let total=customer.totals().hours.values.reduce(0,+)
+            check(total==amount && changed==(amount>0),"Gemini \(plan ?? "unknown") recognizes only verified weekly rates")
+        }
+        var migrated=try PropertyListSerialization.propertyList(from:stored,format:nil) as! JSON
+        var entries=migrated["changes"] as! [JSON]
+        entries[0]["basis"]=nil
+        migrated["changes"]=entries
+        let legacy=try PropertyListSerialization.data(fromPropertyList:migrated,format:.binary,options:0)
+        var prior=try PropertyListDecoder().decode(GeminiLedger.self,from:legacy)
+        check(prior.totals().hours.isEmpty && prior.record(reading(2),finished:[]) &&
+              prior.totals()==merged.chat,"legacy manual choice replaced by a confirmed matching subscription once")
+        var upgraded=ledger
+        check(upgraded.record(reading(3,60,nil,"Ultra 5×"),finished:[later]) &&
+              upgraded.totals().turns[later.job.start]==12_910_000 && upgraded.totals().turns[old.job.start]==2_580_000,
+              "an upgrade never changes earlier task amounts")
         check(record(reading(3,60,reset.addingTimeInterval(-30)),[old,new,later]) &&
-              ledger.totals(.pro).turns[later.job.start]==2_580_000,
+              ledger.totals().turns[later.job.start]==2_580_000,
               "minute rounding in a reset does not replay a week")
         let next=reset.addingTimeInterval(7*86400)
-        check(record(reading(0,3*86400+1,next)) && ledger.totals(.ultra5).hours.values.reduce(0,+)==7_740_000,
+        check(record(reading(0,3*86400+1,next)) && ledger.totals().hours.values.reduce(0,+)==7_740_000,
               "weekly reset freezes prior weeks at the selected tier")
-        check(record(reading(100,3*86400+180,next)) && ledger.totals(.ultra20).hours.values.reduce(0,+)==5_164_000_000+7_740_000,
+        check(record(reading(100,3*86400+180,next,"Ultra 20×")) && ledger.totals().hours.values.reduce(0,+)==5_164_000_000+7_740_000,
               "new week without chat timestamps retains full 64-bit total once")
         var plateau=GeminiLedger()
-        check(plateau.record(reading(2),basis:.pro,finished:[old,new]) &&
-              plateau.record(reading(2,60),basis:.pro,finished:[later]) &&
-              !plateau.record(reading(2,90),basis:.pro,finished:[later]) &&
-              plateau.totals(.pro).turns[later.job.start]==1_720_000 &&
-              plateau.totals(.pro).hours.values.reduce(0,+)==5_160_000,
+        check(plateau.record(reading(2),finished:[old,new]) &&
+              plateau.record(reading(2,60),finished:[later]) &&
+              !plateau.record(reading(2,90),finished:[later]) &&
+              plateau.totals().turns[later.job.start]==1_720_000 &&
+              plateau.totals().hours.values.reduce(0,+)==5_160_000,
               "a completed reply can share an unchanged percentage without inflating totals")
         var parallel=GeminiLedger()
         let batch=(1...7).map{reply(-Double($0*5))}
-        check(parallel.record(reading(1),basis:.pro,finished:batch) &&
-              parallel.totals(.pro).turns.values.reduce(0,+)==2_580_000,
+        check(parallel.record(reading(1),finished:batch) &&
+              parallel.totals().turns.values.reduce(0,+)==2_580_000,
               "seven simultaneous replies share one point without rounding drift")
         if CommandLine.arguments.contains("--local") {
             let helper=URL(fileURLWithPath:fm.currentDirectoryPath+"/Sources/Archive.cjs")

@@ -62,12 +62,48 @@ enum GeminiUsage {
         }
         let p=parsePart(primary,false), s=parsePart(secondary,true)
         guard p != nil || s != nil else {return nil}
-        return Quota(primary:p,week:s,date:stamp)
+        let hint=match(#"(?:current plan|当前套餐|目前方案|当前方案)\s*[:：]?\s*((?:Google AI )?(?:Ultra(?:\s*\(?(?:5|20)[x×]\)?)?|Pro|Plus|Free))(?=\s|$)"#,text)
+        return Quota(primary:p,week:s,date:stamp,plan:GeminiBasis.plan(hint?[1]))
     }
-    // Store only the time and the two numerical allowances. Never store window text.
+    static let planURL=URL(string:"https://one.google.com/settings?expand=upgrade&authuser=0&hl=en")!
+    static func planPage(_ url:URL)->Bool {
+        guard url.scheme=="https",url.host=="one.google.com",url.port==nil,url.user==nil,
+              ["/settings","/u/0/settings"].contains(url.path),
+              let items=URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems else {return false}
+        return items.contains{$0.name=="expand" && $0.value=="upgrade"} &&
+            items.allSatisfy{$0.name != "authuser" || $0.value=="0"}
+    }
+    static func currentHeading(_ s:String)->Bool {
+        ["current plan","your current plan","current membership","当前计划","当前套餐","当前方案","目前的方案","目前方案","目前的計劃","目前的訂閱方案"].contains(s.trimmingCharacters(in:.whitespacesAndNewlines).lowercased())
+    }
+    // Only the title immediately below "Current plan" is eligible. The same
+    // page advertises other tiers, and a payment amount is not a plan ID.
+    static func planTitle(_ title:String)->String? {
+        guard title.utf8.count<=160,let m=match(#"^\s*Google AI (Pro|Plus|Ultra)(?=$|[\s(（·-])"#,title),
+              match(#"upgrade|offer|change to|switch to|推荐|升级|優惠|优惠|升級|更改|切换|轉換"#,title)==nil else {return nil}
+        guard m[1].lowercased()=="ultra" else {return GeminiBasis.plan(m[1])}
+        let five=match(#"(?<![\d.])(?:5\s*[x×倍]|20\s*TB)(?![a-z0-9])"#,title) != nil
+        let twenty=match(#"(?<![\d.])(?:20\s*[x×倍]|30\s*TB)(?![a-z0-9])"#,title) != nil
+        guard five != twenty else {return "Ultra"}
+        return five ? GeminiBasis.ultra5.rawValue:GeminiBasis.ultra20.rawValue
+    }
+
+    // Only refine Ultra for the same week. Explicit changes, unknown browser
+    // responses and new windows do not inherit an older subscription.
+    static func resolved(_ next:Quota,previous:Quota?)->Quota {
+        var value=next
+        guard let a=next.second,let previous,let b=previous.second,abs(a.reset.timeIntervalSince(b.reset))<180 else {return value}
+        if (next.plan==nil && !next.live) ||
+            (next.plan=="Ultra" && previous.plan?.hasPrefix("Ultra ")==true && a.reset==b.reset) {
+            value.plan=previous.plan
+        }
+        return value
+    }
+    // Store time, validated allowances and a normalized subscription name.
     static let key="geminiUsageV2"
     static func cache(_ q:Quota) {
-        var record:[String:Double]=["at":q.date.timeIntervalSince1970,"browser":q.live ? 1:0]
+        var record:JSON=["at":q.date.timeIntervalSince1970,"browser":q.live ? 1:0]
+        record["plan"]=GeminiBasis.plan(q.plan)
         for (k,v) in [("session",q.primary),("week",q.week)] {
             if let v=v {
                 record[k]=Double(v.left)
@@ -77,13 +113,15 @@ enum GeminiUsage {
         defaults.set(record,forKey:key)
     }
     static func cached(from store:UserDefaults=defaults)->Quota? {
-        guard let values=store.dictionary(forKey:key) as? [String:NSNumber],let date=unix(values["at"]),date<=Date().addingTimeInterval(60) else {return nil}
+        guard let values=store.dictionary(forKey:key),let date=unix(values["at"]),date<=Date().addingTimeInterval(60) else {return nil}
         func window(_ k:String,_ m:Int)->WindowLimit? {
-            guard let value=values[k]?.intValue,(0...100).contains(value),let end=unix(values[k+"Reset"]),end>Date(),
+            guard let value=(values[k] as? NSNumber)?.intValue,(0...100).contains(value),let end=unix(values[k+"Reset"]),end>Date(),
                   end.timeIntervalSince(date)<=Double(m*60+7200) else {return nil}
             return WindowLimit(left:value,reset:end,minutes:m)
         }
-        let q=Quota(primary:window("session",300),week:window("week",10080),date:date,live:values["browser"]?.intValue==1)
-        return q.valid ? q:nil
+        let plan=GeminiBasis.plan(values["plan"] as? String)
+        let q=Quota(primary:window("session",300),week:window("week",10080),date:date,plan:plan,
+                    live:(values["browser"] as? NSNumber)?.boolValue==true)
+        return q.valid || (plan != nil && -date.timeIntervalSinceNow<900) ? q:nil
     }
 }

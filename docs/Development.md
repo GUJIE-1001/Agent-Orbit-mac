@@ -14,6 +14,7 @@
 | [Sources/Model.swift](../Sources/Model.swift) | 客户端标识、额度、任务和系统内存 |
 | [Sources/Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) | 只读任务数据库、本地日志和用量读取 |
 | [Sources/VisibleStatus.swift](../Sources/VisibleStatus.swift) · [GeminiUsage.swift](../Sources/GeminiUsage.swift) | 辅助功能控件识别、桌面用量解析及缓存 |
+| [Sources/Antigravity.swift](../Sources/Antigravity.swift) | 按需查询独立的 Gemini 模型额度 |
 | [Sources/ChromeUsage.swift](../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../Sources/UsageSchedule.swift) | 本机通信、用量校验与查询调度 |
 | [Browser/](../Browser/) | Chrome Manifest V3 扩展、C 通信程序和安装脚本 |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | 应用图标生成和客户端图标许可 |
@@ -62,13 +63,17 @@ bash build.sh
 
 索引定位到 `~/.gemini/antigravity/brain/<会话 UUID>/.system_generated/logs/`。每个会话只读取 `transcript.jsonl`，主文件缺失或为空时改读 `transcript_full.jsonl`。不遍历 `chunks` 分片和项目文件。
 
-只统计 Gemini 模型的调用记录，额度数据单独从 Gemini 应用读取。会话内相同 `step_index` 取最后一次有效计数，分别累加输入、缓存读取、输出。失败步骤如有实际用量也纳入。按最近的前置 USER_INPUT 分组。没有用户输入的系统会话合为一项。只重读发生变化的文件，复用原有本机索引缓存，不额外保存对话文本或启动定时器。
+只统计 Gemini 模型的调用记录。会话内相同 `step_index` 取最后一次有效计数，分别累加输入、缓存读取、输出。失败步骤如有实际用量也纳入。按最近的前置 USER_INPUT 分组。没有用户输入的系统会话合为一项。只重读发生变化的文件，复用原有本机索引缓存，不额外保存对话文本或启动定时器。
+
+概览切到 Antigravity 后在后台队列调用 `agy usage --json`，仅读取 Gemini 模型组的有效窗口。忽略第三方模型和额外点数。切换回来、收起或进入其他页面时不会继续轮询。自动读取间隔至少三分钟，手动刷新可提前查询。没有返回会员名时也不沿用 Gemini 的订阅。
 
 ### Gemini 普通聊天
 
 - 使用有效七天窗口的已用百分点，忽略五小时窗口。首次启动时，除当前日志外，最多回读六份相关诊断日志的末尾，各限 4 MiB。只取任务时间，历史任务不会触发通知。
 - GeminiLedger 按周重置时间和采样时间拒绝重复读数、过期数据和重叠窗口。同一次增量按聊天开始时间去重后均分，整数余数按时间顺序分配。百分比相同时，只有新增的完成记录会参与最近一笔的分摊。
-- geminiTokenLedger 在本机偏好设置中保存数值和时间。geminiWeeklyBasis 默认为 Pro。切换基准时重算当前周，进入下个周期时保留往期小时合计和最近的任务计数。没有额外轮询。
+- `geminiTokenLedger` 保存数值、时间和每笔增量对应的档位。旧版的 `geminiWeeklyBasis` 不参与识别。2.0.3 的当周读数只在周窗口匹配且套餐得到确认后迁移一次。切换套餐只影响新读数，进入下个周期时保留往期小时合计和最近的任务计数。
+- 仅解析 `getUsageInfo` 的当前订阅字段。`TIER2` 和 `TIER_NEON` 均按 Ultra 处理。明确的 5×、20× 或用户点按后从 Google One 当前方案标题确认的档位可参与换算。沿用 Ultra 倍率要求周重置时刻完全一致，明确变更或浏览器不再返回套餐时清除。
+- 套餐与额度窗口分别测试。模拟数据覆盖 Codex Pro、Plus、Team、Business、Free 和 Enterprise，Claude Free、Pro、Max、Team 和 Enterprise，Gemini Free、Plus、Pro、Ultra 和两种倍率，以及缺失、过期和冲突读数。模拟覆盖不代表使用每种付费账号做过实测。
 - TokenBook.series 合并普通聊天、Antigravity 和 Gemini CLI 的小时计数。单条聊天按时间匹配，Antigravity 单独按会话及输入步骤匹配，两条路径不会相加。
 
 ## Chrome 扩展与本机通信

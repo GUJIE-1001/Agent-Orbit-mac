@@ -266,7 +266,8 @@ final class IslandView:NSView {
         cg.restoreGState()
     }
     private func mini() {
-        let a=controller.focus,q=snapshot.quota(a),limit=q?.first ?? q?.second
+        let a=controller.focus,q=snapshot.quota(a)
+        let limit=q?.limits(a).first ?? q?.first
         let jobs=controller.jobs
         let others=Agent.allCases.filter{item in item != a && jobs.contains{$0.agent==item}}
         let x=page.shoulder+12+CGFloat(others.count)*5
@@ -281,9 +282,7 @@ final class IslandView:NSView {
         let left=r(x+22,0,wing-x-22,top)
         let right=r(w-wing+4,0,wing-page.shoulder-10,top)
         if let limit {
-            let week=q?.first==nil
-            let value=(week ? tr("周","W"):"")+"\(limit.left)%"
-            label(value,left,week ? 10.5:left.width<40 ? 11.5:13.5,.semibold,limit.left<=10 ? gold:text,.center)
+            label("\(limit.left)%",left,left.width<40 ? 11.5:13.5,.semibold,limit.left<=10 ? gold:text,.center)
             label(shortRemaining(limit.reset),right,12.5,.medium,text,.center,true)
         } else {
             let over=a == .gemini && (snapshot.geminiCount ?? 0)>0 && -(snapshot.geminiSample ?? .distantPast).timeIntervalSinceNow<86400
@@ -337,44 +336,86 @@ final class IslandView:NSView {
         let c=Calendar.current.dateComponents([.month,.day],from:date)
         return "\(c.month!)/\(c.day!) "+hm(date)
     }
+    private func clientTitle(_ agent:Agent,_ x:CGFloat,_ y:CGFloat,_ width:CGFloat) {
+        let google=agent == .gemini,ag=google && controller.showingGravity
+        let plan=controller.membership(agent)
+        let googlePlan=google && !ag && plan?.hasPrefix("Ultra")==true && controller.overviewQuota(agent)?.second != nil
+        let verify=googlePlan && plan=="Ultra"
+        let badge=verify ? "Ultra ↗":plan ?? tr("未识别","Unknown")
+        let name=ag ? "Antigravity":agent.rawValue
+        let end=x+width-(google ? 58:30)
+        let badgeSize:CGFloat=ag || (google && badge.count>6) ? 10:11
+        let badgeWidth=ceil((badge as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:badgeSize,weight:.medium)]).width)+9
+        let space=end-x-32-badgeWidth
+        let natural=(name as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:17,weight:.semibold)]).width
+        let size=min(17,floor(17*(space-1)/natural*2)/2)
+        if ag {
+            if icons["agy"]==nil {
+                let resource="Contents/Resources/AntigravityLogo.bundle/Assets.xcassets/logo_antigravity_color.imageset/logo_antigravity_color_2x.png"
+                icons["agy"]=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.gemini.bundle)
+                    .flatMap{NSImage(contentsOf:$0.appendingPathComponent(resource))}
+            }
+            if let icon=icons["agy"] {
+                icon.draw(in:r(x,y+3,21,21),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
+            } else {symbol("chevron.up.circle.fill",r(x,y+2,21,23),rgb(0x99BCFF),19)}
+        } else {logo(agent,x,y+3,21)}
+        let length=label(name,r(x+27,y,space,26),size,.semibold)
+        let box=r(x+32+length,y+3,badgeWidth,20)
+        fill(box,wash,6)
+        label(badge,box,badgeSize,.medium,verify ? mint:plan==nil ? muted:sub,.center)
+        if googlePlan {tap(box){[unowned self] in controller.checkUltra()}}
+        if google {
+            let swap=r(x+width-54,y+1,25,24)
+            fill(swap,ag ? rgb(0x99BCFF,0.18):wash,8)
+            symbol("arrow.left.arrow.right",swap,ag ? rgb(0xBCD4FF):sub,12)
+            tap(swap.insetBy(dx:-2,dy:-2)){[unowned self] in controller.selectGravity(!ag)}
+        }
+    }
+    private func allowance(_ limit:WindowLimit,_ x:CGFloat,_ y:CGFloat,_ width:CGFloat,single:Bool) {
+        let name=limit.minutes==300 ? tr("5 小时","5h"):limit.label
+        let caption=tr(name+"剩余",name+" quota left")
+        let reset=limit.reset == .distantFuture ? tr("未提供重置时间","Reset time unavailable"):
+            tr(shortRemaining(limit.reset)+" 后重置","Resets in "+shortRemaining(limit.reset))
+        label(caption,r(x,y,width-80,20),12.5,.medium,sub)
+        label(reset,r(x,y+20,width-81,18),11,.regular,muted)
+        let ink=limit.left<=10 ? gold:text
+        label("\(limit.left)",r(x+width-96,y-3,79,43),single ? 39:33,.regular,ink,.right,true)
+        label("%",r(x+width-15,y+11,16,24),15,.medium,ink,.right)
+        if single {
+            fill(r(x,y+56,width,3),rule,1.5)
+            if limit.left>0 {fill(r(x,y+56,width*CGFloat(limit.left)/100,3),limit.left<=10 ? gold:mint,1.5)}
+        }
+    }
     private func overview() {
         let span=(w-56)/3
         for (i,a) in Agent.allCases.enumerated() {
             let start=28+CGFloat(i)*span
             let x=start+21,width=span-42,y=top+18
-            let q=snapshot.quota(a)
+            let isGravity=a == .gemini && controller.showingGravity
+            let q=controller.overviewQuota(a)
             if i>0 {fill(r(start.rounded(),y+3,0.75,195),rule)}
-            logo(a,x,y+3,21)
-            let length=label(a.rawValue,r(x+29,y,96,26),17,.semibold)
-            if let plan=q?.plan,!plan.isEmpty {
-                let badge=r(x+38+length,y+3,min(width-68-length,CGFloat(plan.count)*6.8+12),20)
-                fill(badge,wash,5)
-                label(plan,badge,11,.medium,sub,.center)
-            }
-            let reload=r(x+width-24,y-1,28,28)
-            let busy=(a == .openAI && controller.loading) || (a == .gemini && controller.sync.querying)
-            symbol(busy ? "ellipsis":"arrow.clockwise",reload,muted,12)
-            label(tr("更新于 ","Updated ")+stamp(snapshot.timestamp(a)),r(x,y+29,width,18),11.5,.medium,muted)
             tap(r(x-6,y-2,width+12,54)){[unowned self] in controller.open(a)}
+            clientTitle(a,x,y,width)
+            let reload=r(x+width-24,y-1,28,28)
+            let busy=(a == .openAI && controller.loading) || (a == .gemini && (isGravity ? controller.gravityBusy:controller.sync.querying))
+            symbol(busy ? "ellipsis":"arrow.clockwise",reload,muted,12)
+            let date=isGravity ? q?.date:snapshot.timestamp(a)
+            label(tr("更新于 ","Updated ")+stamp(date),r(x,y+29,width,18),11.5,.medium,muted)
             tap(reload){[unowned self] in controller.refresh(a)}
-            for j in 0...1 {
-                let limit=j==0 ? q?.first:q?.second
-                let y2=y+61+CGFloat(j)*55
-                let name=limit?.label ?? (j==0 ? tr("5 小时","5 hours"):tr("每周","Weekly"))
-                let caption=tr(name+"剩余",j==0 ? (limit?.minutes ?? 300)==300 ? "5h quota left":name : "Weekly quota left")
-                label(caption,r(x,y2,width-84,20),12.5,.medium,sub)
-                let reset=limit.map{tr(shortRemaining($0.reset)+" 后重置","Resets in "+shortRemaining($0.reset))} ?? tr("暂无数据","Unavailable")
-                label(reset,r(x,y2+20,width-81,18),11,.regular,muted)
-                if let limit {
-                    let ink=limit.left<=10 ? gold:text
-                    label("\(limit.left)",r(x+width-89,y2-3,72,43),33,.regular,ink,.right,true)
-                    label("%",r(x+width-15,y2+11,16,24),15,.medium,ink,.right)
-                } else {
-                    label("—",r(x+width-70,y2,70,37),25,.light,muted,.right)
+            let limits=q?.limits(a) ?? []
+            if limits.isEmpty {
+                let missing=isGravity ? controller.gravityError?.message:nil
+                let message=busy ? tr("正在刷新…","Refreshing…"):missing ?? tr("暂无额度数据","Quota unavailable")
+                label(message,r(x,y+91,width,22),12.5,.medium,muted,.center)
+            } else {
+                let single=limits.count==1
+                for (j,limit) in limits.enumerated() {
+                    allowance(limit,x,y+(single ? 76:61+CGFloat(j)*55),width,single:single)
                 }
             }
             fill(r(x,y+170,width,0.65),rule)
-            label(tr("今日 Token","Tokens today"),r(x,y+179,width-93,22),12,.medium,sub)
+            let today=isGravity ? tr("今日合计","Total today"):tr("今日 Token","Tokens today")
+            label(today,r(x,y+179,width-93,22),12,.medium,sub)
             tap(r(x-5,y+54,width+10,112)){[unowned self] in controller.open(a)}
             tap(r(x-5,y+173,width+10,36)){[unowned self] in controller.selectAgent(a);controller.selectSpan(.today);controller.show(.tokens)}
         }

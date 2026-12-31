@@ -49,6 +49,7 @@ extension Controller {
         let now=Date()
         foreground = .openAI;exposed = .openAI
         data.codex=q(97,64,3);data.gemini=q(100,98,4);data.claude=q(76,46,1)
+        data.codex?.plan="Plus";data.gemini?.plan="Ultra 20×";data.claude?.plan="Max"
         let labels=["整理调研记录与访谈摘要","Review pull request 1320","检查移动端的布局和导航","Update typography scale","复查颜色与对比度","Build release archive"]
         var sample=TokenBook()
         for i in 0..<12 {
@@ -80,7 +81,44 @@ extension Controller {
         click(45,top/2)
         check(page == .desk && memory != nil,"open from left wing")
         shot("02-概览")
+        data.gemini?.plan="Ultra"
+        redraw()
+        shot("29-Ultra")
+        check(membership(.gemini)=="Ultra","unresolved Ultra keeps its own badge")
+        data.gemini?.plan="Ultra 20×"
+        redraw()
         let width=canvas.w
+        let swap=49+(width-56)/3*2-42-42
+        let ordinaryQuota=data.gemini
+        self.gravity=q(84,39,2)
+        self.gravity?.date=now.addingTimeInterval(-3600)
+        self.gravity?.week=WindowLimit(left:39,reset:now.addingTimeInterval(620000),minutes:10080)
+        click(swap,top+31)
+        check(page == .desk && showingGravity && overviewQuota(.gemini)?.first?.left==84 &&
+              overviewQuota(.gemini)?.date != data.gemini?.date && overviewQuota(.gemini)?.week != data.gemini?.week,
+              "switch to independent Antigravity balances, update and reset")
+        shot("23-Antigravity")
+        click(swap+32,top+31)
+        check(showingGravity && page == .desk && !sync.querying && data.gemini==ordinaryQuota,
+              "Antigravity refresh is isolated")
+        self.gravity=nil;gravityError = .signIn
+        shot("24-SignIn")
+        check(overviewQuota(.gemini)==nil && membership(.gemini)==nil,"signed-out CLI never borrows Gemini quota or plan")
+        click(swap,top+31)
+        check(!showingGravity && overviewQuota(.gemini)==ordinaryQuota,"switch back preserves chat data")
+        gravityError=nil
+        data.codex?.plan="Pro"
+        data.gemini?.plan="Pro"
+        data.claude=nil;claudePlan="Free"
+        shot("25-Pro")
+        check(overviewQuota(.openAI)?.limits(.openAI).count==1 &&
+              Agent.allCases.compactMap(membership)==["Pro","Pro","Free"],"all three live membership badge positions")
+        show(.mini)
+        shot("26-ProMini")
+        show(.desk)
+        data.codex?.plan="Plus"
+        data.claude=q(76,46,1);claudePlan=nil;data.claude?.plan="Max"
+        shot("27-Mixed")
         let imageBefore=canvas.layer?.contents as AnyObject?
         click(width-150,top/2)
         check(imageBefore != nil && imageBefore === (canvas.layer?.contents as AnyObject?),"RAM updates leave the main image intact")
@@ -162,7 +200,7 @@ extension Controller {
         book.turns[gravity.id]=measured
         data.gemini=q(72,88,3)
         data.gemini?.date=now
-        selectBasis(.pro)
+        data.gemini?.plan="Pro"
         seed([ordinary,gravity].map{ResultEvent(job:$0,end:.done,at:now)})
         shot("18-Gemini")
         check(canvas.chart?.series.count(.gemini)==measured+30_960_000 &&
@@ -171,13 +209,9 @@ extension Controller {
         show(.tasks)
         shot("19-Chat")
         show(.tokens)
-        click(204,top+28)
-        check(basis == .ultra5 && tokens(for:ordinary)==154_920_000 && tokens(for:gravity)==measured,"Ultra 5x selector")
-        click(279,top+28)
-        shot("21-Ultra")
-        check(basis == .ultra20 && canvas.chart?.series.count(.gemini)==measured+619_680_000,"Ultra 20x selector")
-        click(136,top+28)
-        check(basis == .pro,"Pro selector")
+        for x in [136,204,279] {click(CGFloat(x),top+28)}
+        check(tokens(for:ordinary)==30_960_000 && membership(.gemini)=="Pro" && tokens(for:gravity)==measured,
+              "Token header cannot change the confirmed tier")
         let geminiHours=book.hours.removeValue(forKey:.gemini)
         show(.desk)
         canvas.updateLayer()
@@ -228,6 +262,12 @@ extension Controller {
             logs.update(&data,chatSince:Date().addingTimeInterval(-7*86400))
             // The verification app has its own defaults. Read only the installed meter.
             data.gemini=UserDefaults(suiteName:"local.clearlove.AgentIsland").flatMap{GeminiUsage.cached(from:$0)}
+            claudePlan=VisibleStatus.currentClaudePlan()
+            if args.contains("--live") {
+                if case let .ok(value)=UsageSocket().fetch() {data.gemini=value}
+                if case let .success(value)=AntigravityUsage.read() {self.gravity=value}
+            }
+            print("Local tiers",membership(.openAI) ?? "-",membership(.gemini) ?? "-",membership(.claude) ?? "-")
             book=TokenIndex(cache:nil).read()
             chat=GeminiLedger()
             let measured=book.series(.all).count(.gemini) ?? 0
@@ -236,13 +276,19 @@ extension Controller {
             print("Gemini",measured,"local +",extra,"chat =",book.series(.all).count(.gemini) ?? 0,
                   "today",book.series(.today).count(.gemini) ?? 0,"chats",book.chat.turns.count)
             check(book.series(.all).count(.gemini) ?? 0 == measured+extra,"all recorded and converted usage added once")
-            if let week=data.gemini?.second {
+            if let week=data.gemini?.second,let basis=GeminiBasis.confirmed(data.gemini?.plan) {
                 check(extra==basis.tokens(100-week.left),"chat sum matches the weekly reading")
             }
             check(!book.incomplete && book.series(.all).count(nil) != nil,"archive helper in bundle")
             print("local task matches",c.historySeed.filter{book.turns[$0.job.id] != nil}.count,"of",c.historySeed.count)
             show(.desk)
             shot("12-本机概览")
+            if let g=self.gravity {
+                selectGravity(true)
+                shot("28-本机独立额度")
+                check(overviewQuota(.gemini)==g && g.valid,"live Antigravity group visible in overview")
+                selectGravity(false)
+            }
             show(.tokens)
             selectAgent(nil);selectSpan(.all)
             shot("13-本机历史")

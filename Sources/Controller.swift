@@ -18,13 +18,51 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var replies=[ResultEvent]()
     private var seeded=false
     private let ledgerKey="geminiTokenLedger"
-    private(set) var basis=GeminiBasis(rawValue:defaults.string(forKey:"geminiWeeklyBasis") ?? "") ?? .pro
+    private var lastPlanCheck=Date.distantPast
+    private(set) var claudePlan:String?
+    func membership(_ a:Agent)->String? {
+        if a == .claude,let claudePlan {return claudePlan}
+        return overviewQuota(a)?.plan
+    }
     private var back:Page = .desk
     private let monitor=Monitor()
     private let windows=WindowTracker()
     let visible=VisibleStatus()
     let sync=UsageSync()
     private var nativeGemini:Quota?
+    private(set) var showingGravity=false
+    private(set) var gravity:Quota?
+    private(set) var gravityBusy=false
+    private(set) var gravityError:AntigravityUsage.Failure?
+    private var gravityAttempt=Date.distantPast
+    func overviewQuota(_ agent:Agent)->Quota? {
+        if agent == .claude,let claudePlan,let cached=data.claude?.plan,cached != claudePlan {return nil}
+        return agent == .gemini && showingGravity ? gravity:data.quota(agent)
+    }
+    func selectGravity(_ active:Bool) {
+        showingGravity=active
+        if active {refreshGravity()} else {syncPlanIfNeeded()}
+        redraw()
+    }
+    private func refreshGravity(manual:Bool=false) {
+        guard !testing,!gravityBusy,showingGravity,page == .desk,
+              manual || -gravityAttempt.timeIntervalSinceNow>=180 else {return}
+        gravityAttempt=Date()
+        gravityBusy=true
+        redraw()
+        DispatchQueue.global(qos:.utility).async { [weak self] in
+            let result=AntigravityUsage.read()
+            DispatchQueue.main.async {
+                guard let self else {return}
+                self.gravityBusy=false
+                switch result {
+                case let .success(q):self.gravity=q;self.gravityError=nil
+                case let .failure(problem):self.gravity=nil;self.gravityError=problem
+                }
+                if self.showingGravity && self.page == .desk {self.redraw()}
+            }
+        }
+    }
     private var foreground:Agent?
     private var exposed:Agent?
     private var compactVisible=false
@@ -89,11 +127,17 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.configureTimers()
         }
         data.gemini=GeminiUsage.cached()
+        visible.membership={ [weak self] value in
+            guard let self,value != self.claudePlan else {return}
+            self.claudePlan=value
+            if self.page == .desk {self.redraw()}
+        }
         if !testing {
+            if defaults.object(forKey:"geminiWeeklyBasis") != nil {defaults.removeObject(forKey:"geminiWeeklyBasis")}
             if let stored=defaults.data(forKey:ledgerKey),
                let prior=try? PropertyListDecoder().decode(GeminiLedger.self,from:stored) {
                 chat=prior
-                book.chat=chat.totals(basis)
+                book.chat=chat.totals()
             }
             monitor.chatSince=max(chat.last ?? .distantPast,Date().addingTimeInterval(-7*86400))
         }
@@ -109,8 +153,9 @@ final class Controller:NSObject,NSApplicationDelegate {
             guard let self=self else {return}
             if let q=q {
                 let old=self.data
-                self.data.gemini=q
-                GeminiUsage.cache(q)
+                let reading=GeminiUsage.resolved(q,previous:old.gemini)
+                self.data.gemini=reading
+                GeminiUsage.cache(reading)
                 self.recordChats()
                 self.checkQuota(old)
             } else if err == .offline && reason == .manual && self.hasUsageWindow && self.visible.enabled {
@@ -122,18 +167,19 @@ final class Controller:NSObject,NSApplicationDelegate {
         visible.usage={ [weak self] quota,window in
             guard let self=self else {return}
             self.hasUsageWindow=window
-            guard let reading=quota,reading.valid else {
+            guard let input=quota,input.valid else {
                 return
             }
             let old=self.data
+            let reading=GeminiUsage.resolved(input,previous:old.gemini)
             self.nativeGemini=reading
             // A stale settings page must never revert a newer Chrome measurement.
             if let current=old.gemini,current.live,current.valid,
-               reading.date.timeIntervalSince(current.date)<45,
+               reading.date.timeIntervalSince(current.date)<45,reading.plan==current.plan,
                UsageSocket.consistent(current,with:reading) {
                 return
             }
-            if let prev=old.gemini,prev.primary == reading.primary,prev.week == reading.week,
+            if let prev=old.gemini,prev.primary == reading.primary,prev.week == reading.week,prev.plan==reading.plan,
                abs(reading.date.timeIntervalSince(prev.date))<60 {
                 return
             }
@@ -174,6 +220,10 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.monitor.refresh()
             if !self.sync.connected || self.hasUsageWindow {self.visible.readGemini()}
             if self.page.dashboard {self.loadTokens()}
+            if self.page == .desk {
+                self.visible.readClaudePlan()
+                if self.showingGravity {self.refreshGravity()}
+            }
             if self.page == .tokens {self.loadAccount()}
             self.configureTimers()
         }
@@ -310,6 +360,10 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         layout()
         configureTimers()
+        if next == .desk && !testing {
+            visible.readClaudePlan()
+            if showingGravity {refreshGravity()} else {syncPlanIfNeeded()}
+        }
         if next == .mini && !queued.isEmpty {advance()}
     }
     func layout() {
@@ -346,7 +400,14 @@ final class Controller:NSObject,NSApplicationDelegate {
         case .preferences:text=tr("设置，语言，退出插件","Settings, language, quit")
         case .tasks:text=tr("进行中","Running")+" \(jobs.count)   "+tr("最近结束","Recent")+" \(recent.count)"
         case .tokens:return // The chart sets its label from the already computed series.
-        default:text=Agent.allCases.map{$0.rawValue+" "+data.overview($0)}.joined(separator:", ")
+        default:
+            text=Agent.allCases.map { a in
+                if a == .gemini && showingGravity {
+                    let limits=gravity?.limits(a).map{$0.label+" \($0.left)%"} ?? []
+                    return "Antigravity "+(gravityError?.message ?? limits.joined(separator:", "))
+                }
+                return a.rawValue+" "+(membership(a) ?? "")+" "+data.overview(a)
+            }.joined(separator:", ")
         }
         canvas.setAccessibilityLabel(text)
     }
@@ -360,13 +421,6 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     func selectSpan(_ s:TokenSpan){span=s;loadAccount();redraw()}
     func selectAgent(_ a:Agent?){filter=a;redraw()}
-    func selectBasis(_ value:GeminiBasis){
-        guard value != basis else {return}
-        basis=value
-        if !testing {defaults.set(value.rawValue,forKey:"geminiWeeklyBasis")}
-        book.chat=chat.totals(value)
-        redraw()
-    }
     private func seed(_ previous:[ResultEvent]) {
         let after=chat.last ?? .distantPast
         replies=previous.filter{$0.at>after && $0.job.agent == .gemini && !$0.job.isGravity}
@@ -376,8 +430,8 @@ final class Controller:NSObject,NSApplicationDelegate {
         if page == .tasks {redraw()}
     }
     private func recordChats() {
-        guard seeded,chat.record(data.gemini,basis:basis,finished:replies,running:data.jobs) else {return}
-        book.chat=chat.totals(basis)
+        guard seeded,chat.record(data.gemini,finished:replies,running:data.jobs) else {return}
+        book.chat=chat.totals()
         if let date=chat.last {replies.removeAll{$0.at<=date}}
         if !testing,let saved=try? PropertyListEncoder().encode(chat) {defaults.set(saved,forKey:ledgerKey)}
         if page == .tokens || page == .tasks || page == .banner {canvas.updateTokens()}
@@ -387,14 +441,34 @@ final class Controller:NSObject,NSApplicationDelegate {
         show(.mini)
         if !testing {a.openApp()}
     }
+    func checkUltra() {
+        guard !testing,!showingGravity,let q=data.gemini,q.plan?.hasPrefix("Ultra")==true,let week=q.second else {return}
+        show(.mini)
+        visible.checkGooglePlan { [weak self] plan in
+            guard let self, var current=self.data.gemini,current.second?.reset==week.reset,
+                  current.plan==q.plan,plan.hasPrefix("Ultra "),GeminiBasis.confirmed(plan) != nil else {return}
+            current.plan=plan
+            self.data.gemini=current
+            GeminiUsage.cache(current)
+            self.recordChats()
+            if self.page == .desk {self.redraw()}
+        }
+    }
+    private func syncPlanIfNeeded() {
+        guard !testing,sync.enabled,-lastPlanCheck.timeIntervalSinceNow>900,
+              data.gemini?.plan==nil || -(data.gemini?.date ?? .distantPast).timeIntervalSinceNow>900 else {return}
+        lastPlanCheck=Date()
+        sync.manual()
+    }
     func refresh(_ a:Agent) {
+        if a == .gemini && showingGravity {refreshGravity(manual:true);return}
         guard !testing else {return}
         if a == .openAI {book.account=nil;accountDue = .distantPast;reload();return}
         monitor.refresh()
         if a == .gemini {
             if sync.enabled {sync.manual()}
             else if visible.enabled {nativeRefresh()}
-        } else {visible.probe(.claude,hasCodex:true)}
+        } else {visible.readClaudePlan();visible.probe(.claude,hasCodex:true)}
     }
     private func nativeRefresh() {
         visible.readGemini(refresh:true)
