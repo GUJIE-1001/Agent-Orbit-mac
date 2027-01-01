@@ -1,4 +1,5 @@
-// Bake the lensed disk, thin tracks and starlight once, outside the app.
+// Bake the disk, orbital paths, and stars into Orbit.png at build time.
+// IdleNotch supplies the moving service icons when the pointer enters.
 import AppKit
 
 let width=608,height=158

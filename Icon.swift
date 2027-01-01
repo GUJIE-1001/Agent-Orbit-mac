@@ -1,4 +1,5 @@
-// Offline artwork. The live notch and the application do not run this renderer.
+// Render the macOS app icon at build time. The animated notch uses the
+// separate texture from OrbitArt.swift and never runs this renderer.
 import AppKit
 
 typealias RGB = SIMD3<Double>
