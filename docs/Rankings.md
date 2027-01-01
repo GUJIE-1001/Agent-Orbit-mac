@@ -1,46 +1,44 @@
-[← 返回星轨](../README.md) · [各 Agent 的数据能力](AgentCapabilities.md)
+[← Agent Orbit](../README.md)　·　**English** / [简体中文](zh-CN/Rankings.md)
 
-# 模型排行榜
+# Model rankings
 
-独立窗口左侧打开「排行榜」。综合默认展示 Epoch AI 的跨基准能力指数，编程默认展示 Arena 的编程任务表现。两个入口都可以切到 Arena 的对话偏好榜。点左下角来源可打开当前原榜，点模型行可在底部查看原榜位置和评分区间。
+Open **Rankings** in the standalone window. Start with the question you want to answer. A model can do well on structured tests and still lose a head-to-head vote.
 
-## 如何读榜
+| Question | Default source | What the last column means |
+| --- | --- | --- |
+| How well does the model perform across benchmarks? | [Epoch Capabilities Index](https://epoch.ai/eci?tab=leaderboard) | Model release date |
+| How well does it handle coding tasks or agent sessions? | [Arena Coding](https://arena.ai/leaderboard/agent/code) and [Agent](https://arena.ai/leaderboard/agent) | Session count |
+| Which answer did people prefer? | [Arena Chat](https://arena.ai/leaderboard/chat/text) and its category boards | Vote count |
 
-- **综合能力**　[Epoch Capabilities Index](https://epoch.ai/eci) 汇总 50 多项基准。各模型参加的评测可能不同，Epoch 要求每个模型至少有四项成绩。表内没有票数，最后一列是模型发布日期。右上角标星轨查询日，因为[原始 CSV](https://epoch.ai/data/eci_scores.csv) 没有榜单发布日期字段。
-- **编程任务与 Agent**　[Arena 的方法说明](https://arena.ai/leaderboard/methodology) 描述了如何随机分配模型，结合任务完成、用户反馈、纠偏与工具使用等九个信号给会话评分。编程任务只取编程会话，Agent 覆盖总体任务。最后一列显示会话数。
-- **对话、前端、复杂问题、中文、数学、视觉**　采用 Arena 用户对比投票。数学榜衡量用户对数学回答的偏好，分数不能解读为答题正确率。文本和视觉使用风格校正版本。最后一列显示票数，右上角标来源发布日。
+![The preview uses fictional model names, organizations, scores, and rankings.](images/v3/rankings.jpg)
 
-同名模型的推理配置、参评样本和指标可能不同。比较前先看括号内的配置，再看样本量和区间。圆点是评分，短线是原榜区间，图表范围随可见行调整。区间大幅重叠时，名次差距本身不足以判断谁更强。不同榜的分值不合并、不相互换算。
+Both **Overall** and **Coding** let you switch to answer preferences. Web development, hard prompts, Chinese, math, and vision also use preference data. A math score tells you which replies voters preferred. You can’t infer the percentage of problems solved from that score.
 
-## 榜单、字段和样例
+## Reading a row
 
-下表记录 2027 年 1 月 1 日核对的「全部模型」快照，供复查。Arena 前端发布于 2026 年 12 月 29 日，其余 Arena 榜发布于 12 月 28 日。星轨每次读取最新数据，名次会变动。
+The dot marks the score and the line shows the interval supplied by the source. When the source omits an interval, you’ll see just the dot. The scale adjusts to the visible rows. Check the reasoning setting, sample size, and overlap between intervals before interpreting a small difference in rank. Scores on different boards use different scales.
 
-| 入口与原榜 | 来自上游的字段或子集 / 分类 | Claude Fable 5.2 | Claude Opus 5.6 |
-|---|---|---|---|
-| [综合 · Epoch ECI](https://epoch.ai/eci?tab=leaderboard) | `eci_scores.csv` / `eci` | 4 | 2 |
-| [综合 · Arena 对话](https://arena.ai/leaderboard/chat/text) | `text_style_control` / `overall` | 7 Max | 17 Medium |
-| [编程 · 编程任务](https://arena.ai/leaderboard/agent/code) | `agent_capability` / `code` | 1 Max | 2 High |
-| [编程 · 回答偏好](https://arena.ai/leaderboard/chat/text/coding) | `text_style_control` / `coding` | 33 Max | 22 Medium |
-| [前端](https://arena.ai/leaderboard/code/webdev) | `webdev` / `overall` | 5 xHigh | 2 Max、3 High |
-| [复杂问题](https://arena.ai/leaderboard/chat/text/hard-prompts) | `text_style_control` / `hard_prompts` | 12 Max | 11 Medium |
-| [Agent](https://arena.ai/leaderboard/agent) | `agent_capability` / `overall` | 1 Max | 4 High |
-| [中文](https://arena.ai/leaderboard/chat/text/chinese) | `text_style_control` / `chinese` | 18 Max | 17 Medium |
-| [数学](https://arena.ai/leaderboard/chat/text/math) | `text_style_control` / `math` | 13 Max | 未收录 |
-| [视觉](https://arena.ai/leaderboard/chat/vision) | `vision_style_control` / `overall` | 4 Max | 未收录 |
+Select a model to see its original rank and interval. The source link at the bottom opens the corresponding board. Orbit shows the date it checked Epoch because the CSV has no publication date for the board. Arena supplies its own snapshot date.
 
-上表中「编程任务」的 Fable Max 和 Opus High 分别有 4,837 和 6,094 次会话。「回答偏好」的 Fable Max 和 Opus Medium 分别有 1,720 和 781 票，评分区间为 1513.6–1542.8 和 1512.4–1556.8。数学和视觉榜当期的 Anthropic 全量记录未列出 Opus 5.6。
+## Sources and filters
 
-## 名次与范围
+- **Epoch AI.** Orbit reads [the ECI export](https://epoch.ai/data/eci_scores.csv), sorts by `eci`, shares ranks across ties, and uses `eci_ci_low` and `eci_ci_high` for the range. The open-weights filter uses `Accessibility group` before taking the first 100 rows. `Model accessibility` describes access terms. To filter by a specific license, switch to Arena.
+- **Arena.** Orbit queries the `latest` split of [Arena’s dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) through the [Hugging Face filter API](https://huggingface.co/docs/dataset-viewer/filter). It preserves source order for the top 100 even when displayed scores round to the same value. Session boards use `index_score`, its confidence bounds, and `session_count`. Preference boards use `rating`, its bounds, and `vote_count`. See the [methodology](https://arena.ai/leaderboard/methodology).
+- **Licenses.** Filtered Arena results start with the first 100 nonproprietary entries by source rank. **Open weights** can include community or research restrictions. **Open license** accepts MIT, Apache 2.0, and two- or three-clause BSD. The license field says nothing about whether training data or code is public. Filtered results show position within the group.
 
-- **Epoch AI**　[官方 CSV](https://epoch.ai/data/eci_scores.csv) 提供 `eci` 和区间 `eci_ci_low`、`eci_ci_high`。星轨按 ECI 降序排列，相同分数并列，缺失区间只显示圆点。「开放权重」使用 `Accessibility group` 的 `Open weights`。先筛选再展示前 100 条。原表用 `Model accessibility` 表示访问方式，没有逐项许可。选择「开源许可」后可主动切到 Arena 同类榜。
-- **Arena**　通过 [Hugging Face 公开筛选接口](https://huggingface.co/docs/dataset-viewer/filter) 读取 [Arena 官方数据集](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset) 的 `latest` 分区。会话榜用 `index_score`、`index_score_ci_lower/upper`、`session_count`。投票榜用 `rating`、`rating_lower/upper`、`vote_count`。按官方 `rank` 取前 100 条。显示分数四舍五入到一位小数，保留原始排序。
-- **Arena 许可筛选**　先按原榜名次取前 100 条非专有记录。「开放权重」保留识别到的许可，含带有额外限制的社区和研究许可。「开源许可」只保留 MIT、Apache 2.0、BSD 二条款或三条款。这是按许可字段筛选，无法说明训练代码或数据是否公开。筛选后展示组内顺序，选中行可查原榜名次。
+| Arena category | Dataset configuration | Subset |
+| --- | --- | --- |
+| [Coding sessions](https://arena.ai/leaderboard/agent/code) and [all agent sessions](https://arena.ai/leaderboard/agent) | `agent_capability` | `code` or `overall` |
+| [Chat](https://arena.ai/leaderboard/chat/text), [coding answers](https://arena.ai/leaderboard/chat/text/coding), [hard prompts](https://arena.ai/leaderboard/chat/text/hard-prompts), [Chinese](https://arena.ai/leaderboard/chat/text/chinese), [math](https://arena.ai/leaderboard/chat/text/math) | `text_style_control` | `overall`, `coding`, `hard_prompts`, `chinese`, `math` |
+| [Web development](https://arena.ai/leaderboard/code/webdev) | `webdev` | `overall` |
+| [Vision](https://arena.ai/leaderboard/chat/vision) | `vision_style_control` | `overall` |
 
-## 更新、缓存与隐私
+## Refresh and privacy
 
-打开时先读上次成功结果，超过一小时就向来源查询。保持榜单页打开时每小时复查，右上角可手动刷新，同一查询有 15 秒冷却期。超时、连接中断或临时网关错误会短暂等待并重试一次。请求失败时保留上次有效结果及日期，十分钟后再尝试。关闭排行榜后取消请求和定时器。
+Orbit displays the last valid result immediately and refreshes it when it’s over an hour old. While the view is open, it checks hourly. Manual refresh has a 15-second cooldown per query. A transient failure gets one quick retry. If that fails, the previous result and date stay visible and Orbit tries again in ten minutes. Leaving the view cancels requests and timers.
 
-只访问当前选中的数据源，使用临时网络会话，无需登录或填写密钥。不上传本机用量、账号、项目或对话。每份响应上限 128 KiB，每个查询只保留一份缓存。Arena 会检查预期行数、榜单日期、类别、排名顺序，拒绝日期倒退或同一响应混合日期。ECI 检查字段、CSV 格式以及数值区间。
+Only the selected source receives a request. The network session is ephemeral and sends no local usage, account information, project data, or chats. Each response is capped at 128 KiB, with one cached result per query. Orbit validates CSV fields and intervals, and checks Arena’s row counts, dates, category, and rank order. It rejects mixed or older Arena snapshots.
 
-数据来自 Epoch AI 的 [Epoch Capabilities Index](https://epoch.ai/eci) 和 Arena 的 [Leaderboard Dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset)，均按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 使用，访问日期为 2027 年 1 月 1 日。星轨做了限量读取、筛选、排序、编号、翻译与可视化。参见[数据实现](../Sources/RankingStore.swift)、[界面](../Sources/RankingView.swift)和[测试](../Tests/RankingTests.swift)。
+Data attribution for the app, recorded January 1, 2027 — [Epoch AI, Epoch Capabilities Index](https://epoch.ai/eci) and [Arena, Leaderboard Dataset](https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset), both under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Orbit selects, filters, sorts, renumbers, translates, and visualizes the data. The illustration above uses synthetic data throughout.
+
+[Data handling](../Sources/RankingStore.swift) · [Interface](../Sources/RankingView.swift) · [Tests](../Tests/RankingTests.swift)

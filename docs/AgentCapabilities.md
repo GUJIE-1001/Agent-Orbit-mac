@@ -1,113 +1,92 @@
-[← 返回星轨](../README.md) · [逐家数据来源与参考代码](ProviderComparison.md) · [任务接入](Tasks.md)
+[← Agent Orbit](../README.md)　·　**English** / [简体中文](zh-CN/AgentCapabilities.md)
 
-# 星轨能读到什么
+# What each integration supports
 
-## 3.0.0 Build 32 · 按产品与来源核对
+**Agent Orbit 3.0.0 · Build 32** · [Connect a service](Plans.md) · [Sources by provider](ProviderComparison.md) · [Task integration](Tasks.md)
 
-下表按 **12 家服务** 分组，同一家有多个产品时分行说明。一个服务有额度读数，并不代表它的所有产品都提供历史、单次用量或任务状态。
+One provider can have several clients. A plan may tell Orbit when a limit resets even when its chat app never reports a token count.
 
-- **实测** 表示在这台 Mac 上用真实数据核对过该项。未标实测的读取能力已有实现，依据代码和模拟样例判断，尚不能保证每个账号都能读到。
-- **换算** 表示用实际额度变化分摊，可能和真实 Token 不同。**条件** 表示输入字段、控件或授权缺失时没有读数。**—** 表示此来源没有接入该能力。测试数据只用于回归和预览，不填入真实账本。
+**Verified** means that specific reading was checked on a Mac with live data. Other entries describe implemented support based on code and test fixtures. **Estimated** means Orbit apportions changes in weekly quota. **Conditional** requires a particular event, control, or permission. A dash means there’s no reader for that source. Preview data never populates your account.
 
-### 额度和 Token
+## Quotas and usage
 
-| 产品或来源 | 剩余额度与重置 | 历史 Token | 输入缓存命中率 | 单次任务 Token |
-|---|---|---|---|---|
-| OpenAI · Codex | **实测**周额度。按套餐显示 5 小时窗口，Pro 隐藏此项 | **实测**本机记录，含归档。多日优先账号日汇总 | **实测**本机样本，账号日表无分项 | **实测**匹配轮次编号 |
-| OpenAI · ChatGPT 普通聊天 | 共用 Codex 卡片 | — | — | — |
-| Claude 桌面聊天 | 条件，**实测**当前账号无额度数据 | 有周读数与回复事件时换算 | — | 换算 |
-| Claude Code / 桌面 Code 会话 | 沿用 Claude 桌面来源 | 本机保留的回复记录 | 有缓存读写计数时可算 | 按用户输入归组 |
-| Gemini 桌面聊天 | **实测** 5 小时与周额度 | 已知会员档位时用周额度换算 | — | 换算 |
-| Gemini CLI | — | 本机消息或模型汇总 | 条件，需缓存分项 | — |
-| Antigravity | 已登录的 agy，独立额度周期 | 本机 Gemini 模型步骤 | 条件，需缓存分项 | 按用户输入归组 |
-| Grok Build | CLI 或账单周期 | 本机逐轮、会话或推理日志 | 条件，需缓存分项 | 结束记录或唯一匹配的用量行 |
-| DeepSeek Harness | 本机日志无套餐。授权客户端有明确额度控件时可补充 | **实测**本机会话，归入 DeepSeek | **实测**本机样本 | **实测**有计数的历史主任务 |
-| DeepSeek API | Key 读余额，按量计费无周期 | **实测**旧版平台历史只读保留。新增可用账单、响应和本机转发 | **实测**已导入记录。响应需提供分项 | 逐请求或调用方明确归组 |
-| Kimi Code | 国内或国际订阅 Key，按实际返回的 5 小时、日、周、月窗口 | 本机会话 | 条件，需缓存分项 | 主会话本轮用量 |
-| Kimi Work | 可连接会员订阅网页。Moonshot API 另查余额 | **实测**桌面完成记录，另读内置会话 | 条件，单有任务总量无法计算 | **实测**完成事件带计数时有值 |
-| MiniMax Code / M Plan | 国内或国际 Key、mmx。按返回显示用量窗口与余额 | 本机数据库、会话和快照 | 条件，需缓存分项 | v2 数据库按轮次匹配 |
-| 智谱 ZCode / GLM | 国内 GLM 或国际 Z.ai 套餐与余额，MCP 单列 | 本机记录，另查北京时区今、昨两天的模型合计 | 本机分项或与合计吻合的套餐分项 | 主会话用量表 |
-| 千问 Qwen Code / 百炼 | 通过百炼 CLI 查个人套餐 | Qwen Code 本机助手消息 | 条件，需缓存分项 | 本轮助手消息去重 |
-| 豆包 / 火山方舟 | 豆包会员看网页，方舟用 arkcli | 仅方舟个人 Agent Plan 近 7 天小时汇总。Coding Plan 无此明细 | — | — |
-| 腾讯 CodeBuddy / WorkBuddy | WorkBuddy 个人积分，需专用访问令牌 | 本机记录，可含其他模型 | 条件，数据库仅有总数时不可算 | 可匹配的本机轮次 |
-| 腾讯混元 / TokenHub | 腾讯云个人套餐 | 仅有可核对的套餐总量，不进每日曲线 | 条件，需明确输入和缓存关系 | — |
-| 百度千帆 | 授权订阅页面可见的额度与周期 | — | — | — |
+| Client | Limits or balance | History | Input cache hits | Per task |
+| --- | --- | --- | --- | --- |
+| Codex | **Verified** weekly. Five-hour window where applicable, hidden for Pro | **Verified** local sessions and archives. Account days take precedence for longer periods | **Verified** local samples | **Verified** turn IDs |
+| ChatGPT chat | Shares the Codex card | — | — | — |
+| Claude desktop chat | Conditional. The test account returned no reading | Estimated from weekly usage and replies | — | Estimated |
+| Claude Code, including retained desktop sessions | Claude desktop data | Saved replies | Cache reads and writes | Grouped by prompt |
+| Gemini desktop chat | **Verified** five-hour and weekly | Estimated for confirmed plans | — | Estimated |
+| Gemini CLI | — | Messages or model totals | When reported | — |
+| Antigravity | Separate windows from signed-in `agy` | Gemini model steps | When reported | Grouped by prompt |
+| Grok Build | CLI or billing period | Turns, sessions, or inference logs | When reported | Final event or unique match |
+| DeepSeek Harness | Only explicit desktop controls | **Verified** local history | **Verified** local samples | **Verified** recorded main tasks |
+| DeepSeek API | Key returns a prepaid balance | **Verified** retained platform totals. New records via statements, responses, or relay | **Verified** imports with a breakdown | Request or explicit task ID |
+| Kimi Code | Regional plan key, returned limits from five hours to a month | Local sessions | When reported | Main turn |
+| Kimi Work | Connected subscription page. Moonshot balance separately | **Verified** completion records, plus embedded sessions | Embedded counts only | **Verified** when supplied |
+| MiniMax Code / M Plan | Regional key or `mmx`, plan windows and wallet | Local databases, logs, snapshots | When reported | v2 turns |
+| Zhipu ZCode / GLM | Mainland GLM or global Z.ai plan and balance. Separate MCP pool | Local logs and two Beijing calendar days of model totals | Local or reconciled plan counts | Main usage table |
+| Qwen Code / Model Studio | Personal plan via CLI | Local assistant messages | When reported | Deduplicated replies |
+| Doubao / Volcengine Ark | Subscription page or `arkcli` | Seven days of hourly personal Agent Plan totals only | — | — |
+| Tencent CodeBuddy / WorkBuddy | WorkBuddy credits via personal access token | Local sessions, possibly across models | Requires detailed records | Matched turns |
+| Hunyuan / TokenHub | Personal Tencent Cloud plan | Verified plan totals stay off the daily chart | Requires clear input accounting | — |
+| Baidu Qianfan | Visible quota and period on a connected page | — | — | — |
 
-**统计边界**　上表的单次用量指对应来源直接提供或换算的结果。桌面或授权聊天页明确写出本次总量时，还能补到该条任务，不能补全整段历史。订阅页仅取可见额度，需保留已授权页面。只有来源明确给出重置时刻才显示倒计时。缓存命中率按有记录的输入 Token 加权，不把缺失当成零。部分本机目录可能混用多个账号或模型。详见[本机统计和去重](LocalUsage.md)与[套餐说明](Plans.md)。
+A desktop or browser control can supply a single task total without providing a history. A countdown requires an explicit reset time. [Local usage](LocalUsage.md) explains how Orbit combines records and weights cache hits.
 
-### 提醒与实时速度
+## Live rates
 
-星轨把过去 10 秒内新记录的输出 Token 除以 10，得到 **tok/s**。不计输入和缓存。只有总消耗增量时改看过去 60 秒的 tok/min。旧账单和会员百分比不用于测速。客户端若只在回复结束时结算，速度会在结算时集中出现。两种读数各自到期后清空。任务日志的「均」是整轮总消耗除以耗时，含输入、工具和等待。两者不宜互相比较。
+**tok/s** is new output over ten seconds divided by ten. It excludes input and cache reads. **tok/min** counts all new tokens over sixty seconds. Orbit clears each reading when the window expires. A client that writes usage only at completion produces a burst at the end. Historical bills, quota percentages, and task averages never supply live output.
 
-[实现与去重](../Sources/OutputRate.swift)使用文件变更和请求事件，独立于用量账本。相同标识只计新增部分。DeepSeek Harness 和转发请求缺少共同标识时，同一窗口取较大值，可能低估两路并行的独立请求。下表最后一列按 [Token Monitor 的速度清单][signals] 核对，未列出仅表示其文档未明确承诺。
+[The rate reader](../Sources/OutputRate.swift) follows file changes and request events independently of the usage index. For a known ID it takes only the increase. When Harness and the relay lack a common ID, Orbit keeps the larger reading for the window. That can undercount independent concurrent requests.
 
-| 产品 | 完成 | 异常 | 权限授权 | 等待回答 | 星轨近 10 秒输出 | 参考项目列出输出测速 |
-|---|---|---|---|---|---|---|
-| Codex | 轮次状态 | 轮次状态 | 桌面控件 | 本机提问与回答事件 | **实测**本机输出增量 | 有 |
-| ChatGPT 普通聊天 | 条件，可能只能确认已结束 | — | 共用桌面端可识别的控件 | — | — | 未列出 |
-| Claude 桌面聊天 | 条件，依赖桌面状态 | — | 桌面控件 | — | — | 未列出 |
-| Claude Code | 最终回复 | 明确错误 | 桌面控件 | AskUserQuestion | 本机回复分项 | 有 |
-| Gemini 桌面聊天 | 桌面日志 | 桌面日志 | 桌面控件 | — | — | 未列出 |
-| Gemini CLI | — | — | — | — | 本机消息分项 | 未列出 |
-| Antigravity | 会话状态或步骤 | 明确错误 | — | 工具提问 | Gemini 步骤分项 | 有 |
-| Grok Build | 轮次状态 | 停止原因 | 条件 | 条件 | — | 未列出 |
-| DeepSeek Harness | 主会话日志 | 主会话日志 | 交互事件 | 问答事件 | 本机会话分项 | 有 |
-| DeepSeek API | 启用逐请求提醒 | 请求错误 | 调用方上报 | 调用方上报 | 转发响应、标明模型的 Claude Code 记录 | 未列出 |
-| Kimi Code | 结束原因 | 结束原因 | 审批事件 | 提问事件 | 新版 wire 记录 | 有，清单写作 Kimi |
-| Kimi Work | **实测**桌面完成事件 | 桌面事件 | 条件 | 条件 | — | 未单列 |
-| MiniMax Code | v2 数据库 | v2 数据库 | 条件 | 同步问答记录 | v2 有时间的分项 | 未列出 |
-| 智谱 ZCode | 轮次状态 | 轮次状态 | 条件 | 条件 | 能关联轮次的用量分项 | 有，限 ZCode CLI |
-| 千问 Qwen Code | 轮次或检查点 | 轮次结果 | 明确等待审批时 | 关联到提问工具时 | 助手消息输出 | 未列出 |
-| CodeBuddy / WorkBuddy | 本机轮次 | 明确停止原因 | 桌面控件 | 关联提问 | 有时间的输出分项 | 见[本机记录][buddy] |
-| 豆包、腾讯 AI、百度千帆及新增服务的普通聊天 | 条件 | 条件 | 条件 | 条件 | — | 未列出 |
+## Alerts and live output
 
-**提醒条件**　桌面需授权辅助功能，网页需单独授权当前聊天页，且页面提供明确控件或状态。网页刷新或关闭会中止观察。命令行没有可辨认的控件时，需有相应日志事件，或由上层程序主动上报。新增九家服务均可用 `orbit-task` 补充状态与任务总量。此类上报不等同于自动读取。腾讯两款开发工具的旧版汇总数据库可能没有轮次。Antigravity 缺少会话状态时可能把中间步骤误判为结束。历史补记、主动取消不会触发新任务完成提醒。
+| Client | Completion | Failure | Approval | Question | Output measurement |
+| --- | --- | --- | --- | --- | --- |
+| Codex | Turn state | Turn state | Desktop | Local question and answer events | **Verified** output deltas |
+| ChatGPT chat | End state where available | — | Desktop | — | — |
+| Claude chat | Desktop state | — | Desktop | — | — |
+| Claude Code | Final reply | Explicit error | Desktop | `AskUserQuestion` | Reply breakdown |
+| Gemini chat | Desktop log | Desktop log | Desktop | — | — |
+| Gemini CLI | — | — | — | — | Message breakdown |
+| Antigravity | State or step | Explicit error | — | Tool prompt | Gemini steps |
+| Grok Build | Turn state | Stop reason | Conditional | Conditional | — |
+| DeepSeek Harness | Main log | Main log | Interaction event | Question event | Session breakdown |
+| DeepSeek API | Opt-in alerts | Request error | Caller | Caller | Relay or labeled Claude Code calls |
+| Kimi Code | Stop reason | Stop reason | Approval event | Question event | Newer wire events |
+| Kimi Work | **Verified** desktop event | Desktop event | Conditional | Conditional | — |
+| MiniMax Code | v2 database | v2 database | Conditional | Synchronized questions | Timestamped v2 records |
+| ZCode | Turn state | Turn state | Conditional | Conditional | Matched usage |
+| Qwen Code | Turn or checkpoint | Turn outcome | Explicit wait state | Matched tool | Assistant output |
+| CodeBuddy / WorkBuddy | Local turn | Stop reason | Desktop | Matched question | Timestamped output |
+| Other supported chats, including Doubao and Qianfan | Conditional | Conditional | Conditional | Conditional | — |
 
-### 真机验证边界
+Desktop controls require Accessibility access. Browser observation ends on reload or close. A CLI needs a readable event or explicit reporting through [`orbit-task`](Tasks.md). Older Tencent databases may lack turns. Without a final session state, Antigravity can mistake an intermediate step for completion. Backfills and user cancellations stay silent.
 
-| 本机记录 | 实际确认的范围 |
-|---|---|
-| Build 18 | Kimi Work 的一条真实任务出现完成提醒，单次计数与任务日志、Token 页一致。没有触发真实权限、问答或异常。DeepSeek Harness 已核对历史用量和缓存 |
-| Build 23–24 | DeepSeek 平台旧记录与本机来源合并后，升级前后总量与命中率一致。Google 登录账号在关页后未能可靠刷新。新增与重放使用隔离样例 |
-| Build 24 | 右栏实际读到 ChatGPT Pro 周额度、可归属的任务用量和本机缓存率，Gemini Pro 读到两种额度。测试用 Claude 账号未返回可读额度 |
-| Build 25 | 实机切换边缘停靠、菜单栏和独立窗口。核对 DeepSeek 旧平台账本与本机合并历史。发现 Codex 持续写入时目录通知可能滞后 |
-| Build 26 | 复用任务的文件写入通知后，边栏与单服务页可看到运行中的 Codex 输出速率。DeepSeek 总量和命中率与升级前一致 |
-| Build 27 | 安装版边栏实测 Codex 近期输出更新。保留当前服务及点击累计用量查看全部历史两项由界面样例验证 |
-| Build 28 | 实测刘海、边栏和窗口能显示输出速度，周额度与上下文分开。排行榜可切换综合与前端开源许可。旧任务的主会话与子会话合计校验发现原先只读一个文件的问题 |
-| Build 29 | 核对大额历史任务，子会话和主会话的输入输出相加等于总量。发现大额分钟速率会截断单位 |
-| Build 30 | 缩短大数值，为速率单位预留宽度。含 960k tok/min 的原生界面已加入回归 |
-| Build 31–32 | 按活动任务和运行状态调整排序。临时打开主窗可返回原形态。年度热力图按本地日历逐日显示。[排行榜](Rankings.md)分开显示多基准、编程任务和对话偏好 |
+## What was checked on a Mac
 
-Build 25 已移除 DeepSeek 开放平台登录、点击导入和关页自动同步。旧版在用量页打开时成功读取过一次，关页后无法可靠更新。已保存的历史仍参与合并，API Key 只能查余额。
+| Builds | Scope |
+| --- | --- |
+| 18 | A real Kimi Work completion matched the task log and usage view. Permission, question, and error cases used fixtures. DeepSeek Harness history and cache counts were checked locally. |
+| 23–25 | DeepSeek totals and cache rates survived migration. With Google sign-in, closed-page refresh was unreliable. New and replayed records were tested in isolation. Platform web sync was removed in build 25. The edge dock showed ChatGPT Pro weekly limits and both Gemini Pro windows. |
+| 26–27 | File-write notifications updated Codex output in the installed edge dock. Existing DeepSeek totals stayed unchanged. |
+| 28–30 | Checked output in the notch, dock, and window. Large tasks exposed a single-file accounting issue. After the fix, parent and child input and output reconciled. A regression covers the full `960k tok/min` label. |
+| 31–32 | Active-first sorting, temporary window return, daily heatmap cells, and separate [ranking sources](Rankings.md). |
 
-上述记录来自本机保留的各版实测报告。其余功能可核对[原生计量](../Tests/TokenTests.swift)、[本机用量](../Tests/LocalUsageTests.swift)、[套餐](../Tests/PlanFetchTests.swift)、[轮次](../Tests/CodeTurnsTests.swift)、[数据库与 Harness](../Tests/DatabaseTurnsTests.swift)、[桌面控件](../Tests/ProviderWindowTests.swift)和[网页任务](../Tests/turns.mjs)测试。样例通过只能证明这些格式能被解析。
+[Token tests](../Tests/TokenTests.swift) · [Local readers](../Tests/LocalUsageTests.swift) · [Plans](../Tests/PlanFetchTests.swift) · [CLI turns](../Tests/CodeTurnsTests.swift) · [Databases](../Tests/DatabaseTurnsTests.swift) · [Desktop controls](../Tests/ProviderWindowTests.swift) · [Browser events](../Tests/turns.mjs)
 
-## Build 28–30 的七项改动
+## Design references
 
-对照 [Token Monitor][catalog] 的数据来源与交互，使用 Swift 和原有账本实现。详细条件见[来源对照](ProviderComparison.md)。样例验证范围见[任务接入](Tasks.md)、[套餐](Plans.md)与[开发测试](Development.md)。
+The [Token Monitor revision reviewed for this release][catalog] informed seven features. Orbit implements them in Swift with its existing local records.
 
-| 功能 | 参考做法 | 星轨实现和限制 |
-|---|---|---|
-| 两种速度 | [输出与消耗][signals] | 输出用近 10 秒新增输出量除以 10，消耗用近 60 秒总增量。没有分项就不显示输出速度 |
-| 新增本机任务 | [腾讯双客户端][buddy]、[原生状态][signals] | Claude Code、Antigravity、CodeBuddy 和 WorkBuddy 按上表接入。旧历史静默补记 |
-| 上下文剩余 | [上下文][signals] | 用同一轮可核对的已用量与上限计算，30 分钟后失效。没有容量字段时隐藏 |
-| 任务明细 | [会话归组][sessions] | 点击任务行按需读取分项和子任务数。命中已包含在输入内，子任务不会再整笔叠加 |
-| 菜单栏 | [自选指标][menu] | 自动、仅图标，或在额度、重置、输出、消耗、任务数中按顺序组合至多三项。授权和问答优先 |
-| 套餐与余额 | [MiniMax][mini]、[智谱][zai]、[WorkBuddy][workbuddy] | 按已授权地区显示返回值。区分套餐、钱包与积分，不跨账号合并余额 |
-| 今日消费 | [余额估算][deep] | 金额仅显示币种符号和数值。缺少官方当日消费时按当日同账号余额下降估算，无法据此反推历史 Token 或命中率 |
-
-### 参考项目怎样计算输出速度
-
-| 来源 | 可借鉴的计时依据 |
-|---|---|
-| [Codex][codex-time] | 用同一请求的用量记录匹配时间。计数可能在工具结束后才写入，模型和工具也可能并行 |
-| [Kimi][kimi-time] | 配对请求和用量事件，缺失时核对同一步骤的首字等待与流式时长。只有会话合计时不测速 |
-| [DeepSeek Harness][dsh-time] | 以同一轮、同一步的开始时间和用量结算时间计算 |
-| [智谱 ZCode][zcode-time] | 读取数据库里单次调用的有效耗时。缺少耗时不填零 |
-
-参考项目用请求耗时计算的输出速度与星轨的 10 秒均值口径不同。上面这些来源可能在请求结束后才写入输出 Token。界面可以在落盘后立即更新最近一次速率，无法用结算记录还原生成期间每一秒实际输出的 Token 数。
-
-**可以放弃的路径**　不再依赖 DeepSeek 的隐藏页面与 Google 内嵌登录，不从余额倒推历史用量。参考项目的可选控制台字段只涉及搜索和网页抓取费用，文档说明私有接口未经实机验证。千帆在所核版本未找到专用读取器，可保留现有订阅页。没有明确输出计数、时间、额度或缓存分项的来源，直接省略对应指标。Codex 的[第三方重置预测][forecast]应与官方给出的重置时刻严格区分。
+1. [Output and consumption][signals] have separate time windows. [Codex][codex-time], [Kimi][kimi-time], [Harness][dsh-time], and [ZCode][zcode-time] can expose request durations. Per-request throughput and a moving ten-second average answer different questions.
+2. New [local task sources][buddy] include Claude Code, Antigravity, CodeBuddy, and WorkBuddy.
+3. Remaining context requires capacity and consumption for the same turn. It expires after 30 minutes.
+4. [Task details][sessions] load on demand and avoid adding subtasks or cached input twice.
+5. The [menu bar][menu] supports automatic display, icon only, or up to three ordered readings. Approvals and questions take priority.
+6. [MiniMax][mini], [Zhipu][zai], and [WorkBuddy][workbuddy] keep plan limits, cash, and credits separate.
+7. [Daily spending][deep] may use a same-account balance decrease. A balance can’t establish historical token counts or cache rates. Reset times use source data, without [third-party forecasts][forecast].
 
 [catalog]: https://github.com/Javis603/token-monitor/tree/c32323287a6262f8e1fddb60a7b855c8aee91baa
 [signals]: https://github.com/Javis603/token-monitor/blob/c32323287a6262f8e1fddb60a7b855c8aee91baa/README.md#L345-L360
