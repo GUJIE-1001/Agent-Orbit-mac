@@ -1,4 +1,6 @@
 #!/bin/bash
+# The default suite uses fixtures. Pass --local only when you intend to
+# inspect this Mac. See docs/Development.md for relay and Accessibility tests.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build/Modules

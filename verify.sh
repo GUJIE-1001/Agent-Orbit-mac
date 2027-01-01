@@ -1,4 +1,6 @@
 #!/bin/bash
+# Run in a macOS graphical session. The default suite writes panel captures
+# to build/verification/. Use --profile to measure a separate optimized build.
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build/Modules build/verification

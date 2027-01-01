@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-# All generated files stay in the ignored build directory.
+# Run from a checkout with Apple Command Line Tools installed. The default
+# archive is build/Agent-Orbit.zip. ORBIT_ARCHIVE overrides its destination.
 mkdir -p build/Modules
 stage="$(/usr/bin/mktemp -d "$PWD/build/.release.XXXXXXXX")"
 trap '/bin/rm -rf -- "$stage"' EXIT

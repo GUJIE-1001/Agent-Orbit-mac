@@ -1,4 +1,5 @@
-# Locally built apps, command-line tools, verification renders and backups
+# Keep generated app bundles, test captures, and release archives out of Git.
+# Only reviewed, synthetic previews belong in docs/images/v3/.
 /build/
 .build/
 DerivedData/
