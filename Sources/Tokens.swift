@@ -51,6 +51,15 @@ struct AccountTokens:Equatable {
     }
 }
 
+// A breakdown is useful only when its sum covers the entire selection.
+// Chat estimates and totals-only rollouts leave these buckets empty.
+struct NativeSplit:Codable,Equatable {
+    var input=0,output=0
+    static func +(lhs:Self,rhs:Self)->Self {
+        Self(input:lhs.input+rhs.input,output:lhs.output+rhs.output)
+    }
+}
+
 struct TokenSeries {
     let dates:[Date]
     let unit:Calendar.Component
@@ -58,9 +67,17 @@ struct TokenSeries {
     var totals:[Agent:Int]
     var profile:AccountTokens?
     var shown:Int
+    var providers=[ProviderID:ProviderBucket]()
+    var cache=CacheSample()
+    var estimated=false
+    var dailyOnly=0
+    var localCodexCache=false
+    var nativeInput:Int?,nativeOutput:Int?
+    // A blank heat cell has no report. A measured zero is still a reading.
+    var reported=[Bool]()
     func count(_ agent:Agent?)->Int? {
         if let agent {return totals[agent]}
-        return totals.isEmpty ? nil : totals.values.reduce(0,+)
+        return totals.isEmpty && providers.isEmpty ? nil : totals.values.reduce(0,+)+providers.values.reduce(0){$0+$1.tokens}
     }
 }
 
@@ -154,9 +171,12 @@ struct GeminiLedger:Codable {
 
 struct TokenBook:Equatable {
     var hours=[Agent:[Int:Int]]()
+    var splits=[Agent:[Int:NativeSplit]]()
     var turns=[String:Int]()
+    var taskFiles=[String:URL]()
     var incomplete=false
     var account:AccountTokens?
+    var caches=[Agent:[Int:CacheSample]]()
     var gravityHours=[Int:Int]()
     var gravitySteps=0
     var gravityTokens:Int {gravityHours.values.reduce(0,+)}
@@ -164,6 +184,8 @@ struct TokenBook:Equatable {
     var chat=ChatTotals()
     var claudeChat=ChatTotals()
     var codeTimes=[Date:Int]()
+    var deepCalls=[ProviderEvent]()
+    var deepHours=[Int:ProviderBucket]()
     var codeHistory=[ResultEvent]()
     var indexedHistory:[ResultEvent] {gravityHistory+codeHistory}
 
@@ -180,54 +202,110 @@ struct TokenBook:Equatable {
         return turns[job.id]
     }
 
-    func series(_ span:TokenSpan,agent:Agent?=nil,now:Date=Date(),calendar c:Calendar = .current)->TokenSeries {
+    func series(_ span:TokenSpan,agent:Agent?=nil,now:Date=Date(),calendar c:Calendar = .current,providers:ProviderHistory=[:],selected:ProviderID?=nil,deepAPI:Bool=false,available:Set<Agent>?=nil,daily:Bool=false)->TokenSeries {
         let today=c.startOfDay(for:now), tomorrow=c.date(byAdding:.day,value:1,to:today)!
         // Each period uses one Codex source. A profile may already include
         // today's local activity, so never add session totals to the profile.
         var sources=hours
+        if !deepAPI {
+            for (time,b) in deepHours {sources[.claude,default:[:]][time,default:0]+=b.tokens}
+        }
         if !chat.hours.isEmpty {sources[.gemini,default:[:]].merge(chat.hours,uniquingKeysWith:+)}
         if !claudeChat.hours.isEmpty {sources[.claude,default:[:]].merge(claudeChat.hours,uniquingKeysWith:+)}
-        let profile=span == .today || (span != .all && account?.latest==nil) ? nil:account
+        if let available {sources=sources.filter{available.contains($0.key)}}
+        let profile=available?.contains(.openAI)==false || span == .today || (span != .all && account?.latest==nil) ? nil:account
         if let profile {sources[.openAI]=profile.days}
         let start:Date, unit:Calendar.Component
         switch span {
         case .today:start=today;unit = .hour
         case .week:start=c.date(byAdding:.day,value:-6,to:today)!;unit = .day
         case .month:start=c.date(byAdding:.month,value:-1,to:tomorrow)!;unit = .day
-        case .year:start=c.date(byAdding:.year,value:-1,to:tomorrow)!;unit = .month
+        case .year:start=c.date(byAdding:.year,value:-1,to:tomorrow)!;unit=daily ? .day:.month
         case .all:
-            let earliest=sources.compactMap{a,rows in agent == nil || agent==a ? rows.keys.min():nil}.min()
+            let builtIn=sources.compactMap{a,rows in selected==nil && (agent == nil || agent==a) ? rows.keys.min():nil}
+            let extra=providers.compactMap{id,rows in agent==nil && (selected==nil || selected==id) ? rows.keys.min():nil}
+            let earliest=(builtIn+extra).min()
             start=earliest.map{min(today,c.startOfDay(for:Date(timeIntervalSince1970:Double($0))))} ?? today
-            unit=(c.dateComponents([.day],from:start,to:today).day ?? 0)<45 ? .day:.month
+            unit=(c.dateComponents([.day],from:start,to:today).day ?? 0)<(daily ? 366:45) ? .day:.month
         }
-        var dates=[Date](), bins=[Int:Int]()
+        var dates=[Date]()
         var d=c.dateInterval(of:unit,for:start)!.start
         while d<tomorrow {
-            bins[Int(d.timeIntervalSince1970)]=dates.count
             dates.append(d)
-            d=c.date(byAdding:unit,value:1,to:d)!
+            let next=c.date(byAdding:unit,value:1,to:d)!
+            d=unit == .day ? c.startOfDay(for:next):next
         }
-        let includesCodex=agent==nil || agent == .openAI
+        // Resolve a timestamp against the actual local boundaries once
+        // built. No per-event calendar conversion, even across a DST change.
+        let boundaries=dates.map{Int($0.timeIntervalSince1970)}
+        func bin(_ time:Int)->Int? {
+            var lo=0,hi=boundaries.count
+            while lo<hi {
+                let mid=(lo+hi)/2
+                if boundaries[mid]<=time {lo=mid+1} else {hi=mid}
+            }
+            return lo>0 ? lo-1:nil
+        }
+        let includesCodex=selected==nil && (agent==nil || agent == .openAI)
         var series=TokenSeries(dates:dates,unit:unit,values:Array(repeating:0,count:dates.count),totals:[:],
                                profile:includesCodex ? profile:nil,shown:dates.count)
+        if daily {series.reported=Array(repeating:false,count:dates.count)}
         // The selected agent can have a much shorter history than the rest.
         // Its first chart point must not cut off the other sidebar totals.
         let first=span == .all ? Int.min:Int(start.timeIntervalSince1970)
         let last=Int(tomorrow.timeIntervalSince1970)
+        // Account buckets do not include cache counters. Report measured
+        // local input only on days covered by the selected account range.
+        if includesCodex,let profile,let samples=caches[.openAI] {
+            for (time,sample) in samples where time>=first && time<last {
+                let day=unit == .day ? bin(time).map{boundaries[$0]} : Int(c.startOfDay(for:Date(timeIntervalSince1970:Double(time))).timeIntervalSince1970)
+                guard let day,(profile.days[day] ?? 0)>0 else {continue}
+                series.localCodexCache=true
+                series.cache=series.cache+sample
+            }
+        }
+        var split=NativeSplit()
         var latest=Int.min
         for (a,rows) in sources where !rows.isEmpty {
             var sum:Int?
             for (time,n) in rows where time>=first && time<last {
                 sum=(sum ?? 0)+n
-                guard agent == nil || agent==a else {continue}
+                guard selected==nil,agent == nil || agent==a else {continue}
+                if let cache=caches[a]?[time],a != .openAI || profile==nil {series.cache=series.cache+cache}
+                if agent==a,series.profile==nil,let measured=splits[a]?[time] {split=split+measured}
+                if a == .claude,!deepAPI,let b=deepHours[time] {
+                    series.cache=series.cache+b.cache
+                    if agent==a {split=split+NativeSplit(input:b.input,output:b.output)}
+                }
+                if (a == .gemini && chat.hours[time] != nil) || (a == .claude && claudeChat.hours[time] != nil) {series.estimated=true}
                 latest=max(latest,time)
-                let aligned=unit == .hour || (unit == .day && a == .openAI && profile != nil)
-                let bucket=aligned ? time:Int(c.dateInterval(of:unit,for:Date(timeIntervalSince1970:Double(time)))!.start.timeIntervalSince1970)
-                if let i=bins[bucket] {series.values[i]+=n}
+                if let i=bin(time) {
+                    series.values[i]+=n
+                    if daily {series.reported[i]=true}
+                }
             }
             series.totals[a]=sum
         }
+        for (id,rows) in providers {
+            for (time,b) in rows where time>=first && time<last {
+                series.providers[id]=(series.providers[id] ?? ProviderBucket())+b
+                guard agent==nil,selected==nil || selected==id else {continue}
+                series.cache=series.cache+b.cache
+                latest=max(latest,time)
+                let unplotted=unit == .hour ? b.dailyTokens:0
+                series.dailyOnly+=unplotted
+                if let i=bin(time) {
+                    series.values[i]+=b.tokens-unplotted
+                    if daily && (unplotted==0 || b.tokens != unplotted) {series.reported[i]=true}
+                }
+            }
+        }
         if span == .all,let total=profile?.lifetime {series.totals[.openAI]=total}
+        if let agent,selected==nil,series.profile==nil,!series.estimated,
+           let n=series.totals[agent],n>0,n==split.input+split.output {
+            series.nativeInput=split.input
+            series.nativeOutput=split.output
+        }
         if span == .today {
             series.shown=dates.prefix(while:{$0<=now}).count
         } else if series.profile != nil {
@@ -247,11 +325,37 @@ func million(_ count:Int?)->String {
 
 // Each file keeps hour buckets, opaque turn IDs and one continuation cursor.
 // No paths, prompts, model output, or conversation names in the cache.
-private struct MeterFile:Codable {
+private func tokenNumber(_ raw:Any?)->Int? {
+    guard let x=raw as? NSNumber,CFGetTypeID(x) != CFBooleanGetTypeID(),
+          let n=x as? Int,(0...1_000_000_000_000).contains(n) else {return nil}
+    return n
+}
+
+struct CodexUsage {
+    let total:Int,split:NativeSplit?,cache:CacheSample?
+    init?(_ raw:Any?) {
+        guard let data=raw as? JSON else {return nil}
+        let input=tokenNumber(data["input_tokens"]),output=tokenNumber(data["output_tokens"])
+        let calculated=input.flatMap{n in output.map{n+$0}}
+        guard let sum=data["total_tokens"]==nil ? calculated:tokenNumber(data["total_tokens"]) else {return nil}
+        total=sum
+        // Both cached input and reasoning output are already included.
+        split=calculated==sum ? NativeSplit(input:input ?? 0,output:output ?? 0):nil
+        let hit=tokenNumber(data["cached_input_tokens"] ?? data["cache_read_input_tokens"])
+        cache=CacheSample.measured(hit,input)
+    }
+}
+
+struct MeterFile:Codable {
     var size:UInt64=0, offset:UInt64=0
     var stamp=Date.distantPast
     var turn:String?
     var previous:Int?
+    var previousSplit:NativeSplit?
+    var previousCache:CacheSample?
+    var lastOnlyAt:Date?
+    var cache=[Int:CacheSample]()
+    var splits=[Int:NativeSplit]()
     struct GravityTurn:Codable {
         let index:Int,start:Date
         var end:Date,amount:Int,failed:Bool
@@ -262,34 +366,67 @@ private struct MeterFile:Codable {
     var gravitySteps:Int?
     var hours=[Int:Int](), turns=[String:Int]()
 
-    @discardableResult mutating func record(_ n:Int,_ timestamp:Any?)->Date? {
-        guard n>0,n<1_000_000_000_000,let s=timestamp as? String,
-              let date=unix(s),date.timeIntervalSince1970>0,
+    @discardableResult mutating func record(_ n:Int,_ timestamp:Any?,cache sample:CacheSample?=nil,split:NativeSplit?=nil,only:String?=nil)->Date? {
+        guard n>0,n<1_000_000_000_000,
+              let date=unix(timestamp),date.timeIntervalSince1970>0,
               date.timeIntervalSinceNow<300,
               let hour=Calendar.current.dateInterval(of:.hour,for:date)?.start else {return nil}
-        hours[Int(hour.timeIntervalSince1970),default:0]+=n
+        if let only,turn != only {return date}
+        let t=Int(hour.timeIntervalSince1970)
+        if let sample,sample.hit+sample.miss<=n {cache[t]=(cache[t] ?? CacheSample())+sample}
+        if let split,split.input+split.output==n {splits[t]=(splits[t] ?? NativeSplit())+split}
+        hours[t,default:0]+=n
         if let turn {turns[turn,default:0]+=n}
         if let count=gravitySteps {gravitySteps=count+1}
         return date
     }
 
-    mutating func codex(_ data:Data) {
+    mutating func codex(_ data:Data,only:String?=nil) {
         guard data.count<16384,let obj=dict(data),obj["type"] as? String=="event_msg",
               let p=obj["payload"] as? JSON else {return}
         switch p["type"] as? String {
         case "task_started":
             turn=(p["root_turn_id"] as? String) ?? (p["turn_id"] as? String)
         case "token_count":
-            guard let info=p["info"] as? JSON,
-                  let total=(info["total_token_usage"] as? JSON)?["total_tokens"] as? Int,total>=0 else {return}
-            defer {previous=total}
+            guard let info=p["info"] as? JSON else {return}
+            let last=CodexUsage(info["last_token_usage"])
+            guard let cumulative=CodexUsage(info["total_token_usage"]) else {
+                // Some clients publish the last request before the running
+                // counter catches up. Advance that baseline exactly once.
+                guard info["total_token_usage"]==nil || info["total_token_usage"] is NSNull,
+                      let last,let date=unix(obj["timestamp"]),date != lastOnlyAt,
+                      record(last.total,obj["timestamp"],cache:last.cache,split:last.split,only:only) != nil else {return}
+                lastOnlyAt=date
+                if previous==nil {
+                    previousSplit=last.split
+                    previousCache=last.cache
+                } else {
+                    previousSplit=previousSplit.flatMap{prior in last.split.map{prior+$0}}
+                    previousCache=previousCache.flatMap{prior in last.cache.map{prior+$0}}
+                }
+                previous=(previous ?? 0)+last.total
+                return
+            }
+            let total=cumulative.total
+            defer {previous=total;previousSplit=cumulative.split;previousCache=cumulative.cache}
             guard total != previous else {return}
             // A resumed file may begin with millions of inherited tokens.
-            let last=(info["last_token_usage"] as? JSON)?["total_tokens"] as? Int
             let amount:Int
             if let prior=previous,total>prior {amount=total-prior}
-            else {amount=last ?? (previous == nil ? total:0)}
-            record(amount,obj["timestamp"])
+            else {amount=last?.total ?? (previous == nil ? total:0)}
+            var split=amount==last?.total ? last?.split:nil
+            var sample=amount==last?.total ? last?.cache:nil
+            if previous==nil,amount==total {
+                split=split ?? cumulative.split
+                sample=sample ?? cumulative.cache
+            } else if let prior=previous,total>prior,let a=previousSplit,let b=cumulative.split,
+                      b.input>=a.input,b.output>=a.output {
+                split=split ?? NativeSplit(input:b.input-a.input,output:b.output-a.output)
+                if sample==nil,let before=previousCache,let after=cumulative.cache {
+                    sample=CacheSample.measured(after.hit-before.hit,b.input-a.input)
+                }
+            }
+            record(amount,obj["timestamp"],cache:sample,split:split,only:only)
         default:break
         }
     }
@@ -300,7 +437,9 @@ private struct MeterFile:Codable {
                                      _ consume:(Data)->Void) throws -> UInt64 {
     var cursor=offset, complete=offset, partial=Data(), skip=false
     if offset>0 {try handle.seek(toOffset:offset)}
-    while let chunk=try handle.read(upToCount:131072),!chunk.isEmpty {
+    // FileHandle may return autoreleased NSData. Drain it after each read,
+    // including the read itself, even during a multi-gigabyte cold scan.
+    while let chunk=try autoreleasepool(invoking:{ try handle.read(upToCount:131072) }),!chunk.isEmpty {
         autoreleasepool {
             var lo=0
             while lo<chunk.count {
@@ -322,6 +461,7 @@ private struct MeterFile:Codable {
 }
 
 final class TokenIndex {
+    private(set) var revision:UInt64=0
     private struct Source {
         let file:URL,agent:Agent,key:String
         let size:UInt64,stamp:Date
@@ -336,16 +476,52 @@ final class TokenIndex {
     private var last=TokenBook()
     private(set) var scanned=0
     init(root:URL=URL(fileURLWithPath:home),
-         cache:URL?=fm.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("local.clearlove.AgentIsland/tokens-v2.plist"),
+         cache:URL?=fm.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("local.clearlove.AgentIsland/tokens-v3.plist"),
          helper:URL?=Bundle.main.url(forResource:"Archive",withExtension:"cjs")) {
         self.root=root;self.cache=cache;self.helper=helper
     }
+    // Desktop Code and Cowork retain isolated CLI homes. Only return their
+    // transcript lanes; do not visit browser storage, mounts or worktrees.
+    static func claudeDesktopFolders(_ root:URL)->[URL] {
+        var folders=[URL]()
+        let support=root.appendingPathComponent("Library/Application Support/Claude")
+        let skip:Set<String>=[".git","node_modules","vendor","worktrees","mounts","artifacts","attachments","workspace","snapshots"]
+        for folder in ["local-agent-mode-sessions","claude-code-sessions"] {
+            let base=support.appendingPathComponent(folder)
+            guard base.resolvingSymlinksInPath().path==base.path,
+                  let walk=fm.enumerator(at:base,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:[.skipsPackageDescendants]) else {continue}
+            for case let dir as URL in walk where dir.hasDirectoryPath {
+                let name=dir.lastPathComponent
+                guard walk.level<=8,!skip.contains(name),
+                      (try? dir.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false
+                else {walk.skipDescendants();continue}
+                if name==".claude" {
+                    walk.skipDescendants()
+                    for lane in ["projects","transcripts"] {
+                        let url=dir.appendingPathComponent(lane)
+                        if (try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory)==true,
+                           url.resolvingSymlinksInPath().path==url.path {folders.append(url)}
+                    }
+                }
+            }
+        }
+        return folders
+    }
+
+    static func geminiFile(_ file:URL)->Bool {
+        guard ["json","jsonl"].contains(file.pathExtension),
+              file.deletingLastPathComponent().lastPathComponent=="chats" else {return false}
+        let stem=file.deletingPathExtension().lastPathComponent
+        return stem.hasPrefix("session-") || UUID(uuidString:stem) != nil
+    }
     private func inventory()->[Source] {
-        var result=[Source](),seen=Set<String>()
-        for (a,folder) in [(Agent.openAI,".codex/sessions"),(.openAI,".codex/archived_sessions"),
-                           (.claude,".claude/projects"),(.gemini,".gemini/tmp")] {
-            let base=root.appendingPathComponent(folder)
-            guard let list=fm.enumerator(at:base,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles]) else {continue}
+        var result=[Source](),seen=Set<String>(),rollouts=[String:Int](),chats=[String:Int]()
+        let primary:[(Agent,String)]=[(.openAI,".codex/sessions"),(.openAI,".codex/archived_sessions"),
+                                     (.claude,".claude/projects"),(.claude,".claude/transcripts"),(.gemini,".gemini/tmp")]
+        let locations=primary.map{($0.0,root.appendingPathComponent($0.1))}+Self.claudeDesktopFolders(root).map{(Agent.claude,$0)}
+        for (a,base) in locations {
+            guard base.resolvingSymlinksInPath().path==base.path,
+                  let list=fm.enumerator(at:base,includingPropertiesForKeys:[.isDirectoryKey,.isSymbolicLinkKey],options:[.skipsHiddenFiles]) else {continue}
             for case let file as URL in list {
                 if a == .gemini && file.hasDirectoryPath && list.level==2 &&
                     file.lastPathComponent != "chats" {list.skipDescendants();continue}
@@ -354,9 +530,31 @@ final class TokenIndex {
                 case .openAI:
                     guard name.hasPrefix("rollout-"),name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst") else {continue}
                 case .claude:guard name.hasSuffix(".jsonl") else {continue}
-                case .gemini:guard name.hasPrefix("session-"),name.hasSuffix(".json") || name.hasSuffix(".jsonl") else {continue}
+                case .gemini:guard Self.geminiFile(file) else {continue}
                 }
                 guard let src=source(file,a),seen.insert(src.key).inserted else {continue}
+                if a == .gemini {
+                    let base=file.deletingPathExtension()
+                    let id=base.lastPathComponent
+                    let bare=id.hasPrefix("session-") ? String(id.dropFirst(8)):id
+                    let key=UUID(uuidString:bare)?.uuidString ?? base.path
+                    if let pos=chats[key] {
+                        let old=result[pos]
+                        if src.size>0 && (old.size==0 || src.stamp>old.stamp ||
+                           (src.stamp==old.stamp && src.size>old.size)) {result[pos]=src}
+                        continue
+                    }
+                    chats[key]=result.count
+                } else if a == .openAI {
+                    let compressed=file.pathExtension=="zst"
+                    let stem=compressed ? String(name.dropLast(4)):name
+                    if let pos=rollouts[stem] {
+                        let prior=result[pos]
+                        if src.size>0 && (prior.size==0 || (!compressed && prior.file.pathExtension=="zst")) {result[pos]=src}
+                        continue
+                    }
+                    rollouts[stem]=result.count
+                }
                 result.append(src)
             }
         }
@@ -383,6 +581,17 @@ final class TokenIndex {
         return Source(file:u,agent:a,key:"\(a.rawValue)-\(ino)-\(born.timeIntervalSince1970)",size:bytes,stamp:stamp)
     }
     // Only the utility queue calls this. Compact idle mode never walks session folders.
+    // Resolve only the requested turn on the index queue. These are the
+    // same physical files used for the ledger, including child sessions.
+    func taskSources(_ id:String)->[(URL,Int)] {
+        var result=[(URL,Int)]()
+        for source in sources where source.agent == .openAI {
+            if let amount=meters[source.key]?.turns[id],amount>0 {
+                result.append((source.file,amount))
+            }
+        }
+        return result
+    }
     func read(full:Bool=true)->TokenBook {
         let tz=TimeZone.current.identifier
         let cold = !loaded || zone != tz
@@ -432,8 +641,11 @@ final class TokenIndex {
                     let input=try FileHandle(forReadingFrom:f.file)
                     defer {try? input.close()}
                     let at=try lines(input,from:m.offset,limit:16384) { data in
-                        guard data.prefix(144).range(of:Self.event) != nil,
-                              data.prefix(144).range(of:Self.count) != nil || data.prefix(144).range(of:Self.start) != nil else {return}
+                        // Field order changes when clients rewrite JSONL.
+                        // Inspect the tail too without decoding every line.
+                        guard data.prefix(144).range(of:Self.event) != nil ||
+                              (data.count>144 && data.suffix(96).range(of:Self.event) != nil),
+                              data.range(of:Self.count) != nil || data.range(of:Self.start) != nil else {return}
                         m.codex(data)
                     }
                     m.offset=at
@@ -465,19 +677,35 @@ final class TokenIndex {
         for f in sources {
             guard let m=meters[f.key] else {continue}
             if let calls=m.codeCalls {
-                var tasks=[Date:(Date,Int)]()
+                var tasks=[Date:(Date,Int,Bool)]()
                 for call in calls where seenCode.insert(call.id).inserted {
                     guard let hour=calendar.dateInterval(of:.hour,for:call.at)?.start else {continue}
-                    book.hours[.claude,default:[:]][Int(hour.timeIntervalSince1970),default:0]+=call.amount
-                    if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
+                    let time=Int(hour.timeIntervalSince1970)
+                    if let output=call.deepOutput {
+                        let event=ProviderEvent(id:ProviderEvent.deepID(call.id),date:call.at,total:call.amount,
+                            input:call.amount-output,output:output,hit:call.cache?.hit,miss:call.cache?.miss)
+                        book.deepCalls.append(event)
+                        book.deepHours[time,default:ProviderBucket()].add(event)
+                    } else {
+                        book.hours[.claude,default:[:]][time,default:0]+=call.amount
+                        if let split=call.split {
+                            book.splits[.claude,default:[:]][time]=(book.splits[.claude]?[time] ?? NativeSplit())+split
+                        }
+                        if let sample=call.cache {
+                            book.caches[.claude,default:[:]][time]=(book.caches[.claude]?[time] ?? CacheSample())+sample
+                        }
+                        if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
+                    }
                     let prior=tasks[call.start]
-                    tasks[call.start]=(max(prior?.0 ?? call.at,call.at),(prior?.1 ?? 0)+call.amount)
+                    tasks[call.start]=(max(prior?.0 ?? call.at,call.at),(prior?.1 ?? 0)+call.amount,
+                                       (prior?.2 ?? true) && call.observedStart)
                 }
-                for (start,(end,n)) in tasks.sorted(by:{$0.value.0>$1.value.0}).prefix(32) {
+                for (start,(end,n,observed)) in tasks.sorted(by:{$0.value.0>$1.value.0}).prefix(32) {
                     let id="cc:\(f.key):\(start.timeIntervalSince1970)"
-                    let job=Job(id:id,agent:.claude,title:"",start:start)
+                    let job=Job(id:id,agent:.claude,title:"",start:start,uncertain:!observed)
                     book.codeHistory.append(ResultEvent(job:job,end:.done,at:end))
                     book.turns[id]=n
+                    book.taskFiles[id]=f.file
                 }
                 continue
             }
@@ -487,11 +715,14 @@ final class TokenIndex {
                 let conversation=f.file.pathComponents.dropLast(3).last ?? f.key
                 for turn in m.gravityTurns ?? [] {
                     let id="ag:\(conversation):\(turn.index)"
-                    let job=Job(id:id,agent:.gemini,title:"",start:turn.start)
+                    let job=Job(id:id,agent:.gemini,title:"",start:turn.start,uncertain:turn.index<0)
                     book.gravityHistory.append(ResultEvent(job:job,end:turn.failed ? .fail:.done,at:turn.end))
                     book.turns[id]=turn.amount
+                    book.taskFiles[id]=f.file
                 }
             }
+            book.caches[f.agent,default:[:]].merge(m.cache,uniquingKeysWith:+)
+            if !m.splits.isEmpty {book.splits[f.agent,default:[:]].merge(m.splits,uniquingKeysWith:+)}
             for (time,n) in m.hours {book.hours[f.agent,default:[:]][time,default:0]+=n}
             for (id,n) in m.turns {book.turns[id,default:0]+=n}
         }
@@ -500,6 +731,8 @@ final class TokenIndex {
         book.codeHistory=Array(book.codeHistory.prefix(32))
         book.gravityHistory.sort{$0.at==$1.at ? $0.job.id<$1.job.id:$0.at>$1.at}
         book.gravityHistory=Array(book.gravityHistory.prefix(32))
+        let retained=Set(book.indexedHistory.map{$0.job.id})
+        book.taskFiles=book.taskFiles.filter{retained.contains($0.key)}
         if changed && (!archived.isEmpty || -lastSave.timeIntervalSinceNow>30),let cache {
             let encoder=PropertyListEncoder()
             encoder.outputFormat = .binary
@@ -509,16 +742,18 @@ final class TokenIndex {
             try? encoder.encode(saved).write(to:cache,options:.atomic)
             lastSave=Date()
         }
+        revision &+= 1
         last=book
         return book
     }
-    private static let event=Data(#""type":"event_msg""#.utf8)
-    private static let count=Data(#""type":"token_count""#.utf8)
-    private static let start=Data(#""type":"task_started""#.utf8)
+    private static let event=Data(#""event_msg""#.utf8)
+    private static let count=Data(#""token_count""#.utf8)
+    private static let start=Data(#""task_started""#.utf8)
 
     private func unpack(_ files:[Source])->Bool {
         guard let helper else {return false}
-        let node="/Applications/ChatGPT.app/Contents/Resources/node"
+        guard let node=["ChatGPT","Codex"].map({"/Applications/"+$0+".app/Contents/Resources/node"})
+            .first(where:{fm.isExecutableFile(atPath:$0)}) else {return false}
         var done=0
         for first in stride(from:0,to:files.count,by:96) {
             let batch=Array(files[first...].prefix(96))
@@ -553,7 +788,7 @@ final class TokenIndex {
     private func readGravity(_ file:URL,_ m:inout MeterFile) throws {
         let input=try FileHandle(forReadingFrom:file)
         defer {try? input.close()}
-        var steps=[Int:(String,Int,Bool)](),starts=[Int:Date]()
+        var steps=[Int:(String,Int,Bool,CacheSample?,NativeSplit)](),starts=[Int:Date]()
         // Updated steps replace earlier snapshots. Keep no conversation content.
         try lines(input,limit:1024*1024) {line in
             guard line.range(of:Self.gravityKey) != nil || line.range(of:Self.userKey) != nil,
@@ -568,7 +803,12 @@ final class TokenIndex {
                       let n=number as? Int,(0...1_000_000_000).contains(n) else {return}
                 total+=n
             }
-            if total>0 {steps[index]=(time,total,row["status"] as? String=="ERROR")}
+            if total>0 {
+                let read=row["cache_read_tokens"] as? Int ?? 0
+                let sample=CacheSample.measured(read,read+(row["input_tokens"] as? Int ?? 0))
+                let out=row["output_tokens"] as? Int ?? 0
+                steps[index]=(time,total,row["status"] as? String=="ERROR",sample,NativeSplit(input:total-out,output:out))
+            }
         }
         // A user turn can span many model calls. System-only conversations
         // form one task. An edited step contributes only its last valid usage.
@@ -576,7 +816,7 @@ final class TokenIndex {
         var turns=[MeterFile.GravityTurn](),boundary = -1
         for i in Set(starts.keys).union(steps.keys).sorted() {
             if starts[i] != nil {boundary=i}
-            guard let (time,n,failed)=steps[i],let date=m.record(n,time) else {continue}
+            guard let (time,n,failed,sample,split)=steps[i],let date=m.record(n,time,cache:sample,split:split) else {continue}
             if turns.last?.index != boundary {
                 let start=min(starts[boundary] ?? date,date)
                 turns.append(.init(index:boundary,start:start,end:date,amount:n,failed:failed))
@@ -592,26 +832,79 @@ final class TokenIndex {
 
     private static let usageKey=Data(#""usage""#.utf8)
     private static let inputKey=Data(#""user""#.utf8)
+    struct GeminiSample {
+        let at:Date,total:Int,cache:CacheSample?,split:NativeSplit?
+        init?(_ data:JSON,at:Date,headless:Bool) {
+            let usage=(data["tokens"] ?? data["usageMetadata"]) as? JSON ?? data
+            var invalid=false
+            func value(_ names:String...)->Int? {
+                for name in names {
+                    guard let raw=usage[name],!(raw is NSNull) else {continue}
+                    guard let n=tokenNumber(raw) else {invalid=true;return nil}
+                    return n
+                }
+                return nil
+            }
+            let prompt=value("prompt","promptTokenCount","input_tokens","prompt_tokens")
+            let input=prompt ?? value("input")
+            let output=value("candidates","output","output_tokens","completion_tokens","candidates_tokens","candidatesTokenCount")
+            let thinking=value("thoughts","reasoning","thoughts_tokens","reasoning_tokens","thoughtsTokenCount") ?? 0
+            let tool=value("tool","tool_tokens","toolUsePromptTokenCount") ?? 0
+            let hit=value("cached","cached_tokens","cachedContentTokenCount")
+            let stated=value("total","total_tokens","totalTokenCount")
+            guard !invalid else {return nil}
+            var measured:NativeSplit?,sample:CacheSample?
+            if let input {
+                let generated=(output ?? 0)+thinking
+                let base=input+tool+generated
+                // Older direct sessions and flat headless stats used net
+                // input. Explicit totals settle the ambiguity when present.
+                let net=stated.map{$0==base+(hit ?? 0)} ?? (prompt==nil && (!headless || data["tokens"]==nil))
+                let inclusive=input+(net ? hit ?? 0:0)+tool
+                if output != nil && (stated==nil || stated==inclusive+generated) {
+                    measured=NativeSplit(input:inclusive,output:generated)
+                }
+                if measured != nil || output==nil && (stated ?? inclusive)>=inclusive {
+                    sample=CacheSample.measured(hit,inclusive)
+                }
+            }
+            guard let n=stated ?? measured.map({$0.input+$0.output}),n>0,n<1_000_000_000_000 else {return nil}
+            self.at=at;total=n;cache=sample;split=measured
+        }
+    }
+
     private func readGemini(_ f:Source,_ m:inout MeterFile) throws {
-        var seen=[String:(String,Int)]()
+        var seen=[String:GeminiSample](),summary=[GeminiSample]()
         func accept(_ item:JSON) {
-            guard let time=item["timestamp"] as? String else {return}
-            if item["type"] as? String=="gemini",
-                      let usage=item["tokens"] as? JSON,let n=usage["total"] as? Int {
-                seen[item["id"] as? String ?? time]=(time,n)
+            let time=unix(item["timestamp"] ?? item["created_at"])
+            if item["type"] as? String != "user",item["tokens"] != nil || item["usageMetadata"] != nil,
+               let time,let sample=GeminiSample(item,at:time,headless:false) {
+                let id=(item["id"] as? String).flatMap{!$0.isEmpty && $0.utf8.count<=256 ? $0:nil}
+                seen[id ?? String(time.timeIntervalSince1970)]=sample
+            } else if let stats=(item["stats"] ?? (item["result"] as? JSON)?["stats"]) as? JSON {
+                let at=time ?? f.stamp
+                let models=stats["models"] as? [String:JSON]
+                let rows=models?.values.compactMap{GeminiSample($0,at:at,headless:true)} ?? []
+                if !rows.isEmpty {summary=rows}
+                else if let row=GeminiSample(stats,at:at,headless:true) {summary=[row]}
             }
         }
         if f.file.pathExtension=="json" {
-            guard f.size<=16*1024*1024,let messages=dict(try Data(contentsOf:f.file,options:.mappedIfSafe))?["messages"] as? [JSON] else {throw CocoaError(.fileReadCorruptFile)}
-            for item in messages {accept(item)}
+            guard f.size<=16*1024*1024,let item=dict(try Data(contentsOf:f.file,options:.mappedIfSafe)) else {throw CocoaError(.fileReadCorruptFile)}
+            if let messages=item["messages"] as? [JSON] {for message in messages {accept(message)}}
+            accept(item)
         } else {
             let input=try FileHandle(forReadingFrom:f.file)
             defer {try? input.close()}
-            let key=Data(#""tokens""#.utf8)
+            let keys=["tokens","usageMetadata","stats"].map{Data(("\""+$0+"\"").utf8)}
             try lines(input,limit:1024*1024){line in
-                if line.range(of:key) != nil,let item=dict(line) {accept(item)}
+                if keys.contains(where:{line.range(of:$0) != nil}),let item=dict(line) {accept(item)}
             }
         }
-        for (time,n) in seen.values {m.record(n,time)}
+        // The terminal summary may repeat the same model messages.
+        func record(_ sample:GeminiSample) {
+            m.record(sample.total,sample.at.timeIntervalSince1970,cache:sample.cache,split:sample.split)
+        }
+        if seen.isEmpty {summary.forEach(record)} else {seen.values.forEach(record)}
     }
 }

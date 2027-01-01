@@ -217,6 +217,8 @@ final class ClientLogs {
 final class Monitor {
     private let q=DispatchQueue(label:"local.island.changes",qos:.utility)
     private var sources=[String:DispatchSourceFileSystemObject]()
+    private var changedLogs=Set<String>()
+    var changedRollouts:(([String])->Void)?
     private var pending=false
     private var last:Snapshot?
     private let codex=CodexReader()
@@ -262,6 +264,11 @@ final class Monitor {
             out.jobs.sort{$0.start<$1.start}
             let events=codex.events+clients.events
             watch(Set(codex.watches+clients.watches))
+            if !changedLogs.isEmpty {
+                let logs=Array(changedLogs)
+                changedLogs.removeAll(keepingCapacity:true)
+                DispatchQueue.main.async {self.changedRollouts?(logs)}
+            }
             if last==nil {
                 let previous=codex.historySeed+clients.takeHistory()
                 DispatchQueue.main.async {self.history?(previous)}
@@ -280,10 +287,13 @@ final class Monitor {
         for file in files where sources[file]==nil {
             let fd=open(file,O_EVTONLY|O_CLOEXEC)
             guard fd>=0 else {continue}
+            let rollout=file.hasSuffix(".jsonl") && file.hasPrefix(codex.base+"sessions/")
+            if rollout {changedLogs.insert(file)}
             let source=DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:[.extend,.write,.rename,.delete,.revoke],queue:q)
             source.setCancelHandler{close(fd)}
             source.setEventHandler{[weak self] in
                 guard let self=self,let event=self.sources[file]?.data else {return}
+                if rollout {self.changedLogs.insert(file)}
                 if !event.intersection([.rename,.delete,.revoke]).isEmpty {
                     self.sources.removeValue(forKey:file)?.cancel()
                 }

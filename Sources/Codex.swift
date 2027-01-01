@@ -160,6 +160,7 @@ final class CodexReader {
                     let previous=next.removeValue(forKey:key)
                     let changed=lastSeen[key] != tid+"-"+state
                     if ready && changed && (previous?.id==tid || abs(stop.timeIntervalSinceNow)<12) {
+                        if stop.timeIntervalSince1970<=0 {job.uncertain=true}
                         events.append(ResultEvent(job:job,end:end,at:stop.timeIntervalSince1970>0 ? stop:Date()))
                     }
                 }

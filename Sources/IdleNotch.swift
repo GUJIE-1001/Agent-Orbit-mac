@@ -6,6 +6,9 @@ final class IdleNotch:NSPanel {
     let camera:NSRect
     private let open:()->Void
     private let surface=NSView()
+    private var cards:[ServiceCard]
+    private var moving=false
+    var displayedCards:[ServiceCard] {hovering ? cards:[]}
     private(set) var body:CAShapeLayer?
     private(set) var hovering=false
     private var resting:NSRect {
@@ -20,8 +23,9 @@ final class IdleNotch:NSPanel {
     override var canBecomeMain:Bool {false}
     override func constrainFrameRect(_ frameRect:NSRect,to screen:NSScreen?)->NSRect {frameRect}
 
-    init(camera:NSRect,open:@escaping()->Void) {
+    init(camera:NSRect,cards:[ServiceCard]=[],open:@escaping()->Void) {
         self.camera=camera
+        self.cards=Self.unique(cards)
         self.open=open
         super.init(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         isOpaque=false
@@ -52,10 +56,28 @@ final class IdleNotch:NSPanel {
         if hovering {
             if !expanded.contains(point) {leave()}
         } else if resting.contains(point) {
-            let running=Agent.allCases.filter{!NSRunningApplication.runningApplications(withBundleIdentifier:$0.bundle).isEmpty}
-            let icons=running.isEmpty ? Agent.allCases.filter{NSWorkspace.shared.urlForApplication(withBundleIdentifier:$0.bundle) != nil}:running
-            enter(icons,animate:motion)
+            enter(cards:cards,animate:motion)
         }
+    }
+
+    private static func unique(_ cards:[ServiceCard])->[ServiceCard] {
+        var seen=Set<ServiceCard>()
+        return cards.filter{seen.insert($0).inserted}
+    }
+
+    // The controller already tracks running clients. Never poll for installed
+    // applications or show a dormant service just to fill the ellipse.
+    func setCards(_ next:[ServiceCard]) {
+        guard next != cards else {return}
+        let updated=Self.unique(next)
+        guard updated != cards else {return}
+        cards=updated
+        guard hovering,let shell=body else {return}
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stopOrbit()
+        Orbit.populate(shell,cards:cards,animate:moving && motion)
+        CATransaction.commit()
     }
 
     private func track(_ box:NSRect) {
@@ -88,7 +110,12 @@ final class IdleNotch:NSPanel {
         body=nil
     }
     func enter(_ agents:[Agent],animate:Bool) {
+        enter(cards:agents.map(ServiceCard.native),animate:animate)
+    }
+    func enter(cards:[ServiceCard],animate:Bool) {
         guard !hovering,let host=surface.layer else {return}
+        self.cards=Self.unique(cards)
+        moving=animate
         hovering=true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -111,7 +138,7 @@ final class IdleNotch:NSPanel {
         shell.contentsScale=backingScaleFactor
         host.addSublayer(shell)
         body=shell
-        Orbit.populate(shell,agents:agents,animate:animate)
+        Orbit.populate(shell,cards:self.cards,animate:animate)
         if animate {resize(shell,opening:true)}
     }
     private func resize(_ shell:CALayer,opening:Bool) {
@@ -156,42 +183,84 @@ private enum Orbit {
         guard let url=Bundle.main.url(forResource:name,withExtension:"png") else {return nil}
         return NSImage(contentsOf:url)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
     }
+    // Equal angles crowd the narrow ends of an ellipse. For a busy orbit,
+    // sample equal arc lengths once, then let Core Animation loop the path.
+    private static let arc:[Double] = {
+        var cumulative=[0.0]
+        let step=2*Double.pi/512
+        for i in 0..<512 {
+            let t=step*(Double(i)+0.5)
+            cumulative.append(cumulative[i]+hypot(116*sin(t),24.9*cos(t)))
+        }
+        let total=cumulative[512]
+        return cumulative.map{$0/total}
+    }()
+    private static func angle(at fraction:Double)->Double {
+        let u=fraction-floor(fraction)
+        var a=0,b=512
+        while b-a>1 {
+            let m=(a+b)/2
+            if arc[m]<u {a=m} else {b=m}
+        }
+        return (Double(a)+(u-arc[a])/(arc[b]-arc[a]))*(2*Double.pi/512)
+    }
+    private static func art(_ card:ServiceCard)->(String,NSColor) {
+        switch card {
+        case .native(.openAI):return ("openai-white",.white)
+        case .native(.claude):return ("claude",.systemOrange)
+        case .native(.gemini):return ("gemini",.systemBlue)
+        case .provider(let id):
+            switch id {
+            case .kimi,.grok:return (id.rawValue,.white)
+            case .qwen,.glm:return (id.rawValue,.systemPurple)
+            case .minimax:return (id.rawValue,.systemPink)
+            default:return (id.rawValue,.systemBlue)
+            }
+        }
+    }
     // A circular trail rotates in a compressed plane. The logos sample that
     // same ellipse in screen space, so their orientation stays upright.
-    static func populate(_ root:CALayer,agents:[Agent],animate:Bool) {
+    static func populate(_ root:CALayer,cards:[ServiceCard],animate:Bool) {
         let centre=CGPoint(x:root.bounds.midX,y:41.8),tilt=0.048,period=9.6
         let field=CALayer()
         field.frame=CGRect(x:centre.x-152,y:0,width:304,height:79)
         field.contents=texture("Orbit")
         root.addSublayer(field)
+        guard !cards.isEmpty else {return}
+        let crowded=cards.count>6
         let plane=CALayer()
         plane.position=centre
         plane.transform=CATransform3DScale(CATransform3DMakeRotation(tilt,0,0,1),1,24.9/116,1)
-        root.addSublayer(plane)
+        if !crowded {root.addSublayer(plane)}
         let wheel=CALayer()
         plane.addSublayer(wheel)
         let turn=2*Double.pi
-        for (i,agent) in agents.enumerated() {
-            let angle=turn*(Double(i)/Double(agents.count)+0.69/period)+0.21
-            let tint:NSColor=agent == .claude ? .systemOrange:agent == .gemini ? .systemBlue:.white
-            let tail=CAShapeLayer()
-            let trail=CGMutablePath()
-            trail.addArc(center:.zero,radius:116,startAngle:-angle,endAngle:0.45-angle,clockwise:false)
-            tail.path=trail
-            tail.fillColor=nil
-            tail.strokeColor=tint.withAlphaComponent(0.52).cgColor
-            tail.lineWidth=1.6
-            tail.contentsScale=2
-            wheel.addSublayer(tail)
+        for (i,card) in cards.enumerated() {
+            let phase=Double(i)/Double(cards.count)+0.69/period+0.21/turn
+            let (name,tint)=art(card)
+            if !crowded {
+                let tail=CAShapeLayer()
+                let trail=CGMutablePath()
+                trail.addArc(center:.zero,radius:116,startAngle:-turn*phase,endAngle:0.45-turn*phase,clockwise:false)
+                tail.path=trail
+                tail.fillColor=nil
+                tail.strokeColor=tint.withAlphaComponent(0.52).cgColor
+                tail.lineWidth=1.6
+                tail.contentsScale=2
+                wheel.addSublayer(tail)
+            }
             let icon=CALayer()
-            icon.contents=texture(agent == .openAI ? "openai-white":agent.rawValue.lowercased())
-            let side:CGFloat=agent == .gemini ? 24:22.5
+            icon.name=card.key
+            icon.contents=texture(name)
+            let side:CGFloat=crowded ? (cards.count>9 ? 19:21):card == .native(.gemini) ? 24:22.5
             icon.bounds=CGRect(x:0,y:0,width:side,height:side)
             icon.shadowColor=tint.cgColor;icon.shadowOpacity=0.44;icon.shadowRadius=5;icon.shadowOffset = .zero
             root.addSublayer(icon)
             var positions=[NSValue](),scales=[Double](),opacity=[Double]()
             for n in 0...(animate ? 96:0) {
-                let t=angle+turn*Double(n)/96,z=sin(t),x=116*cos(t),y = -24.9*z
+                let fraction=phase+Double(n)/96
+                let t=crowded ? angle(at:fraction):turn*fraction
+                let z=sin(t),x=116*cos(t),y = -24.9*z
                 let pt=CGPoint(x:centre.x+x*cos(tilt)-y*sin(tilt),y:centre.y+x*sin(tilt)+y*cos(tilt))
                 positions.append(NSValue(point:pt))
                 scales.append(0.87+0.13*z)
@@ -213,7 +282,7 @@ private enum Orbit {
                 loop("opacity",opacity)
             }
         }
-        if animate && !agents.isEmpty {
+        if animate && !crowded {
             let spin=CABasicAnimation(keyPath:"transform.rotation.z")
             spin.fromValue=0;spin.toValue = -turn
             spin.duration=period;spin.repeatCount = .infinity

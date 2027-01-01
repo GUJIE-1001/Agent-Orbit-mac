@@ -24,15 +24,22 @@ if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
     /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png
 fi
 /bin/cp -X build/Orbit.png "$app/Resources/"
-for f in Assets/{openai-white,claude,gemini}.png; do
+for f in Assets/{openai-white,claude,gemini,grok,deepseek,kimi,minimax,qwen,doubao,glm,tencent,baidu}.png; do
     /usr/bin/sips -Z 96 "$f" --out "$app/Resources/$(basename "$f")" >/dev/null
 done
-/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 \
+/bin/cp -X Vendor/zstd/LICENSE "$app/Resources/zstd-LICENSE.txt"
+/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -Osize \
+    -module-cache-path "$cache" Tools/orbit-task.swift -o "$app/MacOS/orbit-task"
+/usr/bin/strip -x "$app/MacOS/orbit-task"
+/usr/bin/codesign --force --sign - --timestamp=none "$app/MacOS/orbit-task"
+/usr/bin/xcrun clang -target arm64-apple-macosx14.0 -Oz -fvisibility=hidden -c Sources/ZstdReader.c -o "$stage/ZstdReader.o"
+/usr/bin/xcrun swiftc -import-objc-header Sources/ZstdReader.h "$stage/ZstdReader.o" -swift-version 5 -target arm64-apple-macosx14.0 \
     -Osize -whole-module-optimization -Xlinker -dead_strip -module-cache-path "$cache" \
     Sources/*.swift -lsqlite3 -o "$app/MacOS/AgentOrbit"
 /usr/bin/strip -x "$app/MacOS/AgentOrbit"
 /usr/bin/codesign --force --sign - --timestamp=none "$bundle"
 /usr/bin/codesign --verify --strict "$bundle"
-/usr/bin/ditto -ck --norsrc --noextattr --keepParent "$bundle" "$stage/Agent-Orbit.zip"
-/bin/mv "$stage/Agent-Orbit.zip" build/Agent-Orbit.zip
-du -sh "$bundle" build/Agent-Orbit.zip
+/usr/bin/ditto -ck --zlibCompressionLevel 9 --norsrc --noextattr --keepParent "$bundle" "$stage/Agent-Orbit.zip"
+archive="${ORBIT_ARCHIVE:-build/Agent-Orbit.zip}"
+/bin/mv "$stage/Agent-Orbit.zip" "$archive"
+du -sh "$bundle" "$archive"

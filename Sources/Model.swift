@@ -107,7 +107,8 @@ struct WindowLimit: Equatable {
                   let value=n as? Int,(1...525600).contains(value) else {return nil}
             mins=value
         }
-        self.init(left:Int((100-used.doubleValue).rounded()),reset:date,minutes:mins)
+        let left=100-used.doubleValue
+        self.init(left:left>0 ? max(1,Int(left.rounded())):0,reset:date,minutes:mins)
     }
 }
 struct Quota: Equatable {
@@ -270,5 +271,18 @@ struct MemorySample {
         var level:Int32 = 0, len = MemoryLayout<Int32>.size
         _ = sysctlbyname("kern.memorystatus_vm_pressure_level",&level,&len,nil,0)
         return MemorySample(used:min(total,anon+wire+comp),total:total,wired:wire,compressed:comp,pressure:level)
+    }
+}
+
+// Sum measured input tokens before dividing. Requests without cache counters
+// never count as misses, and response tokens are not part of this denominator.
+struct CacheSample: Codable, Equatable {
+    var hit=0, miss=0
+    var rate:Double? { hit+miss == 0 ? nil : Double(hit)*100/Double(hit+miss) }
+    var percent:String { rate.map{String(format:"%.1f%%",$0)} ?? "—" }
+    static func + (a:Self,b:Self)->Self { Self(hit:a.hit+b.hit,miss:a.miss+b.miss) }
+    static func measured(_ hit:Int?,_ input:Int?) -> Self? {
+        guard let hit,let input,(1...1_000_000_000_000).contains(input),(0...input).contains(hit) else {return nil}
+        return Self(hit:hit,miss:input-hit)
     }
 }

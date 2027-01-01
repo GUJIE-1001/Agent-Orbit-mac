@@ -14,19 +14,22 @@ if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
     /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png
 fi
 /bin/cp -X build/Orbit.png "$app/Resources/"
-for f in Assets/{openai-white,claude,gemini}.png; do
+for f in Assets/{openai-white,claude,gemini,grok,deepseek,kimi,minimax,qwen,doubao,glm,tencent,baidu}.png; do
     /usr/bin/sips -Z 96 "$f" --out "$app/Resources/$(basename "$f")" >/dev/null
 done
 suite=PanelTests
 if [[ "${1:-}" == --profile ]]; then suite=Performance; fi
+optimization=-Osize
+if [[ "${ORBIT_DEV_VERIFY:-0}" == 1 ]]; then optimization=-Onone; fi
 # Compile the fixture next to the controller so its private hooks never ship.
 cat Sources/Controller.swift "Tests/$suite.swift" > "$stage/Controller.swift"
 files=()
 for f in Sources/*.swift; do
     if [[ "$f" != Sources/Controller.swift ]]; then files+=("$f"); fi
 done
-/usr/bin/xcrun swiftc -swift-version 5 -target arm64-apple-macosx14.0 -D VERIFY \
-    -Osize -whole-module-optimization -module-cache-path "$PWD/build/Modules" \
+/usr/bin/xcrun clang -target arm64-apple-macosx14.0 -Os -c Sources/ZstdReader.c -o "$stage/ZstdReader.o"
+/usr/bin/xcrun swiftc -import-objc-header Sources/ZstdReader.h "$stage/ZstdReader.o" -swift-version 5 -target arm64-apple-macosx14.0 -D VERIFY \
+    "$optimization" -whole-module-optimization -module-cache-path "$PWD/build/Modules" \
     "${files[@]}" "$stage/Controller.swift" -lsqlite3 -o "$app/MacOS/AgentOrbit"
 /usr/bin/codesign --force --sign - --timestamp=none "$bundle"
 "$app/MacOS/AgentOrbit" "$PWD/build/verification" "$@"

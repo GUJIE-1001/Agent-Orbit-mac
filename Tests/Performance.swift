@@ -51,6 +51,77 @@ extension Controller {
             DispatchQueue.main.asyncAfter(deadline:.now()+t,execute:block)
         }
         sample("launch")
+        if args.contains("--workspace") {
+            switchDisplay(.window)
+            guard let main=presentation.main else {fatalError("missing window")}
+            main.alphaValue=0
+            main.ignoresMouseEvents=true
+            main.orderFrontRegardless()
+            func paint() {
+                main.displayIfNeeded()
+                self.canvas.displayIfNeeded()
+            }
+            paint()
+            later(0.8){sample("overview")}
+            let pages:[Page]=[.tasks,.tokens,.desk]
+            for i in 0..<30 {
+                later(1+Double(i)*0.18) {
+                    self.show(pages[i%3])
+                    paint()
+                    if i<3 || i%6==5 {sample("switch "+String(i+1))}
+                }
+            }
+            later(7.5){sample("settled")}
+            later(8.0) {
+                self.show(.mini)
+                precondition(self.canvas.layer?.contents==nil)
+            }
+            later(9.5){sample("closed");exit(0)}
+            return
+        }
+        if args.contains("--edge") {
+            let cards=Agent.allCases.map(ServiceCard.native)+ProviderID.allCases.map(ServiceCard.provider)
+            window.alphaValue=0
+            switchDisplay(.edge)
+            presentation.previewApps(cards)
+            layout()
+            window.orderFrontRegardless()
+            func paint() {
+                self.canvas.updateLayer()
+                self.window.displayIfNeeded()
+            }
+            paint()
+            later(0.7) {sample("compact")}
+            later(5.7) {
+                sample("compact 5s")
+                self.presentation.toggleList()
+                self.presentation.selectEdge(cards[0])
+                paint()
+            }
+            later(6.6) {sample("12 clients with detail")}
+            later(11.6) {sample("detail 5s")}
+            for i in 0..<24 {
+                later(11.8+Double(i)*0.16) {
+                    self.presentation.selectEdge(cards[(i+1)%cards.count])
+                    paint()
+                }
+            }
+            later(15.8) {
+                sample("24 detail changes")
+                self.presentation.toggleList()
+                paint()
+            }
+            later(16.6) {
+                precondition(self.canvas.edgeCells.isEmpty && self.canvas.bounds.size==NSSize(width:58,height:108))
+                sample("back to compact")
+            }
+            later(21.6) {
+                sample("compact again 5s")
+                self.window.orderOut(nil)
+                exit(0)
+            }
+            return
+        }
         if args.contains("--orbit") {
             let notch=IdleNotch(camera:NSRect(x:center,y:490,width:221,height:38)){}
             notch.ignoresMouseEvents=true

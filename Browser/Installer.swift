@@ -42,7 +42,7 @@ func install(from src: URL, to support: URL) throws {
     let binary = root.appending(path:"GeminiLink")
     let manifest = hosts.appending(path:host+".json")
     let origins = ["chrome-extension://\(id)/"]
-    let files = ["manifest.json","meter.js","worker.js"] + [16,32,48,128].map { "icons/\($0).png" }
+    let files = ["manifest.json","meter.js","worker.js","plans.js","turns.js"] + [16,32,48,128].map { "icons/\($0).png" }
     for file in files where !fm.isReadableFile(atPath:source.appending(path:file).path) { throw InstallError.integrity }
 
     func exists(_ url: URL) throws -> Bool {
@@ -63,12 +63,14 @@ func install(from src: URL, to support: URL) throws {
     }
     let updating = try exists(bundle)
     guard try exists(binary) == updating, try exists(manifest) == updating else { throw InstallError.conflict }
+    var removeLegacyFiles=false
     if updating {
         let old = try json(bundle.appending(path:"manifest.json")), link = try json(manifest)
         guard old["key"] as? String == key, let oldVersion = old["version"] as? String,
               oldVersion.compare(version,options:.numeric) != .orderedDescending,
               link["name"] as? String == host, link["path"] as? String == binary.path,
               link["allowed_origins"] as? [String] == origins else { throw InstallError.conflict }
+        removeLegacyFiles=oldVersion.hasPrefix("1.4.") && oldVersion.compare("1.4.4",options:.numeric) == .orderedAscending
     }
     // Stage only managed files. A failed upgrade restores the original files in reverse order.
     let temp = root.appending(path:".install-"+UUID().uuidString)
@@ -99,6 +101,18 @@ func install(from src: URL, to support: URL) throws {
             guard rename(stage.path,dest.path) == 0 else { throw InstallError.conflict }
             done.append((dest,backup))
         }
+        // Only 1.4.0–1.4.3 shipped these files. Stage their removal with
+        // the same rollback as ordinary file replacements.
+        if removeLegacyFiles {
+            for name in ["deep.js","deep-frame.js","deep-page.js","deep-frame.html"] {
+                let dest=bundle.appending(path:name)
+                guard try exists(dest) else {continue}
+                let backup=temp.appending(path:name)
+                guard try dest.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile==true,
+                      rename(dest.path,backup.path)==0 else {throw InstallError.conflict}
+                done.append((dest,backup))
+            }
+        }
     } catch {
         for (dest,backup) in done.reversed() {
             if let backup { _ = rename(backup.path,dest.path) } else { try? fm.removeItem(at:dest) }
@@ -127,7 +141,7 @@ func prompt(_ title: String, _ detail: String, _ buttons: [String]) -> Bool {
     buttons.forEach { alert.addButton(withTitle:$0) }
     return alert.runModal() == .alertFirstButtonReturn
 }
-if prompt("Agent Orbit · Gemini", "为当前用户安装 Chrome 扩展文件和本机通信程序。已有版本将原位更新，扩展权限保持不变。", ["安装或更新","取消"]) {
+if prompt("Agent Orbit · Gemini", "为当前用户安装 Chrome 扩展文件和本机通信程序。已有版本将原位更新。此版本移除 DeepSeek 开放平台访问权限，保留 Gemini、订阅页额度和网页任务提醒。", ["安装或更新","取消"]) {
     do {
         try install(from:Bundle.main.resourceURL!,to:fm.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0])
         if prompt("文件已就位", "打开 chrome://extensions/。\n\n首次安装请开启开发者模式，点「加载已解压的扩展程序」，按 ⌘⇧G 粘贴下方目录并选择。\n\n\(folder)\n\n已有扩展只需点卡片上的「重新加载」。", ["复制目录","完成"]) {

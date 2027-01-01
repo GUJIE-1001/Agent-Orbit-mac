@@ -5,7 +5,11 @@ import {extract,discover,identify,readMeter,currentPlan,googleTag} from '../Brow
 const manifest=JSON.parse(readFileSync('Browser/GeminiBridge/manifest.json','utf8'));
 const id=createHash('sha256').update(Buffer.from(manifest.key,'base64')).digest('hex').slice(0,32).replace(/./g,c=>String.fromCharCode(97+parseInt(c,16)));
 assert.equal(id,readFileSync('Browser/Native/extension-id.txt','utf8').trim());
-assert.deepEqual(manifest.permissions,['nativeMessaging','alarms']);
+assert.deepEqual(manifest.permissions,['nativeMessaging','alarms','activeTab','scripting']);
+assert.deepEqual(manifest.host_permissions,['https://gemini.google.com/*','https://www.gstatic.com/bg3/boq-bard-web/*']);
+assert.equal(manifest.optional_host_permissions,undefined);
+assert.ok(!manifest.content_security_policy.extension_pages.includes('platform.deepseek.com'));
+assert.equal(manifest.content_scripts,undefined);
 console.log('PASS stable extension identity and minimal permissions');
 const active=JSON.stringify({oPEP7c:"TEST@example.invalid",support:"other@example.invalid"});
 const tag=await googleTag(active);

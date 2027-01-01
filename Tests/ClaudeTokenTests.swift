@@ -101,4 +101,11 @@ func checkClaudeTokens(_ check:(Bool,String)->Void) throws {
     let calls=codeLog.calls
     check(calls.map(\.amount)==[14,10,1] && calls.first?.start==calls[1].start && calls[2].start != calls[0].start,
           "Code groups tools by real user turns, rejects invalid data and replaces streaming updates")
+    send("assistant",8,["id":"5","usage":["input_tokens":100,"output_tokens":1]])
+    send("assistant",9,["id":"5","usage":["input_tokens":10,"cache_read_input_tokens":80,"cache_creation_input_tokens":10]])
+    send("assistant",10,["id":"5","usage":["input_tokens":100,"output_tokens":9]])
+    let merged=codeLog.calls.last
+    check(merged?.amount==109 && merged?.split==NativeSplit(input:100,output:9) &&
+          merged?.cache==CacheSample(hit:80,miss:20) && merged?.observedStart==true,
+          "Claude streaming input, output and detailed cache snapshots use compatible units")
 }

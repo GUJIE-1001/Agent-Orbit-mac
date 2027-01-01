@@ -127,7 +127,36 @@ struct ClaudeLedger:Codable {
 // One record per assistant message, grouped by the preceding human input.
 // Tool responses and partial updates do not start a new task.
 struct ClaudeCall:Codable {
-    let id:String,start:Date,at:Date,amount:Int
+    let id:String,start:Date
+    var at:Date
+    var prompt:Int?,output:Int?,read:Int?,write:Int?
+    var deep=false,observedStart=false
+    private var input:Int {(prompt ?? 0)+(read ?? 0)+(write ?? 0)}
+    var amount:Int {input+(output ?? 0)}
+    var cache:CacheSample? {prompt==nil ? nil:CacheSample.measured(read,input)}
+    var deepOutput:Int? {deep && prompt != nil ? output:nil}
+    var split:NativeSplit? {
+        guard prompt != nil,let output else {return nil}
+        return NativeSplit(input:input,output:output)
+    }
+
+    // Streaming snapshots can supply output later than the cache breakdown.
+    // A bare prompt count and a split uncached count have different units.
+    mutating func merge(_ next:Self) {
+        let detailed=read != nil || write != nil
+        let nextDetailed=next.read != nil || next.write != nil
+        func maximum(_ lhs:Int?,_ rhs:Int?)->Int? {
+            guard let lhs,let rhs else {return lhs ?? rhs}
+            return max(lhs,rhs)
+        }
+        if detailed==nextDetailed {prompt=maximum(prompt,next.prompt)}
+        else if nextDetailed,let value=next.prompt {prompt=value}
+        output=maximum(output,next.output)
+        read=maximum(read,next.read)
+        write=maximum(write,next.write)
+        at=max(at,next.at)
+        deep=deep || next.deep
+    }
 }
 struct ClaudeLog {
     private(set) var start:Date?
@@ -151,15 +180,30 @@ struct ClaudeLog {
         }
         guard item["type"] as? String=="assistant",let id=message["id"] as? String,
               !id.isEmpty,id.utf8.count<=200,let usage=message["usage"] as? JSON else {return}
-        var total=0
-        for key in ["input_tokens","output_tokens","cache_read_input_tokens","cache_creation_input_tokens"] {
-            guard let raw=usage[key],!(raw is NSNull) else {continue}
+        var invalid=false
+        func field(_ source:JSON,_ key:String)->Int? {
+            guard let raw=source[key],!(raw is NSNull) else {return nil}
             guard let num=raw as? NSNumber,CFGetTypeID(num) != CFBooleanGetTypeID(),
-                  let n=num as? Int,(0...1_000_000_000).contains(n) else {return}
-            total+=n
+                  let n=num as? Int,(0...1_000_000_000).contains(n) else {invalid=true;return nil}
+            return n
         }
-        guard total>0 else {return}
         let old=messages[id]
-        messages[id]=ClaudeCall(id:id,start:old?.start ?? min(start ?? time,time),at:time,amount:total)
+        var next=ClaudeCall(id:id,start:old?.start ?? min(start ?? time,time),at:time)
+        next.observedStart=start.map{$0<=time} ?? false
+        next.prompt=field(usage,"input_tokens")
+        next.output=field(usage,"output_tokens")
+        next.read=field(usage,"cache_read_input_tokens")
+        next.write=field(usage,"cache_creation_input_tokens")
+        if next.write==nil,let writes=usage["cache_creation"] as? JSON {
+            let short=field(writes,"ephemeral_5m_input_tokens"),long=field(writes,"ephemeral_1h_input_tokens")
+            if short != nil || long != nil {next.write=(short ?? 0)+(long ?? 0)}
+        }
+        guard !invalid,next.amount>0 else {return}
+        // A Claude Code client can use the DeepSeek Messages endpoint. Only
+        // attribute explicit model names, never infer a provider from a key.
+        let model=(message["model"] as? String)?.lowercased()
+        next.deep=model?.hasPrefix("deepseek-")==true
+        if var old {old.merge(next);messages[id]=old}
+        else {messages[id]=next}
     }
 }

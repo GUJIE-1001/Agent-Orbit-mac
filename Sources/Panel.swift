@@ -1,8 +1,8 @@
 import AppKit
 
 enum Page {
-    case mini,desk,tasks,tokens,preferences,banner
-    var dashboard:Bool {self == .desk || self == .tasks || self == .tokens}
+    case mini,desk,tasks,tokens,preferences,banner,providers
+    var dashboard:Bool {self == .desk || self == .tasks || self == .tokens || self == .providers}
     var expanded:Bool {dashboard || self == .preferences}
     var shoulder:CGFloat {self == .mini ? 10 : self == .banner || self == .preferences ? 15:20}
     var corner:CGFloat {self == .mini ? 14 : self == .banner || self == .preferences ? 25:36}
@@ -30,6 +30,10 @@ enum Notice {
     case finished(ResultEvent)
     case low(Agent,WindowLimit)
     case over(Int)
+    case providerLow(ProviderID,ProviderWindow)
+    case providerTask(ProviderTask)
+    var task:ProviderTask? {if case .providerTask(let item)=self {return item};return nil}
+    var urgent:Bool {attention != nil || task?.state.waiting == true}
 }
 
 final class TopPanel:NSPanel {
@@ -60,9 +64,12 @@ final class TopPanel:NSPanel {
         canvas.layerContentsRedrawPolicy = .onSetNeedsDisplay
         holder.addSubview(canvas)
     }
+    func attach(_ canvas:IslandView) {
+        if canvas.superview !== holder {holder.addSubview(canvas)}
+    }
 
     private func glass(_ canvas:IslandView,_ page:Page) {
-        guard page != .mini && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else {
+        guard page != .mini && canvas.controller.presentation.mode == .notch && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else {
             effect?.maskImage=nil;effect?.removeFromSuperview();effect=nil
             return
         }
@@ -109,9 +116,11 @@ final class TopPanel:NSPanel {
     }
 
     func display(_ canvas:IslandView,page:Page,at desired:NSRect,testing:Bool,fromOrbit:NSRect?=nil,hideAfter:Bool=false) {
+        attach(canvas)
+        hasShadow=canvas.controller.presentation.mode != .notch
         serial+=1
         let revision=serial,oldSize=fromOrbit?.size ?? frame.size,old=fromOrbit == nil ? current:.mini
-        let animated = !testing && ((isVisible && !closing) || fromOrbit != nil) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animated = !testing && canvas.controller.presentation.mode == .notch && ((isVisible && !closing) || fromOrbit != nil) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         if !testing {ignoresMouseEvents=hideAfter}
         closing=false
         holder.layer?.mask=nil
@@ -119,11 +128,12 @@ final class TopPanel:NSPanel {
         let growing=old == .mini && page != .mini
         let shrinking=old != nil && old != .mini && page == .mini
         func applyFrame() {
-            if shrinking || (page == .mini && oldSize != desired.size) {canvas.releaseSurface()}
+            if shrinking || (page == .mini && !canvas.edgeMini && oldSize != desired.size) {canvas.releaseSurface()}
             setFrame(desired,display:false)
             holder.frame=NSRect(origin:.zero,size:desired.size)
             canvas.frame=holder.bounds
             glass(canvas,page)
+            if canvas.alertOnly {canvas.glass.install(in:canvas)}
             canvas.needsDisplay=true
             if !testing {orderFrontRegardless()}
         }

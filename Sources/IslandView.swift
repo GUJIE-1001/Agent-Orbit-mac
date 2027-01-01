@@ -1,47 +1,217 @@
 import AppKit
 
+// Render the large desktop into Core Animation's backing store directly.
+// A second full-size Retina bitmap would cost nearly 9 MiB per frame.
+private final class WorkspaceLayer:CALayer {
+    weak var owner:IslandView?
+    override func draw(in cg:CGContext) {
+        guard let owner else {return}
+        cg.saveGState()
+        // The flipped hosting view already supplies top-down coordinates.
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current=NSGraphicsContext(cgContext:cg,flipped:true)
+        owner.paintPage()
+        NSGraphicsContext.restoreGraphicsState()
+        cg.restoreGState()
+    }
+}
+
 final class IslandView:NSView {
+    private var desktop:WorkspaceLayer?
     unowned let controller:Controller
     private var targets=[(NSRect,()->Void)]()
-    private var icons=[String:NSImage]()
+    var icons=[String:NSImage]()
     private var drawnPage:Page?
+    private var drawnSize=NSSize.zero
+    lazy var strip=ServiceStrip(self)
+    let glass=OrbitGlass()
+    var deskChoice:ServiceCard?
+    var listOffset=0
+    var pickerOffset=0
+    var wheelTravel:CGFloat=0
+    var wheelTime=0.0
+    var workspace:Bool {controller.presentation.mode != .notch && (page == .desk || page == .tasks || page == .tokens)}
+    var wide:Bool {workspace && controller.presentation.mode == .window}
+    private var addTracking:NSTrackingArea?
+    private var edgeTracking:NSTrackingArea?
+    var edgeCells=[(NSRect,ServiceCard)]()
+    let alertOnly:Bool
+    let companionRail:Bool
+    var rankingOpen=false
+    lazy var rankings=RankingStore()
+    func hideRankings() {
+        if rankingOpen {rankingOpen=false;rankings.pause()}
+    }
+    private var orbitLayer:CALayer?
+    private var orbitBox:NSRect?
+    func runningOrbit(_ box:NSRect) {
+        orbitBox=box
+        tap(box.insetBy(dx:-10,dy:-4)){[unowned self] in controller.openWorkspace()}
+    }
+    private func syncOrbit() {
+        guard let box=orbitBox,let parent=layer else {
+            orbitLayer?.removeFromSuperlayer();orbitLayer=nil;return
+        }
+        let item=orbitLayer ?? CALayer()
+        item.frame=convertToLayer(box)
+        if item.superlayer !== parent {
+            item.contentsScale=parent.contentsScale
+            item.contents=image(in:box){self.orbitMark(box)}
+            parent.addSublayer(item)
+            orbitLayer=item
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                let spin=CABasicAnimation(keyPath:"transform.rotation.z")
+                spin.fromValue=0;spin.toValue=2*Double.pi;spin.duration=3.6;spin.repeatCount = .infinity
+                item.add(spin,forKey:"orbit")
+            }
+        }
+    }
+    var edgeMini:Bool {page == .mini && controller.presentation.mode == .edge}
+    private func trackEdge() {
+        let enabled=edgeMini
+        if enabled,edgeTracking==nil {
+            let area=NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited,.mouseMoved],owner:self,userInfo:nil)
+            edgeTracking=area;addTrackingArea(area)
+        } else if !enabled,let area=edgeTracking {removeTrackingArea(area);edgeTracking=nil}
+    }
+    private var addTimer:Timer?
+    private var tip:CALayer?
+    var addBox:NSRect {
+        if workspace {return wide ? r(16,h-92,144,34):r(w-111,11,30,30)}
+        return r(w-143,0,31,top)
+    }
+    var addTitle:String {tr("管理服务","Manage services")}
+    private func trackAddButton() {
+        let enabled=page.dashboard && page != .providers
+        if let old=addTracking,(!enabled || old.rect != addBox) {
+            removeTrackingArea(old);addTracking=nil;hideTip()
+        }
+        if enabled,addTracking==nil {
+            let item=NSTrackingArea(rect:addBox,options:[.activeAlways,.mouseEnteredAndExited],owner:self,userInfo:nil)
+            addTracking=item
+            addTrackingArea(item)
+        }
+    }
+    override func mouseEntered(with event:NSEvent) {
+        if let area=edgeTracking,event.trackingArea===area {
+            let p=controller.presentation
+            let before=p.hovering
+            p.hover(true)
+            if p.hovering && !before {animateEdgeHover()}
+            return
+        }
+        guard event.trackingArea === addTracking,addTracking != nil else {return}
+        beginTip()
+    }
+    private func animateEdgeHover() {
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let lift=CABasicAnimation(keyPath:"transform.scale")
+            lift.fromValue=0.93;lift.toValue=1;lift.duration=0.16
+            lift.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            layer?.add(lift,forKey:"edgeLift")
+        }
+    }
+    override func mouseMoved(with event:NSEvent) {
+        let p=controller.presentation
+        guard edgeMini,p.expanded else {return}
+        let at=convert(event.locationInWindow,from:nil)
+        p.previewEdge(edgeCells.first{$0.0.contains(at)}?.1)
+    }
+    func beginTip() {
+        hideTip()
+        addTimer=Timer.scheduledTimer(withTimeInterval:0.32,repeats:false){[weak self] _ in self?.showTip()}
+    }
+    override func mouseExited(with event:NSEvent) {
+        if let area=edgeTracking,event.trackingArea===area {controller.presentation.cancelPreview();controller.presentation.hover(false)}
+        hideTip()
+    }
+    var tipVisible:Bool {tip != nil}
+    func showTip() {
+        guard addTracking != nil,page.dashboard,page != .providers else {return}
+        let width:CGFloat=Language.english ? 117:72
+        let box=r(addBox.midX-width/2,wide ? addBox.minY-25:addBox.maxY-2,width,21)
+        tip=patch(tip,box) { [unowned self] in
+            fill(box.insetBy(dx:0.5,dy:0.5),rgb(0x282B31),8,rule)
+            label(addTitle,box,11.5,.medium,text,.center)
+        }
+        tip?.zPosition=5
+    }
+    private func hideTip() {
+        addTimer?.invalidate();addTimer=nil
+        tip?.removeFromSuperlayer();tip=nil
+    }
     private var columns=[NSScrollView]()
     private var probe:ChartProbe?
     var w:CGFloat {bounds.width}
     var h:CGFloat {bounds.height}
-    var top:CGFloat {controller.top}
+    var top:CGFloat {alertOnly ? 12:controller.top}
     var wing:CGFloat {(w-controller.cutout)/2}
     let text=NSColor.white
-    let sub=rgb(0xDCE2ED,0.82)
-    let muted=rgb(0xD2DAE7,0.68)
+    let sub=rgb(0xE9EFFB,0.94)
+    let muted=rgb(0xDBE6F7,0.84)
     let rule=rgb(0xFFFFFF,0.14)
     let wash=rgb(0xFFFFFF,0.07)
     let mint=rgb(0x70E6DC)
     let gold=rgb(0xFFCA7D)
-    var page:Page {controller.page}
+    var page:Page {alertOnly ? .banner:companionRail ? .mini:controller.page}
     var snapshot:Snapshot {controller.data}
     override var isFlipped:Bool {true}
     override var acceptsFirstResponder:Bool {true}
     override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
-    init(_ c:Controller) {
-        controller=c
+    init(_ c:Controller,alert:Bool=false,rail:Bool=false) {
+        companionRail=rail
+        controller=c;alertOnly=alert
         super.init(frame:.zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
     }
     required init?(coder:NSCoder){fatalError()}
-    override func accessibilityPerformPress()->Bool {controller.toggle();return true}
-    override func mouseDown(with event:NSEvent) {click(convert(event.locationInWindow,from:nil))}
+    override func accessibilityPerformPress()->Bool {
+        if alertOnly {controller.dismissBanner()}
+        else if edgeMini {controller.presentation.toggleList()}
+        else {controller.toggle()}
+        return true
+    }
+    override func mouseDown(with event:NSEvent) {
+        hideTip()
+        let p=convert(event.locationInWindow,from:nil)
+        if edgeMini && !controller.presentation.expanded && !edgeArrow.contains(p) {
+            controller.presentation.beginDrag();return
+        }
+        if workspace || !strip.press(p) {click(p)}
+    }
+    override func mouseDragged(with event:NSEvent) {
+        if edgeMini {controller.presentation.drag();return}
+        if workspace {return}
+        strip.drag(convert(event.locationInWindow,from:nil))
+    }
+    override func mouseUp(with event:NSEvent) {
+        if edgeMini {controller.presentation.endDrag();return}
+        if workspace {return}
+        strip.release(convert(event.locationInWindow,from:nil))
+    }
+    override func scrollWheel(with event:NSEvent) {
+        if rankingOpen && wide && page == .desk && convert(event.locationInWindow,from:nil).x>180 {rankingScroll(event);return}
+        if workspace {workspaceScroll(event);return}
+        if !strip.scroll(at:convert(event.locationInWindow,from:nil),dx:event.scrollingDeltaX,dy:event.scrollingDeltaY,
+                         precise:event.hasPreciseScrollingDeltas,phase:event.phase,momentum:!event.momentumPhase.isEmpty,now:event.timestamp) {
+            super.scrollWheel(with:event)
+        }
+    }
     func click(_ p:CGPoint) {
         if (window as? TopPanel)?.closing==true {return}
-        if drawnPage != page || targets.isEmpty || needsDisplay {updateLayer()}
+        if drawnPage != page || drawnSize != bounds.size || targets.isEmpty || needsDisplay {updateLayer()}
+        if !workspace && strip.hit(p) {return}
         for (r,action) in targets.reversed() where r.contains(p) {action();return}
     }
     override func rightMouseDown(with event:NSEvent) {controller.show(.preferences)}
     override func resetCursorRects() {
+        if !workspace {strip.cursors()}
         for (rect,_) in targets {addCursorRect(rect,cursor:.pointingHand)}
     }
-    func tap(_ r:NSRect,_ f:@escaping ()->Void){targets.append((r,f))}
+    func tap(_ r:NSRect,_ f:@escaping ()->Void) {
+        if strip.painting {strip.add(r,f)} else {targets.append((r,f))}
+    }
     func fill(_ rect:NSRect,_ color:NSColor,_ rad:CGFloat=0,_ edge:NSColor?=nil) {
         let p=NSBezierPath(roundedRect:rect,xRadius:rad,yRadius:rad)
         color.setFill();p.fill()
@@ -50,11 +220,19 @@ final class IslandView:NSView {
     func grad(_ rect:NSRect,_ a:NSColor,_ b:NSColor,_ radius:CGFloat) {
         NSGradient(starting:a,ending:b)?.draw(in:NSBezierPath(roundedRect:rect,xRadius:radius,yRadius:radius),angle:90)
     }
+    private static let styles:[NSTextAlignment:NSParagraphStyle]={
+        var result=[NSTextAlignment:NSParagraphStyle]()
+        for alignment in [NSTextAlignment.left,.center,.right] {
+            let style=NSMutableParagraphStyle()
+            style.alignment=alignment
+            style.lineBreakMode = .byTruncatingTail
+            result[alignment]=style.copy() as? NSParagraphStyle
+        }
+        return result
+    }()
     @discardableResult func label(_ value:String,_ rect:NSRect,_ size:CGFloat,_ weight:NSFont.Weight = .regular,_ color:NSColor?=nil,_ align:NSTextAlignment = .left,_ digits:Bool=false) -> CGFloat {
         let font=digits ? NSFont.monospacedDigitSystemFont(ofSize:size,weight:weight):NSFont.systemFont(ofSize:size,weight:weight)
-        let p=NSMutableParagraphStyle()
-        p.alignment=align
-        p.lineBreakMode = .byTruncatingTail
+        let p=Self.styles[align] ?? NSParagraphStyle.default
         let attrs:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:color ?? text,.paragraphStyle:p]
         let measure=(value as NSString).size(withAttributes:attrs)
         let box=r(rect.minX,(rect.midY-measure.height/2).rounded(.down),rect.width,ceil(measure.height)+2)
@@ -117,8 +295,8 @@ final class IslandView:NSView {
 
     private var memoryLayer:CALayer?
     private var totalsLayer:CALayer?
-    private var memoryBox:NSRect {r(w-wing+10,0,wing-132,top)}
-    private var totalsBox:NSRect {r(44,top+192,w-88,109)}
+    private var memoryBox:NSRect {r(w-wing+6,0,wing-(page == .providers ? 126:154),top)}
+    private var totalsBox:NSRect {r(44,top+238,w-88,64)}
     func patch(_ current:CALayer?,_ box:NSRect,in host:NSView?=nil,_ paint:()->Void)->CALayer? {
         let view=host ?? self
         guard let parent=view.layer else {return nil}
@@ -132,14 +310,36 @@ final class IslandView:NSView {
         CATransaction.commit()
         return item
     }
+    var railRateBox:NSRect?
+    func updateRate(rendered:Bool=false) {
+        if edgeMini {
+            guard controller.presentation.expanded,let box=railRateBox,drawnPage==page,drawnSize==bounds.size else {
+                memoryLayer?.removeFromSuperlayer()
+                memoryLayer=nil
+                if !rendered {needsDisplay=true}
+                return
+            }
+            if !rendered && controller.presentation.selection != nil {needsDisplay=true;return}
+            memoryLayer=patch(memoryLayer,box){self.paintRailRate(box)}
+            return
+        }
+        guard page.dashboard,drawnPage==page else {return}
+        if workspace {
+            memoryLayer=patch(memoryLayer,speedRect){self.speedBadge()}
+        } else if controller.presentation.mode == .notch {updateMemory()}
+    }
     func updateMemory() {
-        guard page.dashboard,drawnPage==page,(window as? TopPanel)?.closing != true else {return}
+        guard !workspace,controller.presentation.mode == .notch,page.dashboard,drawnPage==page,(window as? TopPanel)?.closing != true else {return}
         memoryLayer=patch(memoryLayer,memoryBox,drawMemory)
     }
     func updateTokens() {
         guard drawnPage==page,(window as? TopPanel)?.closing != true else {return}
         switch page {
-        case .desk:totalsLayer=patch(totalsLayer,totalsBox,drawTotals)
+        case .desk:
+            if workspace {needsDisplay=true;return}
+            let day=controller.usage(.today)
+            strip.draw{self.drawCards(day)}
+            totalsLayer=patch(totalsLayer,totalsBox){self.drawTotals(day)}
         case .tasks:
             for column in columns {
                 (column.documentView as? TaskDocument)?.refresh()
@@ -149,6 +349,8 @@ final class IslandView:NSView {
         }
     }
     private func clearPatches() {
+        strip.reset()
+        hideTip()
         memoryLayer?.removeFromSuperlayer();memoryLayer=nil
         totalsLayer?.removeFromSuperlayer();totalsLayer=nil
     }
@@ -160,25 +362,42 @@ final class IslandView:NSView {
             CATransaction.setDisableActions(true)
             if drawnPage != page {clearPatches()}
             layer.contentsScale=window?.backingScaleFactor ?? 2
-            layer.contents=render()
-            if page.dashboard {updateMemory()}
-            if page == .desk {updateTokens()}
+            orbitBox=nil
+            railRateBox=nil
+            render(into:layer)
+            syncOrbit()
+            if page.dashboard || edgeMini {updateRate(rendered:true)}
+            if page == .desk && !workspace {updateTokens()}
+            trackAddButton()
+            trackEdge()
             syncProbe()
             CATransaction.commit()
             window?.invalidateCursorRects(for:self)
         }
     }
+    private func releaseDesktop() {
+        desktop?.contents=nil
+        desktop?.removeFromSuperlayer()
+        desktop=nil
+    }
     func releaseSurface() {
+        taskDetail?.removeFromSuperview()
+        orbitBox=nil;syncOrbit()
+        glass.remove()
         clearPatches()
+        if let area=edgeTracking {removeTrackingArea(area);edgeTracking=nil}
+        if let old=addTracking {removeTrackingArea(old);addTracking=nil}
         columns.forEach{$0.removeFromSuperview()};columns.removeAll()
         probe?.removeFromSuperview();probe=nil
-        targets.removeAll();drawnPage=nil
+        targets.removeAll();edgeCells.removeAll();drawnPage=nil
         chart=nil;window?.acceptsMouseMovedEvents=false
         layer?.removeAnimation(forKey:"tab")
+        releaseDesktop()
         layer?.contents=nil
     }
     func prepareLists() {
         if page != .tasks {
+            taskDetail?.removeFromSuperview()
             columns.forEach{$0.removeFromSuperview()};columns.removeAll()
         } else {
             for i in 0...1 {
@@ -204,47 +423,95 @@ final class IslandView:NSView {
                 }
                 let scroll=columns[i]
                 scroll.frame=box
-                let rows=i==1 ? controller.recent.count:controller.jobs.count
+                let rows=i==1 ? controller.recentCount:controller.runningCount
                 scroll.documentView?.setFrameSize(NSSize(width:scroll.contentSize.width,height:max(box.height,CGFloat(rows)*rowHeight)))
                 (scroll.documentView as? TaskDocument)?.refresh()
             }
         }
     }
     private func syncProbe() {
-        window?.acceptsMouseMovedEvents = chart != nil && page == .tokens
+        window?.acceptsMouseMovedEvents = (chart != nil && page == .tokens) || (edgeMini && controller.presentation.expanded)
         if let chart=chart,page == .tokens {
             let item=probe ?? ChartProbe(self)
             if probe==nil {addSubview(item);probe=item}
-            item.frame=chart.box.insetBy(dx:-10,dy:-12)
-            item.reset()
+            item.sync(chart)
         } else {probe?.removeFromSuperview();probe=nil}
     }
     func updateClocks() {
         (columns.first?.documentView as? TaskDocument)?.refresh()
     }
     var chart:Plot?
-    private func render()->CGImage? {
+    #if VERIFY
+    var chartStyle=UsageStyle.line
+    #else
+    var chartStyle=UsageStyle(rawValue:defaults.integer(forKey:"orbit.chart.style")) ?? .line
+    #endif
+    private func render(into layer:CALayer) {
         targets.removeAll(keepingCapacity:true)
+        edgeCells.removeAll(keepingCapacity:true)
         drawnPage=page
+        drawnSize=bounds.size
         chart=nil
-        return image(in:bounds) {
-            guard let cg=NSGraphicsContext.current?.cgContext else {return}
-            cg.saveGState()
-            self.background(cg)
-            switch self.page {
-            case .mini:self.mini()
-            case .desk:self.header();self.overview()
-            case .tasks:self.header();self.tasks()
-            case .tokens:self.header();self.tokens()
-            case .preferences:self.settings()
-            case .banner:self.banner()
+        if wide {
+            let item=desktop ?? WorkspaceLayer()
+            if desktop==nil {
+                layer.contents=nil
+                item.owner=self
+                // Keep the uniform tint out of the Retina drawing pass.
+                // All workspace content is inset from the rounded corners.
+                item.contentsFormat = .RGBA8Uint
+                item.cornerRadius=glassRadius
+                item.borderWidth=0.65
+                item.borderColor=rgb(0xFFFFFF,0.24).cgColor
+                item.zPosition = -1
+                layer.insertSublayer(item,at:0)
+                desktop=item
             }
-            cg.restoreGState()
+            item.backgroundColor=glassInk.cgColor
+            item.contentsScale=layer.contentsScale
+            item.frame=layer.bounds
+            item.setNeedsDisplay()
+            // Painting also constructs hit targets for this exact frame.
+            item.displayIfNeeded()
+        } else {
+            releaseDesktop()
+            layer.contents=image(in:bounds,paintPage)
         }
     }
+    fileprivate func paintPage() {
+        guard let cg=NSGraphicsContext.current?.cgContext else {return}
+        cg.saveGState()
+        if !wide {background(cg)}
+        if workspace {
+            drawWorkspace()
+            cg.restoreGState()
+            return
+        }
+        switch page {
+        case .mini:if edgeMini {edgeDock()} else {mini()}
+        case .desk:header();overview()
+        case .tasks:header();tasks()
+        case .tokens:header();tokens()
+        case .providers:header();connectionPanel()
+        case .preferences:settings()
+        case .banner:banner()
+        }
+        cg.restoreGState()
+    }
+    func contour(_ size:NSSize)->CGPath {
+        if controller.presentation.mode == .notch {return page.outline(size)}
+        let radius=glassRadius
+        return CGPath(roundedRect:NSRect(origin:.zero,size:size),cornerWidth:radius,cornerHeight:radius,transform:nil)
+    }
     private func background(_ cg:CGContext) {
-        let path=page.outline(bounds.size)
+        if edgeMini {return}
+        let path=contour(bounds.size)
         cg.addPath(path);cg.clip()
+        if controller.presentation.mode != .notch {
+            cg.setFillColor(glassInk.cgColor);cg.fill(bounds)
+            cg.addPath(path);cg.setLineWidth(1.3);cg.setStrokeColor(rgb(0xFFFFFF,0.24).cgColor);cg.strokePath()
+            return
+        }
         if page == .mini {fill(bounds,.black);return}
         let solid=NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
         let color: (Int,CGFloat)->NSColor={hex,alpha in rgb(hex,solid ? 1:alpha)}
@@ -266,8 +533,9 @@ final class IslandView:NSView {
         cg.restoreGState()
     }
     private func mini() {
+        if let id=controller.providerFocus,controller.pendingRequest == nil {miniProvider(id);return}
         let a=controller.focus,q=snapshot.quota(a)
-        let limit=q?.limits(a).first ?? q?.first
+        let limit=q?.limits(a).first
         let jobs=controller.jobs
         let others=Agent.allCases.filter{item in item != a && jobs.contains{$0.agent==item}}
         let x=page.shoulder+12+CGFloat(others.count)*5
@@ -283,14 +551,19 @@ final class IslandView:NSView {
         let right=r(w-wing+4,0,wing-page.shoulder-10,top)
         if let limit {
             label("\(limit.left)%",left,left.width<40 ? 11.5:13.5,.semibold,limit.left<=10 ? gold:text,.center)
-            label(shortRemaining(limit.reset),right,12.5,.medium,text,.center,true)
+
         } else {
             let over=a == .gemini && (snapshot.geminiCount ?? 0)>0 && -(snapshot.geminiSample ?? .distantPast).timeIntervalSinceNow<86400
             label(over ? tr("超限","Limit"):"—",left,12,.semibold,over ? gold:sub,.center)
-            if controller.jobs.isEmpty {label(tr("概览","Overview"),right,11.5,.medium,sub,.center)}
-            else {wave(right.midX-16,cy);label("\(controller.jobs.count)",r(right.midX+2,0,20,top),13,.semibold,mint,.center)}
         }
         tap(bounds){[unowned self] in controller.show(.desk)}
+        if let speed=controller.liveText(.native(a)) {
+            rateLabel(speed,right,11)
+        } else if let reset=limit?.reset {
+            label(shortRemaining(reset),right,12.5,.medium,text,.center,true)
+        } else if jobs.contains(where:{$0.agent==a}) && controller.pendingRequest==nil {
+            runningOrbit(r(right.midX-11,cy-11,22,22))
+        } else {label(tr("概览","Overview"),right,11.5,.medium,sub,.center)}
         if let item=controller.pendingRequest {
             fill(right,.black)
             if item.agent==a {
@@ -309,9 +582,10 @@ final class IslandView:NSView {
         }
     }
     private func header() {
+        if controller.presentation.mode != .notch {connectionsHeader();return}
         let pad:CGFloat=43
-        let width=min(231,wing-pad-9)
-        let bar=r(pad,(top-30)/2,width,30)
+        let width=min(224,wing-pad-19)
+        let bar=r(pad+12,(top-30)/2,width,30)
         fill(bar,rgb(0x151518),12)
         let tabs:[(Page,String,String)]=[(.desk,"house",tr("概览","Home")),(.tasks,"text.bubble",tr("任务","Tasks")),(.tokens,"chart.xyaxis.line", "Token")]
         for (i,item) in tabs.enumerated() {
@@ -322,23 +596,41 @@ final class IslandView:NSView {
             let center=title.isEmpty ? seg.midX:seg.midX-(Language.english || i==2 ? 19:16)
             symbol(item.1,r(center-9,seg.minY,18,26),active ? text:sub,12.5)
             label(title,r(center+12,seg.minY,seg.maxX-center-14,26),12,.medium,active ? text:sub)
-            if i==1 && !controller.jobs.isEmpty {fill(r(seg.maxX-8,seg.minY+4,4,4),mint,2)}
-            tap(seg){[unowned self] in controller.show(item.0)}
+            if i==1 && controller.runningCount>0 {fill(r(seg.maxX-8,seg.minY+4,4,4),mint,2)}
+            tap(seg){[unowned self] in
+                if item.0 == .desk {controller.services.openHome()}
+                controller.show(item.0)
+            }
         }
+        orbitShortcut(r(26,(top-22)/2,22,22))
         let gear=r(w-pad-67,0,33,top)
         let close=r(w-pad-31,0,34,top)
+        if page != .providers {
+            symbol("plus",addBox,sub,15,.medium)
+            tap(addBox){[unowned self] in controller.providerSettings()}
+        }
         symbol("gearshape",gear,sub,14)
-        symbol("chevron.up",close,sub,13)
+        symbol(controller.presentation.mode == .notch ? "chevron.up":"xmark",close,sub,13)
         tap(gear){[unowned self] in controller.show(.preferences)}
         tap(close){[unowned self] in controller.show(.mini)}
         tap(memoryBox){[unowned self] in controller.toggleMemory()}
     }
     private func drawMemory() {
+        if let speed=controller.liveText(),!controller.detail {
+            rateLabel(speed,memoryBox,11.5)
+            return
+        }
         guard let m=controller.memory else {return}
         let box=memoryBox
         let tint=m.pressure == 4 ? rgb(0xFF908C):m.pressure == 2 ? gold:sub
         let info=controller.detail ? m.details:m.value
-        let n=label(info,box,controller.detail ? 10.5:12,.medium,sub,.right,true)
+        var size:CGFloat=controller.detail ? 10.5:12
+        if controller.detail {
+            let font=NSFont.monospacedDigitSystemFont(ofSize:size,weight:.medium)
+            let natural=(info as NSString).size(withAttributes:[.font:font]).width
+            size=min(size,size*(box.width-2)/max(natural,1))
+        }
+        let n=label(info,box,max(8,size),.medium,sub,.right,true)
         if n+23<box.width {symbol("memorychip",r(box.maxX-n-25,0,19,top),tint,12.5)}
     }
     func stamp(_ date:Date?)->String {
@@ -399,21 +691,32 @@ final class IslandView:NSView {
             if limit.left>0 {fill(r(x,y+56,width*CGFloat(limit.left)/100,3),limit.left<=10 ? gold:mint,1.5)}
         }
     }
-    private func overview() {
-        let span=(w-56)/3
-        for (i,a) in Agent.allCases.enumerated() {
-            let start=28+CGFloat(i)*span
-            let x=start+21,width=span-42,y=top+18
+    private func drawCards(_ day:TokenSeries) {
+        let cards=controller.services.cards
+        if cards.isEmpty {
+            symbol("square.grid.2x2",r(48,top+80,w-96,30),muted,20)
+            label(tr("点上方 ＋ 连接服务","Click + above to connect a service"),r(48,top+119,w-96,23),13,.medium,sub,.center)
+            tap(strip.box){[unowned self] in controller.providerSettings()}
+            return
+        }
+        let span=strip.span
+        for (i,item) in cards.enumerated() {
+            let start=28+CGFloat(i)*span,x=start+21,width=span-42,y=top+18
+            if i>0 {fill(r(start.rounded(),y+3,0.75,195),rule)}
+            if case .provider(let id)=item {
+                providerCard(id,x,y,width,day)
+                continue
+            }
+            guard case .native(let a)=item else {continue}
             let isGravity=a == .gemini && controller.showingGravity
             let q=controller.overviewQuota(a)
-            if i>0 {fill(r(start.rounded(),y+3,0.75,195),rule)}
             tap(r(x-6,y-2,width+12,54)){[unowned self] in controller.open(a)}
             clientTitle(a,x,y,width)
             let reload=r(x+width-24,y-1,28,28)
             let busy=(a == .openAI && controller.loading) || (a == .gemini && (isGravity ? controller.gravityBusy:controller.sync.querying))
             symbol(busy ? "ellipsis":"arrow.clockwise",reload,muted,12)
             let date=isGravity ? q?.date:snapshot.timestamp(a)
-            label(tr("更新于 ","Updated ")+stamp(date),r(x,y+29,width,18),11.5,.medium,muted)
+            label(controller.contextText(.native(a)) ?? (tr("更新于 ","Updated ")+stamp(date)),r(x,y+29,width,18),11.5,.medium,muted)
             tap(reload){[unowned self] in controller.refresh(a)}
             let limits=q?.limits(a) ?? []
             if limits.isEmpty {
@@ -430,7 +733,12 @@ final class IslandView:NSView {
             label(tr("今日 Token","Tokens today"),r(x,y+179,width-93,22),12,.medium,sub)
             tap(r(x-5,y+54,width+10,112)){[unowned self] in controller.open(a)}
             tap(r(x-5,y+173,width+10,36)){[unowned self] in controller.selectAgent(a);controller.selectSpan(.today);controller.show(.tokens)}
+
+            let amount=isGravity ? controller.book.gravityToday(day):day.count(a)
+            label(controller.tokensBusy ? "…":million(amount),r(x+width-104,y+178,104,24),15,.semibold,amount==nil ? muted:text,.right,true)
         }
+    }
+    private func overview() {
         let y=top+235
         fill(r(48,y,w-96,0.75),rule)
         let footer=r(48,y+6,w-96,55)
@@ -438,25 +746,23 @@ final class IslandView:NSView {
         symbol("chevron.right",r(w-64,y+13,14,42),sub,11)
         tap(footer){[unowned self] in controller.selectAgent(nil);controller.show(.tokens)}
     }
-    private func drawTotals() {
-        let day=controller.book.series(.today),span=(w-56)/3
-        for (i,a) in Agent.allCases.enumerated() {
-            let x=49+CGFloat(i)*span,width=span-42,y=top+18
-            let amount=a == .gemini && controller.showingGravity ? controller.book.gravityToday(day):day.count(a)
-            label(controller.tokensBusy ? "…":million(amount),r(x+width-104,y+178,104,24),15,.semibold,amount==nil ? muted:text,.right,true)
-        }
+    private func drawTotals(_ day:TokenSeries) {
         let y=top+235
-        let n=label(day.totals.count<Agent.allCases.count ? tr("今日已记录","Recorded today"):tr("今日合计","Today"),r(49,y+12,112,44),13,.medium,sub)
+        let n=label(day.totals.count+day.providers.count<controller.services.cards.count ? tr("今日已记录","Recorded today"):tr("今日合计","Today"),r(49,y+12,112,44),13,.medium,sub)
         let m=label(controller.tokensBusy ? "…":exact(day.count(nil)),r(61+n,y+10,216,47),25,.medium,text,.left,true)
         label("tokens",r(68+n+m,y+16,60,39),12,.medium,sub)
-        let series=controller.book.series(.week)
+        let series=controller.usage(.week)
         if series.count(nil) != nil {spark(Array(series.values.prefix(series.shown)),in:r(w-355,y+22,156,25),color:mint)}
     }
     private func settings() {
         let x:CGFloat=37
-        let back=r(x-6,0,85,top)
-        symbol("chevron.left",r(x-4,0,17,top),text,11)
-        label(tr("设置","Settings"),r(x+17,0,67,top),13,.semibold)
+        if controller.presentation.mode != .window {
+            orbitShortcut(r(controller.cutout<12 ? w/2-12:x+89,(top-24)/2,24,24))
+        }
+        let leading=controller.presentation.mode == .window ? x+61:x
+        let back=r(leading-6,0,85,top)
+        symbol("chevron.left",r(leading-4,0,17,top),text,11)
+        label(tr("设置","Settings"),r(leading+17,0,67,top),13,.semibold)
         tap(back){[unowned self] in controller.closeSettings()}
         let close=r(w-x-59,0,62,top)
         label(tr("完成","Done"),close,13,.medium,sub,.right)
@@ -472,7 +778,38 @@ final class IslandView:NSView {
             tap(b){[unowned self] in controller.chooseLanguage(i==1)}
         }
         fill(r(x,y+53,w-x*2,0.7),rule)
-        let quit=r(x,y+63,w-x*2,34)
+        label(tr("显示方式","Display mode"),r(x,y+62,w-2*x,19),12,.medium,sub)
+        let segment=(w-x*2-18)/4
+        for (i,mode) in DisplayMode.allCases.enumerated() {
+            let b=r(x+CGFloat(i)*(segment+6),y+88,segment,53)
+            let selected=mode==controller.preferredDisplay
+            let ink=selected ? mint:sub
+            fill(b,selected ? mint.withAlphaComponent(0.13):wash,11,selected ? mint.withAlphaComponent(0.5):rule)
+            symbol(mode.symbol,r(b.midX-12,b.minY+4,24,24),ink,15)
+            label(mode.title,r(b.minX+2,b.minY+28,b.width-4,19),12,.medium,ink,.center)
+            tap(b){[unowned self] in controller.switchDisplay(mode)}
+        }
+        let connections=r(x,y+150,w-x*2,34)
+        symbol("square.grid.2x2",r(x,connections.minY,18,34),mint,13)
+        label(tr("服务与用量","Connections"),r(x+27,connections.minY,190,34),13.5,.medium)
+        symbol("chevron.right",r(connections.maxX-16,connections.minY,16,34),sub,11)
+        tap(connections){[unowned self] in controller.providerSettings()}
+        let custom=controller.presentation.mode == .menu
+        if custom {
+            label(tr("菜单栏显示","Menu bar"),r(x,y+187,w-2*x,19),12,.medium,sub)
+            let order=controller.presentation.indicators
+            let detail=order.count>1 ? order.map{$0.title}.joined(separator:"  ›  "):tr("按点击顺序，最多三项","Pick up to three in order")
+            label(detail,r(x+112,y+187,w-2*x-112,19),11,.medium,sub,.right)
+            let choices=OrbitPresentation.Indicator.allCases,step=(w-2*x)/CGFloat(choices.count)
+            for (i,choice) in choices.enumerated() {
+                let b=r(x+step*CGFloat(i),y+212,step-2,28)
+                let active=order.contains(choice)
+                fill(b,active ? mint.withAlphaComponent(0.16):wash,8,rule)
+                label(choice.title,b,11,.medium,active ? mint:text,.center)
+                tap(b){[unowned self] in controller.presentation.setIndicator(choice)}
+            }
+        }
+        let quit=r(x,y+(custom ? 250:188),w-x*2,34)
         symbol("power",r(x,quit.minY,18,34),sub,13)
         label(tr("退出插件","Quit Agent Orbit"),r(x+27,quit.minY,190,34),13.5,.medium)
         tap(quit){NSApp.terminate(nil)}
@@ -506,6 +843,27 @@ final class IslandView:NSView {
             label(tr(shortRemaining(quota.reset)+" 后重置","Resets in "+shortRemaining(quota.reset))+"  ·  "+stamp(quota.reset),r(78,y+18,w-112,19),12,.medium,sub)
             fill(r(37,y+48,w-74,3),rule,1.5)
             if quota.left>0 {fill(r(37,y+48,(w-74)*CGFloat(quota.left)/100,3),gold,1.5)}
+        case .providerTask(let task):
+            providerLogo(task.provider,36,y+6,30)
+            let ink=task.state == .done ? mint:gold
+            let detail=task.start.map{elapsed(task.at.timeIntervalSince($0))} ?? hm(task.at)
+            label(task.name+"  ·  "+detail,r(79,y-1,w-118,19),12,.medium,ink)
+            label(task.status,r(79,y+17,w-217,29),15,.semibold)
+            if task.state.waiting {
+                let target=r(w-103,y+7,70,30)
+                fill(target,gold.withAlphaComponent(0.13),15)
+                label(tr("查看","View"),r(target.minX+5,target.minY,42,30),13,.semibold,gold,.center)
+                symbol("arrow.up.right",r(target.maxX-25,target.minY,16,30),gold,11,.semibold)
+            } else {
+                let value=task.tokens.map{exact($0)+" tokens"} ?? hm(task.at)
+                label(value,r(w-180,y+16,144,30),13,.medium,sub,.right,true)
+            }
+            tap(bounds){[unowned self] in controller.openTask(task)}
+        case .providerLow(let id,let limit):
+            providerLogo(id,36,y+7,28)
+            label(id.name+" · "+limit.label+tr("剩余 "," left ")+limit.remaining,r(78,y,w-114,22),15,.semibold,gold)
+            label(limit.reset.map{tr(shortRemaining($0)+" 后重置","Resets in "+shortRemaining($0))} ?? "—",r(78,y+22,w-114,20),12,.medium,sub)
+            tap(bounds){[unowned self] in controller.providerSettings(id)}
         case .over(let n):
             logo(.gemini,36,y+6,30)
             label(tr("Gemini 有 \(n) 个模式已达限额","Gemini · Limit reached in \(n) modes"),r(79,y,w-117,40),15,.medium,gold)

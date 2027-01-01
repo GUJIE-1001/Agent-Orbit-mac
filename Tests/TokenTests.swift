@@ -10,6 +10,7 @@ struct TokenTests {
         try checkClaudeTokens(check)
         let root=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("build/.tokens-"+UUID().uuidString)
         defer {try? fm.removeItem(at:root)}
+        try checkOutputRate(root.appendingPathComponent("live"),check:check)
         let cache=root.appendingPathComponent("test.plist")
         let file=root.appendingPathComponent(".codex/sessions/2026/12/rollout-one.jsonl")
         let g=root.appendingPathComponent(".gemini/tmp/demo/chats/session-a.json")
@@ -22,6 +23,7 @@ struct TokenTests {
         let iso=ISO8601DateFormatter()
         iso.formatOptions.insert(.withFractionalSeconds)
         let t=iso.string(from:midnight), earlier=iso.string(from:midnight.addingTimeInterval(-2))
+        try checkNativeDetails(root.appendingPathComponent("formats"),at:midnight,stamp:t,check:check)
         func count(_ time:String,_ n:Int,_ last:Int)->String {
             #"{"timestamp":"\#(time)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":\#(n)},"last_token_usage":{"total_tokens":\#(last)}}}}"#+"\n"
         }
@@ -89,6 +91,7 @@ struct TokenTests {
         check(filtered.count(nil)==150 && filtered.values.reduce(0,+)==2,"short agent history keeps the full sidebar total")
         check(series(.week).values==[0,0,0,0,0,10,8] && series(.month).count(.openAI)==48 && series(.year).count(.openAI)==48,
               "calendar labels survive DST and rolling range boundaries")
+        try checkHeatmap(zoned,ref,profile,check)
         check(series(.today).count(nil)==9 && profile.turns["T"]==7,"today and per-task counts stay local")
         profile.account=AccountTokens(["summary":["lifetimeTokens":172],"dailyUsageBuckets":daily],calendar:zoned)
         check(series(.all).count(.openAI)==172 && profile.account?.partial==true,"lifetime authoritative with partial chart")
@@ -243,6 +246,16 @@ struct TokenTests {
         check(parallel.record(reading(1),finished:batch) &&
               parallel.totals().turns.values.reduce(0,+)==2_580_000,
               "seven simultaneous replies share one point without rounding drift")
+        let external = #"{"type":"assistant","timestamp":"\#(t)","message":{"id":"deep-request","model":"deepseek-chat","usage":{"input_tokens":10,"output_tokens":20,"cache_read_input_tokens":90,"cache_creation_input_tokens":0}}}"#
+        let via=cl.deletingLastPathComponent().appendingPathComponent("via.jsonl")
+        try Data((external+"\n"+external+"\n").utf8).write(to:via)
+        let routed=TokenIndex(root:root,cache:nil).read()
+        let unsplit=routed.series(.today,now:now)
+        let separated=routed.series(.today,now:now,providers:[.deepseek:routed.deepHours],deepAPI:true)
+        check(routed.deepCalls.count==1 && routed.deepCalls.first?.id==ProviderEvent.deepID("deep-request")
+              && unsplit.count(nil)==separated.count(nil) && unsplit.cache==separated.cache
+              && separated.providers[.deepseek]?.cache.rate==90 && separated.providers[.deepseek]?.tokens==120,
+              "Claude Code DeepSeek calls switch source without changing totals or cache measurements")
         if CommandLine.arguments.contains("--local") {
             let helper=URL(fileURLWithPath:fm.currentDirectoryPath+"/Sources/Archive.cjs")
             let local=TokenIndex(cache:cache,helper:helper)
@@ -261,4 +274,248 @@ struct TokenTests {
             check(warm.series(.all).count(nil) ?? 0 >= book.series(.all).count(nil) ?? 0,"live warm load")
         }
     }
+    private static func checkNativeDetails(_ root:URL,at:Date,stamp:String,check:(Bool,String)->Void) throws {
+        func write(_ file:String,_ rows:[JSON])throws {
+            let url=root.appendingPathComponent(file)
+            try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            var bytes=Data()
+            for row in rows {
+                bytes+=try JSONSerialization.data(withJSONObject:row,options:.sortedKeys)
+                bytes.append(10)
+            }
+            try bytes.write(to:url)
+        }
+        func codex(_ total:JSON?,_ last:JSON?,_ seconds:Double)->JSON {
+            var info=JSON()
+            info["total_token_usage"]=total;info["last_token_usage"]=last
+            return ["type":"event_msg","timestamp":at.addingTimeInterval(seconds).timeIntervalSince1970,
+                    "payload":["type":"token_count","info":info]]
+        }
+        func usage(_ input:Int,_ output:Int,_ hit:Int)->JSON {
+            ["input_tokens":input,"output_tokens":output,"cache_read_input_tokens":hit,"reasoning_output_tokens":2]
+        }
+        let last=codex(nil,usage(30,10,20),2)
+        let roll=[codex(usage(100,20,60),nil,0),codex(usage(150,30,90),nil,1),last,last,
+                  codex(usage(180,40,110),usage(30,10,20),3),codex(["total_tokens":true],nil,4)]
+        for path in ["sessions/rollout-abc.jsonl","archived_sessions/rollout-abc.jsonl","sessions/rollout-abc.jsonl.zst"] {
+            try write(".codex/"+path,roll)
+        }
+        let code:JSON=["type":"assistant","timestamp":stamp,"message":["id":"known","usage":
+                        ["input_tokens":12,"cache_read_input_tokens":80,"cache_creation":["ephemeral_5m_input_tokens":6,"ephemeral_1h_input_tokens":2],"output_tokens":5]]]
+        try write(".claude/transcripts/first.jsonl",[code])
+        let desktop="Library/Application Support/Claude/"
+        let duplicate:JSON=["type":"assistant","timestamp":stamp,"message":["id":"copy","usage":["input_tokens":2,"output_tokens":3]]]
+        try write(desktop+"local-agent-mode-sessions/a/b/.claude/projects/p/retained.jsonl",[code,duplicate])
+        try write(desktop+"claude-code-sessions/user/.claude/transcripts/chat.jsonl",[duplicate])
+        try write(desktop+"claude-code-sessions/user/workspace/.claude/projects/p/foreign.jsonl",
+                  [["type":"assistant","timestamp":stamp,"message":["id":"excluded","usage":["output_tokens":20]]]])
+        let direct:JSON=["type":"gemini","timestamp":stamp,"id":"d","tokens":
+                         ["promptTokenCount":50,"cachedContentTokenCount":20,"candidatesTokenCount":7,"thoughtsTokenCount":3,"totalTokenCount":60]]
+        let old:JSON=["type":"gemini","timestamp":stamp,"id":"o","tokens":
+                      ["input":20,"cached":30,"output":6,"tool":4,"total":60]]
+        let stats:JSON=["type":"result","created_at":stamp,"result":["stats":["models":[
+                        "a":["tokens":["prompt":100,"cached":40,"candidates":8,"thoughts":2]],
+                        "b":["input":10,"cached":20,"output":5]]]]]
+        let path=".gemini/tmp/demo/chats/session-"
+        try write(path+"a.jsonl",[direct,direct,old,stats])
+        let uuid=UUID().uuidString
+        try write(path+uuid+".jsonl",[stats,stats])
+        try write(".gemini/tmp/demo/chats/"+uuid+".jsonl",[stats,stats])
+        try write(path+"c.json",[["timestamp":stamp,"usageMetadata":["totalTokenCount":true]]])
+        let index=TokenIndex(root:root,cache:nil)
+        var book=index.read()
+        let codexSeries=book.series(.today,agent:.openAI,now:at)
+        check(codexSeries.count(.openAI)==220 && codexSeries.nativeInput==180 && codexSeries.nativeOutput==40 &&
+              codexSeries.cache==CacheSample(hit:110,miss:70) && !book.incomplete,
+              "Codex totals, deltas, last-only events, cache aliases and archived mirrors count once")
+        let claude=book.series(.today,agent:.claude,now:at)
+        check(claude.count(.claude)==110 && claude.nativeInput==102 && claude.nativeOutput==8 &&
+              claude.cache==CacheSample(hit:80,miss:20) && book.codeHistory.allSatisfy{$0.job.uncertain},
+              "Claude Desktop retained lanes deduplicate Code messages and ignore workspace copies")
+        let gemini=book.series(.today,agent:.gemini,now:at)
+        check(gemini.count(.gemini)==265 && gemini.nativeInput==234 && gemini.nativeOutput==31 &&
+              gemini.cache==CacheSample(hit:110,miss:124),
+              "Gemini cache-inclusive and net input, tools, thoughts, model stats and repeated summaries")
+        let day=Calendar.current.dateComponents([.year,.month,.day],from:at)
+        let date=String(format:"%04d-%02d-%02d",day.year!,day.month!,day.day!)
+        book.account=AccountTokens(["dailyUsageBuckets":[["startDate":date,"tokens":1000]]])
+        let account=book.series(.week,agent:.openAI,now:at)
+        check(account.count(.openAI)==1000 && account.localCodexCache && account.cache==codexSeries.cache &&
+              account.nativeInput==nil && account.nativeOutput==nil,
+              "Codex account totals only annotate matched dates with measured local cache")
+        book.chat.hours[Int(at.timeIntervalSince1970)]=7
+        let withChat=book.series(.today,agent:.gemini,now:at)
+        check(withChat.count(.gemini)==272 && withChat.nativeInput==nil && withChat.nativeOutput==nil,
+              "incomplete breakdowns are not presented as whole totals")
+    }
+}
+private func checkHeatmap(_ zone:Calendar,_ now:Date,_ profile:TokenBook,_ check:(Bool,String)->Void) throws {
+    let chart=profile.series(.year,agent:.openAI,now:now,calendar:zone,daily:true)
+    check(chart.dates.count==365 && chart.unit == .day && chart.values.reduce(0,+)==48 &&
+          chart.values.suffix(2)==[10,8] && chart.reported.filter{$0}.count==3,
+          "annual heat cells follow account days without adding local counts")
+    let day=zone.startOfDay(for:now)
+    let prior=zone.date(byAdding:.day,value:-1,to:day)!
+    let previousHour=Int(day.timeIntervalSince1970)-3600
+    let changes=TokenBook(hours:[.claude:[previousHour:80,previousHour+3600:5,Int(prior.timeIntervalSince1970):20]])
+    let spring=changes.series(.year,now:now,calendar:zone,daily:true)
+    check(spring.dates.suffix(2)==[prior,day] && day.timeIntervalSince(prior)==23*3600 &&
+          spring.values.suffix(2)==[100,5],"spring forward midnight and hourly readings map to local calendar days")
+    let fall=zone.date(from:DateComponents(year:2024,month:11,day:3))!
+    let end=zone.date(byAdding:.day,value:1,to:fall)!
+    let start=zone.date(byAdding:.year,value:-1,to:end)!
+    let first=Int(start.timeIntervalSince1970),last=Int(fall.timeIntervalSince1970)
+    let events=TokenBook(hours:[.claude:[first-3600:321,first:0,last+3600:2,last+7200:3,last+86400:1,last+90000:132]])
+    let leap=events.series(.year,now:fall,calendar:zone,daily:true)
+    check(leap.dates.count==366 && leap.dates.first==start && leap.values.last==6 &&
+          leap.reported.first==true && leap.reported[1]==false && leap.count(nil)==6 &&
+          leap.dates.allSatisfy{zone.startOfDay(for:$0)==$0},
+          "leap year, repeated autumn hour, measured zero and unreported day remain distinct")
+    let provider:ProviderHistory=[.deepseek:[last:ProviderBucket(tokens:120,dailyTokens:120)]]
+    let filtered=events.series(.year,now:fall,calendar:zone,providers:provider,selected:.deepseek,daily:true)
+    check(filtered.values.last==120 && filtered.values.reduce(0,+)==120 && filtered.count(nil)==126 &&
+          filtered.reported.filter{$0}.count==1 && filtered.dailyOnly==0,"provider heat uses daily statements once without changing other service totals")
+    let month=events.series(.year,now:fall,calendar:zone)
+    check(month.unit == .month && month.values.reduce(0,+)==6 && month.reported.isEmpty &&
+          profile.series(.all,now:now,calendar:zone,daily:true).unit == .month,
+          "other annual charts and multi-year overviews stay compact")
+}
+
+private func checkOutputRate(_ home:URL,check:(Bool,String)->Void) throws {
+    typealias Mark=OutputWindow.Mark
+    let now=Date(),start=now.addingTimeInterval(-8)
+    func date(_ seconds:Double)->Date {now.addingTimeInterval(seconds)}
+    func stamp(_ seconds:Double)->Double {date(seconds).timeIntervalSince1970}
+    func write(_ path:String,_ records:[JSON]) throws -> String {
+        let file=home.appendingPathComponent(path)
+        try fm.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+        var payload=Data()
+        for row in records {
+            payload.append(try JSONSerialization.data(withJSONObject:row))
+            payload.append(10)
+        }
+        try payload.write(to:file,options:.atomic)
+        return file.path
+    }
+    func codex(_ t:Double,_ n:Int?,last:Int?=nil)->JSON {
+        var info=JSON()
+        if let n {info["total_token_usage"]=["input_tokens":n*4,"output_tokens":n,"cached_input_tokens":n]}
+        if let last {info["last_token_usage"]=["input_tokens":400,"output_tokens":last,"reasoning_output_tokens":last/2]}
+        return ["timestamp":stamp(t),"type":"event_msg","payload":["type":"token_count","info":info]]
+    }
+    let stream=OutputTail(home:home,agents:Set(Agent.allCases),deep:true,since:start)
+    var window=OutputWindow(since:start)
+    let lane=".codex/sessions/rollout-one.jsonl"
+    let path=try write(lane,[codex(-9,10000,last:500)])
+    window.update(stream.read([path],now:now),now:now)
+    check(window.rate()==nil,"live output does not replay the first historical counter")
+    let records=[codex(-7,10020,last:20),codex(-6,10020,last:20),codex(-5,10070),
+                 codex(-4,30,last:30),codex(-3,10070,last:50)]
+    _=try write(lane,records)
+    window.update(stream.read([path,path],now:now),now:now)
+    check(window.rate(.native(.openAI))==7 && window.rate()==7,
+          "Codex live deltas exclude inputs, cached reads, repeated counters and counter resets")
+    _=try write(lane,records)
+    let extra=try write(".codex/sessions/rollout-two.jsonl",[codex(-5,5000),codex(-3,5020,last:20)])
+    let mirrored=try write(".codex/archived_sessions/rollout-two.jsonl",[codex(-3,5020,last:20)])
+    let last=try write(".codex/sessions/rollout-three.jsonl",[codex(-3,nil,last:10),codex(-2,6000,last:10)])
+    window.update(stream.read([path,mirrored,extra,last],now:now),now:now)
+    check(window.rate()==10,"concurrent Codex lanes skip rewrites, archived mirrors and last-only catch-up")
+    let out=try FileHandle(forWritingTo:URL(fileURLWithPath:path))
+    try out.seekToEnd()
+    try out.write(contentsOf:JSONSerialization.data(withJSONObject:codex(-1,10100,last:30)))
+    check(stream.read([path],now:now).isEmpty,"incomplete output records wait for a newline")
+    try out.write(contentsOf:Data([10]));try out.close()
+    window.update(stream.read([path],now:now),now:now)
+    check(window.rate()==13,"a complete appended output record is counted once")
+
+    let counter=try write(".codex/sessions/rollout-total.jsonl",[["timestamp":stamp(-1),"type":"event_msg",
+        "payload":["type":"token_count","info":["last_token_usage":["total_tokens":600],"model_context_window":2048]]]])
+    let marks=stream.read([counter],now:now)
+    check(marks.count==1 && marks.first?.count==0 && marks.first?.total==600 && marks.first?.capacity==2048 &&
+          stream.read([counter],now:now).isEmpty,"Codex total-only records feed burn and context exactly once without inventing output")
+    func claude(_ t:Double,_ id:String,_ model:String,_ output:Int)->JSON {
+        ["type":"assistant","timestamp":stamp(t),"message":["id":id,"model":model,
+            "usage":["input_tokens":5000,"cache_read_input_tokens":800,"output_tokens":output]]]
+    }
+    let logs=[claude(-9,"m","claude-test",150),claude(-4,"m","claude-test",170),
+              claude(-2,"m","claude-test",180),claude(-1,"x","other-model",1000),
+              claude(-1,"d","deepseek-test",60)]
+    let cl=try write(".claude/projects/demo/session.jsonl",logs)
+    let mirror=try write(".claude/transcripts/session.jsonl",logs)
+    window.update(stream.read([cl,mirror],now:now),now:now)
+    check(window.rate(.native(.claude))==3 && window.rate(.provider(.deepseek))==6 && window.rate()==22,
+          "Claude streamed deltas use explicit model identity and do not replay pre-connection or mirrored output")
+    window.update([Mark(source:.provider(.deepseek),id:ProviderEvent.deepID("d"),at:date(-0.2),count:60),
+                   Mark(source:.harness,id:"s1",at:date(-0.5),count:40)],now:now)
+    check(window.rate()==22,"DeepSeek relay and Claude response IDs deduplicate, shared Harness coverage is conservative")
+
+    let msg:JSON=["timestamp":stamp(-2),"type":"gemini","id":"m","tokens":["input":70,"output":16,"thoughts":4]]
+    let foreign=msg.merging(["model":"claude-test","id":"other"]){_,new in new}
+    let chat=try write(".gemini/tmp/demo/chats/session-xyz.json",[["messages":[msg,msg,foreign]]])
+    let ag=".gemini/antigravity/brain/"+UUID().uuidString+"/.system_generated/logs/"
+    let step:JSON=["step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","model":"gemini-test",
+                   "created_at":stamp(-2),"input_tokens":20,"cache_read_tokens":400,"output_tokens":10]
+    let gravity=try write(ag+"transcript.jsonl",[step])
+    let full=try write(ag+"transcript_full.jsonl",[step])
+    let stats=try write(".gemini/tmp/demo/chats/session-other.jsonl",[["timestamp":stamp(-1),"stats":["output":999]]])
+    window.update(stream.read([chat,gravity,full,stats],now:now),now:now)
+    check(window.rate(.native(.gemini))==3 && window.rate()==25,
+          "Gemini and Antigravity count distinct measured outputs, excluding terminal summaries and mirrored steps")
+    var fresh=OutputWindow(since:now)
+    fresh.update(stream.read([chat],now:now),now:now)
+    check(fresh.rate()==nil,"reopening a live view never imports previously recorded output")
+    window.update([],now:date(8.5))
+    check(window.rate(.native(.claude))==nil && window.rate(.native(.openAI))==3 && window.rate(.native(.gemini))==nil,
+          "rate expires per sample and per client independently")
+    window.update([],now:date(10))
+    check(window.rate()==nil && window.deadline==nil,"no frozen last rate and no scheduled updates while idle")
+
+    let monitor=OutputMonitor(home:home)
+    monitor.watch([.openAI])
+    let active=try FileHandle(forWritingTo:URL(fileURLWithPath:path))
+    try active.seekToEnd()
+    let logged=Date()
+    let row=codex(logged.timeIntervalSince(now),20000,last:120)
+    try active.write(contentsOf:JSONSerialization.data(withJSONObject:row)+Data([10]))
+    monitor.modified([path])
+    monitor.modified([path])
+    let deadline=logged.addingTimeInterval(2)
+    while monitor.rate()==nil && Date()<deadline {
+        RunLoop.main.run(until:Date().addingTimeInterval(0.02))
+    }
+    check(monitor.rate(.openAI)==12,"a coalesced open rollout write is visible before close and counted once")
+    try active.close()
+    monitor.watch([],providers:[.kimi,.minimax,.deepseek])
+    let time=Date().addingTimeInterval(0.005)
+    Thread.sleep(forTimeInterval:0.01)
+    let task=ProviderTurn(provider:.kimi,id:"k",start:nil,at:time,state:.done,tokens:3012,
+                          outputs:[.init(id:"u",at:time,count:12)])
+    monitor.sample(task);monitor.sample(task)
+    monitor.sample(.init(provider:.minimax,id:"mm",start:nil,at:time,state:.done,tokens:200))
+    monitor.request(.init(id:"api",date:time,total:130,output:30))
+    check(monitor.rate(provider:.kimi)==1.2 && monitor.rate(provider:.minimax)==nil && monitor.rate()==4.2,
+          "provider samples never substitute a task total for measured output")
+    monitor.watch([],providers:[.glm])
+    monitor.sample(task)
+    check(monitor.rate()==nil,"disabled and switched providers cannot leave stale output")
+    monitor.stop()
+    let burn=OutputWindow.Source.native(.openAI)
+    var usage=OutputWindow(since:start,interval:60)
+    usage.update([Mark(source:burn,id:"x",at:now,count:500),Mark(source:burn,id:"x",at:now,count:500)],now:now)
+    usage.update([Mark(source:burn,id:"x",at:date(8),count:600)],now:date(8))
+    check(usage.rate(burn)==10,"minute burn consumes each total increment once")
+    usage.update([],now:date(60))
+    check(usage.totals[burn]==100,"minute burn expires old increments independently")
+    usage.update([],now:date(68))
+    check(usage.rate()==nil && usage.deadline==nil,"minute burn stops while idle")
+    monitor.watch([],providers:[.grok])
+    Thread.sleep(forTimeInterval:0.005)
+    let instant=Date()
+    let event=ProviderTurn(provider:.grok,id:"turn",start:instant,at:instant,state:.running,tokens:4500,
+                           contextUsed:2048,contextLimit:8192)
+    monitor.sample(event);monitor.sample(event)
+    check(monitor.rate()==nil && monitor.perMinute(.provider(.grok))==4500,"total-only provider gets tok/min, never output")
+    check(monitor.context(.provider(.grok))?.free==6144,"context capacity is independent of subscription and burn")
+    monitor.stop()
 }

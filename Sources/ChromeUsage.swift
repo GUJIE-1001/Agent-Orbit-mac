@@ -19,7 +19,7 @@ struct UsageSocket {
         return lstat(path,&info)==0 && (info.st_mode & S_IFMT) == S_IFSOCK &&
             info.st_uid==getuid() && (info.st_mode & 0o077)==0
     }
-    private func transact(_ byte:UInt8,_ id:UInt32) throws -> JSON {
+    func transact(_ byte:UInt8,_ id:UInt32,reveal:UUID?=nil) throws -> JSON {
         guard present else {throw BridgeError.offline}
         var name=sockaddr_un()
         let bytes=path.utf8CString
@@ -46,8 +46,10 @@ struct UsageSocket {
         var packet=Data([byte])
         var nonce=id.littleEndian
         withUnsafeBytes(of:&nonce){packet.append(contentsOf:$0)}
+        if let reveal,byte==82 {packet.append(contentsOf:reveal.uuidString.lowercased().utf8)}
         let written=packet.withUnsafeBytes{Darwin.write(fd,$0.baseAddress,packet.count)}
-        guard written==5 else {throw BridgeError.offline}
+        guard written==packet.count else {throw BridgeError.offline}
+        let limit=1024
         var data=Data(),buffer=[UInt8](repeating:0,count:1024)
         repeat {
             let count=Darwin.read(fd,&buffer,1024)
@@ -55,9 +57,14 @@ struct UsageSocket {
             if count<0 && errno==EINTR {continue}
             guard count>0 else {throw BridgeError.timeout}
             data.append(contentsOf:buffer.prefix(count))
-        } while data.count<=1024
-        guard !data.isEmpty,data.count<=1024,let obj=dict(data) else {throw BridgeError.format}
+        } while data.count<=limit
+        guard !data.isEmpty,data.count<=limit,let obj=dict(data) else {throw BridgeError.format}
         return obj
+    }
+    func reveal(_ key:UUID)->Bool {
+        let id=UInt32.random(in:1...UInt32.max)
+        guard let value=try? transact(82,id,reveal:key),value["id"] as? UInt32==id else {return false}
+        return value["visible"] as? Bool == true
     }
     func ping()->Bool { (try? transact(80,0)["ready"] as? Bool) == true }
     func fetch()->BridgeOutput {

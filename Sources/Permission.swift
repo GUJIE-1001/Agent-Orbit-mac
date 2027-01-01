@@ -130,7 +130,10 @@ enum Attention:Equatable {
         if case .question(let job,_)=self {return job.isCodex}
         return false
     }
-    var name:String {codex ? "Codex":agent.rawValue}
+    var name:String {
+        if case .question(let job,_)=self {return job.app}
+        return agent.rawValue
+    }
     var symbol:String {
         if case .question=self {return "questionmark.bubble"}
         return "lock.shield"
@@ -143,6 +146,14 @@ enum Attention:Equatable {
         switch self {
         case .permission(let request):request.reveal()
         case .question(let job,_):
+            if job.isGravity {
+                if let app=NSWorkspace.shared.runningApplications.first(where:{
+                    !$0.isTerminated && $0.activationPolicy == .regular &&
+                    ($0.localizedName=="Antigravity" || $0.bundleURL?.deletingPathExtension().lastPathComponent=="Antigravity")
+                }) {app.activate(options:[])}
+                return
+            }
+            if job.isClaudeCode {job.agent.openApp();return}
             guard let id=job.threadID,let url=URL(string:"codex://threads/"+id.uuidString.lowercased()),
                   let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.openAI.bundle) else {return}
             NSWorkspace.shared.open([url],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration())

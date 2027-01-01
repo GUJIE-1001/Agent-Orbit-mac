@@ -27,6 +27,11 @@ extension Controller {
             }
             layer.render(in:context)
             try! pixels.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
+            if ["66-EdgeOverview","67-Window","74-Menu"].contains(name),!NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                let alpha=pixels.colorAt(x:12,y:h/2)?.alphaComponent ?? 1
+                let expected:CGFloat=NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.86:0.68
+                check(abs(alpha-expected)<0.02 && canvas.glass.count==1,"uniform clear glass host with transparent content: "+name)
+            }
             if name=="34-Orbit" {
                 // Both lower corners of the old rectangular texture extended
                 // past the shell. Sample just inside its former bottom edge.
@@ -43,10 +48,37 @@ extension Controller {
             }
             print(name,view.bounds.size)
         }
+        // This is a simulated desktop to make the view's transparency visible.
+        // WindowServer refraction is only present in the running macOS app.
+        func backdrop(_ name:String) {
+            guard let layer=canvas.layer else {exit(3)}
+            let pad:CGFloat=32
+            let size=NSSize(width:canvas.w+pad*2,height:canvas.h+pad*2)
+            let scale:CGFloat=canvas.w>700 ? 1.5:2
+            guard let image=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:Int(size.width*scale),pixelsHigh:Int(size.height*scale),
+                bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0),
+                let cg=NSGraphicsContext(bitmapImageRep:image)?.cgContext else {exit(3)}
+            cg.scaleBy(x:scale,y:scale)
+            let x=size.width,y=size.height
+            gradient(cg,[rgb(0x0B1935),rgb(0x275895),rgb(0x5D5999),rgb(0x101838)],[0,0.46,0.7,1],.zero,.init(x:x,y:y))
+            func light(_ px:CGFloat,_ py:CGFloat,_ radius:CGFloat,_ hex:Int) {
+                guard let g=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
+                          colors:[rgb(hex,0.88).cgColor,rgb(hex,0).cgColor] as CFArray,locations:[0,1]) else {return}
+                let c=CGPoint(x:x*px,y:y*py)
+                cg.drawRadialGradient(g,startCenter:c,startRadius:0,endCenter:c,endRadius:radius,options:[])
+            }
+            light(0.06,0.92,min(x,y)*0.84,0x151930)
+            light(0.93,0.13,min(x,y)*0.71,0x16888F)
+            light(0.13,0.0,min(x,y)*0.68,0x8B6EB8)
+            cg.translateBy(x:pad,y:pad)
+            if layer.isGeometryFlipped {cg.translateBy(x:0,y:canvas.h);cg.scaleBy(x:1,y:-1)}
+            layer.render(in:cg)
+            try! image.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
+        }
         func click(_ x:CGFloat,_ y:CGFloat) {
             let at=canvas.convert(CGPoint(x:x,y:y),to:nil)
             for kind in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
-                if let e=NSEvent.mouseEvent(with:kind,location:at,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1) {if kind == .leftMouseDown {check(window.contentView?.hitTest(at) === canvas,"click routed to panel");canvas.mouseDown(with:e)}}
+                if let e=NSEvent.mouseEvent(with:kind,location:at,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1) {if kind == .leftMouseDown {check(window.contentView?.hitTest(at) === canvas,"click routed to panel");canvas.mouseDown(with:e)} else {canvas.mouseUp(with:e)}}
             }
         }
         func q(_ n:Int,_ week:Int,_ hours:Int)->Quota {
@@ -90,6 +122,514 @@ extension Controller {
         click(45,top/2)
         check(page == .desk && memory != nil,"open from left wing")
         shot("02-概览")
+        let allApps=Agent.allCases.map(ServiceCard.native)+ProviderID.allCases.map(ServiceCard.provider)
+        let egg=IdleNotch(camera:NSRect(x:0,y:0,width:211,height:38),cards:allApps){}
+        egg.alphaValue=0;egg.ignoresMouseEvents=true
+        egg.enter(cards:allApps,animate:false)
+        check(egg.displayedCards==allApps,"all running services orbit the black hole")
+        shot("61-OrbitAll",egg.contentView)
+        egg.setCards([.provider(.kimi),.provider(.kimi),.provider(.deepseek)])
+        check(egg.displayedCards==[.provider(.kimi),.provider(.deepseek)],"orbit removes closed agents and duplicate applications")
+        egg.setCards([])
+        check(egg.displayedCards.isEmpty,"no placeholder clients in orbit")
+        egg.disarm()
+        show(.preferences)
+        click(190,top+128)
+        presentation.previewApps([.native(.openAI),.native(.gemini),.native(.claude),.provider(.kimi)])
+        layout()
+        check(presentation.mode == .edge && page == .mini && canvas.w==58 && presentation.edgeCards.count==4,"one compact edge ring, open clients only")
+        shot("62-Edge")
+        let prior=data.codex
+        data.codex=q(0,90,2)
+        check(presentation.fiveHour(.native(.openAI))?.left==0 && presentation.fiveHour(.provider(.kimi))==nil,"no-limit data and exhausted quota differ")
+        shot("63-Exhausted")
+        data.codex=prior
+        presentation.hover(true)
+        check(canvas.w==78 && canvas.edgeArrow.isEmpty && !presentation.expanded,"hover enlarges the ring without opening the list")
+        shot("64-Hover")
+        canvas.click(CGPoint(x:55,y:36))
+        check(presentation.expanded && canvas.w==70 && page == .mini,"ring press expands open agent list")
+        shot("65-EdgeList")
+        check(presentation.dock.rail.contains(canvas.edgeArrow),"arrow is inside the expanded rail")
+        output.preview(.openAI,output:380)
+        shot("92-LiveRail")
+        output.stop()
+        let firstCell=presentation.dock.cell(0)
+        let anchor=canvas.convert(CGPoint(x:firstCell.midX,y:firstCell.midY),to:nil)
+        let priorPoint=window.convertPoint(toScreen:anchor)
+        presentation.selectEdge(.native(.openAI))
+        let detailCell=presentation.dock.cell(0)
+        let currentPoint=window.convertPoint(toScreen:canvas.convert(CGPoint(x:detailCell.midX,y:detailCell.midY),to:nil))
+        check(presentation.selection == .native(.openAI) && canvas.w==392 && abs(priorPoint.x-currentPoint.x)<2 && abs(priorPoint.y-currentPoint.y)<2,"detail opens beside the stationary rail")
+        let summary=EdgeSummary(self,card:.native(.openAI))
+        check(summary.limits.count==2 && summary.active==1 && summary.sessions.count==3 && summary.today==usage(.today).count(.openAI),"edge service uses dashboard totals, quotas and recent tasks")
+        check(EdgeSummary(self,card:nil).active==runningCount && summary.sessions.contains(where:{$0.rate != nil}),"edge average rate and running count")
+        for (t,n) in sample.hours[.openAI] ?? [:] {
+            book.caches[.openAI,default:[:]][t]=CacheSample(hit:76,miss:24)
+            book.splits[.openAI,default:[:]][t]=NativeSplit(input:100,output:n-100)
+        }
+        check(EdgeSummary(self,card:.native(.openAI)).cache=="76.0%","monthly cache uses measured input")
+        shot("68-EdgeDetail")
+        let formatter=DateFormatter()
+        formatter.locale=Locale(identifier:"en_US_POSIX")
+        formatter.dateFormat="yyyy-MM-dd"
+        func profile(_ date:Date)->AccountTokens? {
+            AccountTokens(["dailyUsageBuckets":[["startDate":formatter.string(from:date),"tokens":12345]]])
+        }
+        book.account=profile(now)
+        let profiled=EdgeSummary(self,card:.native(.openAI))
+        check(profiled.today==summary.today && profiled.month==12345 && profiled.cache?.contains("部分")==true,"profile replaces covered days and labels partial cache")
+        book.account=profile(cal.dateInterval(of:.month,for:now)!.start.addingTimeInterval(-3600))
+        check(EdgeSummary(self,card:.native(.openAI)).month==summary.month,"last month's profile cannot hide local usage this month")
+        book=sample
+        Language.english=true
+        presentation.selectEdge(.native(.claude))
+        data.codex?.plan="Pro"
+        check(presentation.fiveHour(.native(.openAI))==nil && presentation.weekly(.native(.openAI))?.left==64,"weekly-only plan has a separately labeled fallback in the list")
+        shot("69-EdgeEN")
+        data.codex=prior
+        Language.english=false
+        presentation.selectEdge(.provider(.kimi))
+        shot("70-EdgeUnknown")
+        presentation.previewApps(allApps)
+        presentation.selectEdge(.native(.openAI))
+        check(presentation.dock.size.height <= (presentation.screen?.visibleFrame.height ?? 800)-12,"12 agents fit within visible screen")
+        shot("71-EdgeAll")
+        for height:CGFloat in [570,720,850,1024] {
+            for n in 1...12 {
+                let left=EdgeLayout(count:n,available:height,fraction:0.5,left:true,detail:true)
+                let right=EdgeLayout(count:n,available:height,fraction:0.5,left:false,detail:true)
+                if left.cell(n-1).maxY>left.rail.maxY || left.size.height>height || left.step<28 ||
+                   left.arrow.intersects(left.detail(at:0,height:382)) || left.cell(0).midX+right.cell(0).midX != left.size.width {
+                    check(false,"edge geometry \(height) / \(n)")
+                }
+            }
+        }
+        check(true,"both screen edges fit 1–12 services on short and tall displays")
+        presentation.previewApps([.native(.claude)])
+        layout()
+        check(presentation.selection == .native(.openAI),"active task survives a client closing")
+        let liveJobs=data.jobs
+        data.jobs=[]
+        layout()
+        check(presentation.selection==nil && canvas.w==70,"closing the selected client closes its detail")
+        window.displayIfNeeded()
+        let single=presentation.dock.cell(0)
+        let oldCenter=window.frame.maxY-single.midY
+        presentation.selectEdge(.native(.claude))
+        check(presentation.selection == .native(.claude) && abs(window.frame.maxY-presentation.dock.cell(0).midY-oldCenter)<2,"one-client dock stays in place")
+        data.jobs=liveJobs
+        presentation.previewApps([.native(.openAI),.native(.gemini),.native(.claude),.provider(.kimi)])
+        presentation.selectEdge(.native(.openAI))
+        check(WindowLimit(["used_percent":99.8,"resets_at":now.timeIntervalSince1970+600],minutes:300)?.left==1,"a fractional allowance is not exhausted")
+        canvas.updateLayer()
+        check(canvas.edgeCells.count==4 && canvas.w==392,"restoring four clients updates the tap targets")
+        canvas.click(CGPoint(x:canvas.edgeArrow.midX,y:canvas.edgeArrow.midY))
+        check(page == .desk && presentation.expanded && companion != nil && !window.frame.intersects(companion!.0.frame),"edge overview keeps the rail open with a gap")
+        check(canvas.h>canvas.w && canvas.glass.count == (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0:1),"edge inspector has its own vertical glass surface")
+        output.preview(.openAI,output:780)
+        check(liveText()=="78 tok/s","fresh ten-second output rate excludes input")
+        shot("66-EdgeOverview")
+        backdrop("81-SampleEdge")
+        click(canvas.w-70,canvas.h-34)
+        check(page == .tokens && filter == .openAI,"edge usage navigation retains the inspected service")
+        selectAgent(nil)
+        show(.tasks)
+        shot("72-EdgeTasks")
+        check(canvas.columnFrame(1).minY>canvas.columnFrame(0).maxY,"compact task sections are stacked")
+        show(.tokens)
+        shot("73-EdgeTokens")
+        output.stop()
+        check(liveText()==nil,"output does not fall back to old task averages")
+        show(.preferences)
+        canvas.click(CGPoint(x:285,y:top+126))
+        check(presentation.mode == .menu && page == .mini && !showPanel,"menu bar mode withdraws the floating panel")
+        show(.desk)
+        check(canvas.w==364 && canvas.h>canvas.w && cutout==0,"menu popover uses compact vertical service list")
+        output.preview(.openAI,output:780)
+        shot("74-Menu")
+        check(presentation.metric(.provider(.deepseek)).0=="—","unavailable quotas never borrow cumulative usage")
+        backdrop("82-SampleMenu")
+        click(canvas.w/2,canvas.h-34)
+        check(page == .tasks,"menu bottom navigation opens tasks")
+        click(canvas.w-70,canvas.h-34)
+        check(page == .tokens,"menu bottom navigation opens usage")
+        shot("75-MenuTokens")
+        show(.preferences)
+        shot("93-MenuSetup")
+        canvas.click(CGPoint(x:302,y:top+243))
+        check(presentation.indicators == [.burn],"custom menu indicator selects burn")
+        presentation.setIndicator(.quota)
+        presentation.setIndicator(.speed)
+        check(presentation.indicators == [.burn,.quota,.speed],"menu remembers user order")
+        shot("93-MenuSetup")
+        presentation.setIndicator(.quota)
+        check(presentation.indicators == [.burn,.speed],"toggling a menu metric removes only the chosen value")
+        presentation.setIndicator(.auto)
+        canvas.click(CGPoint(x:389,y:top+126))
+        check(presentation.mode == .window && presentation.main != nil && canvas.window===presentation.main,"window hosts the shared dashboard")
+        presentation.main?.alphaValue=0
+        presentation.main?.orderFrontRegardless()
+        check(canvas.w>800 && canvas.h>490,"desktop navigation and detail workspace")
+        let twin=data.codex
+        data.codex?.plan="Pro"
+        shot("94-Weekly",canvas)
+        backdrop("Sample-Weekly")
+        data.codex=twin
+        shot("67-Window",canvas)
+        backdrop("83-SampleWindow")
+        canvas.click(CGPoint(x:80,y:232))
+        shot("84-Ranking",canvas)
+        check(canvas.rankingOpen,"window sidebar opens online rankings")
+        backdrop("85-SampleRanking")
+        let board=canvas.rankings
+        check(board.query.epoch,"default overall index is ECI")
+        board.select(.overall,.all,preference:true)
+        check(!board.query.epoch && board.query.config=="text_style_control","chat preferences remain separate from ECI")
+        board.select(.coding,.all)
+        shot("97-Coding",canvas)
+        backdrop("98-Coding")
+        check(board.query.agent && board.query.category=="code","coding defaults to agent tasks")
+        board.select(.coding,.all,preference:true)
+        check(!board.query.agent && board.query.category=="coding","coding answer preferences remain available")
+        canvas.click(CGPoint(x:76,y:193))
+        check(page == .tokens,"window sidebar opens tokens")
+        shot("76-WindowTokens",canvas)
+        output.preview(.openAI,output:0,total:960_000)
+        check(liveText()=="960k tok/min","complete minute label for high volume usage")
+        check(Controller.speedNumber(999_999)=="1.0M","rounded rates move to the next unit")
+        shot("95-WindowBurn",canvas)
+        output.preview(.openAI,output:780)
+        for style in [UsageStyle.bars,.heat,.skyline] {
+            selectSpan(style == .heat ? .year:.week)
+            let b=canvas.workBody
+            canvas.click(CGPoint(x:b.maxX-256+32+64*CGFloat(style.rawValue),y:b.minY+68))
+            check(canvas.chartStyle==style,"usage chart selection "+style.label)
+            shot("8"+String(5+style.rawValue)+"-Chart",canvas)
+            backdrop("Sample-"+String(style.rawValue))
+            if style == .heat {
+                guard let plot=canvas.chart,let grid=plot.grid else {fatalError("missing grid")}
+                check(plot.series.unit == .day && (365...366).contains(plot.series.dates.count),"annual heatmap has one cell per local date")
+                check(plot.series.dates.indices.allSatisfy{plot.index(plot.point($0))==$0},"all annual cells resolve their own date")
+                let index=plot.series.values.indices.last(where:{plot.series.values[$0]>0}) ?? 0
+                let point=canvas.convert(plot.point(index),to:nil)
+                if let hover=NSEvent.mouseEvent(with:.mouseMoved,location:point,modifierFlags:[],timestamp:0,windowNumber:presentation.main!.windowNumber,context:nil,eventNumber:1,clickCount:0,pressure:0),
+                   let probe=canvas.subviews.compactMap({$0 as? ChartProbe}).first {
+                    probe.mouseMoved(with:hover)
+                    probe.displayIfNeeded()
+                    let tip=probe.layer?.sublayers?.first{$0.contents != nil}
+                    check(tip != nil && grid.step<16 && probe.bounds.intersects(tip!.frame),"daily reading appears on small-cell hover")
+                    canvas.updateLayer();probe.displayIfNeeded()
+                    backdrop("96-YearHover")
+                    check(tip?.superlayer === probe.layer && tip?.contents != nil,"date and token readout survives live redraw under a still pointer")
+                    let preview=try! Data(contentsOf:folder.appendingPathComponent("96-YearHover.png"))
+                    let idle=try! Data(contentsOf:folder.appendingPathComponent("Sample-2.png"))
+                    check(preview != idle,"hover changes the rendered heatmap")
+                    probe.reset();probe.displayIfNeeded()
+                    probe.mouseDown(with:hover);probe.displayIfNeeded()
+                    check(probe.layer?.sublayers?.first?.contents != nil,"pointer press resolves the same daily cell")
+                    probe.reset()
+                } else {fatalError("missing chart hover target")}
+            }
+        }
+        canvas.chartStyle = .line
+        canvas.click(CGPoint(x:72,y:153))
+        check(page == .tasks,"window sidebar opens tasks")
+        shot("77-WindowTasks",canvas)
+        if let item=taskItems(true).first {
+            let total:Int
+            switch item {
+            case .native(let job,_):total=tokens(for:job) ?? 0
+            case .provider(let task):total=task.tokens ?? 0
+            }
+            let input=total*9/10,hit=input*4/5
+            canvas.showTaskDetail(item,preview:TaskBreakdown(input:input,output:total-input,hit:hit,miss:input-hit,calls:6,children:2))
+            shot("90-TaskDetail",canvas)
+            check(canvas.taskDetail != nil,"task breakdown overlays the current view")
+            canvas.taskDetail?.removeFromSuperview()
+        }
+        chooseLanguage(true)
+        show(.desk)
+        shot("78-EnglishWindow",canvas)
+        chooseLanguage(false)
+        show(.tasks)
+        output.stop()
+        push(.over(1))
+        check(page == .tasks && alertPanel != nil && notice != nil,"independent notifications do not replace window content")
+        dismissBanner()
+        check(page == .tasks && notice==nil,"alert dismissal preserves window page")
+        _=presentation.windowShouldClose(presentation.main!)
+        check(canvas.window==nil && presentation.main?.isVisible==false && preferredDisplay == .window,"standard close releases contents and keeps the app")
+        for prior in [DisplayMode.menu,.edge,.notch] {
+            switchDisplay(prior)
+            if prior == .menu {show(.desk)}
+            if prior == .edge {presentation.toggleList()}
+            canvas.updateLayer()
+            let point:CGPoint
+            switch prior {
+            case .edge:let button=presentation.dock.button;point=CGPoint(x:button.midX,y:button.midY)
+            case .menu:point=CGPoint(x:33,y:26)
+            default:point=CGPoint(x:36,y:top/2)
+            }
+            canvas.click(point)
+            check(presentation.mode == .window && preferredDisplay==prior && page == .desk,"black hole opens temporary workspace from "+prior.rawValue)
+            show(.tasks)
+            _=presentation.windowShouldClose(presentation.main!)
+            check(presentation.mode==prior && page == .mini && presentation.main==nil,"closing workspace restores "+prior.rawValue)
+        }
+        openWorkspace()
+        show(.preferences)
+        canvas.click(CGPoint(x:394,y:top+126))
+        _=presentation.windowShouldClose(presentation.main!)
+        check(presentation.mode == .window && preferredDisplay == .window && page == .mini,"explicit window selection overrides a temporary visit")
+        show(.preferences)
+        canvas.click(CGPoint(x:74,y:top+126))
+        check(presentation.mode == .notch && presentation.main==nil && canvas.window===window,"back to notch without a second controller")
+        canvas.updateLayer()
+        check(taskConsumptionRate(240,from:now,to:now.addingTimeInterval(2),measured:true)=="120 tok/s" &&
+              taskConsumptionRate(240,from:nil,to:now,measured:true)==nil &&
+              taskConsumptionRate(240,from:now,to:now,measured:false)==nil,"task consumption uses measured counts and a matching interval")
+        let base=usage(.today).count(nil)!
+        canvas.beginTip()
+        check(!canvas.tipVisible,"hover delay skips accidental crossings")
+        RunLoop.main.run(until:Date().addingTimeInterval(0.39))
+        check(canvas.tipVisible && canvas.addTitle=="管理服务" && page == .desk,"hover describes top plus without opening")
+        shot("48-管理服务提示")
+        click(canvas.addBox.midX,top/2)
+        check(!canvas.tipVisible && page == .providers && providers.selected == .deepseek,"services available from unconfigured home")
+        shot("40-连接服务")
+        let testUsage=[ProviderEvent(id:ProviderEvent.deepID("a"),date:now,total:8000,input:7000,output:1000,hit:6000,miss:1000),
+                       ProviderEvent(id:ProviderEvent.deepID("b"),date:now,total:2400,input:1000,output:1400,hit:0,miss:1000)]
+        let model=ProviderReading(plan:"Pro",windows:[ProviderWindow(minutes:300,usedPercent:24,reset:now.addingTimeInterval(3500)),ProviderWindow(minutes:10080,usedPercent:36,reset:now.addingTimeInterval(300000))])
+        let grokFixture=ProviderReading(plan:"Super",windows:[model.windows[1]])
+        let kimiFixture=ProviderReading(plan:"Plus",windows:[model.windows[0],ProviderWindow(minutes:43200,usedPercent:36,reset:now.addingTimeInterval(780000))])
+        providers.preview([.grok:grokFixture,.deepseek:ProviderReading(plan:"API",balance:95.87,currency:"CNY",events:testUsage,granted:5.0,toppedUp:90.87,available:true),.kimi:kimiFixture,.glm:model])
+        check(usage(.today).count(nil)==base+10400,"aggregate includes new providers once")
+        shot("41-DeepSeek")
+        Language.english=true
+        shot("63-DeepSeek-EN")
+        Language.english=false
+        providers.updateCode([testUsage[0]])
+        check(usage(.today).count(nil)==base+10400,"relay and Claude Code overlap counted once")
+        let code=ProviderEvent(id:ProviderEvent.deepID("extra"),date:now,total:500,input:450,output:50,hit:0,miss:450)
+        providers.updateCode([testUsage[0],code])
+        check(usage(.today).count(nil)==base+10900,"distinct DeepSeek calls via Claude Code counted")
+        providers.updateCode([])
+        let statement=ProviderEvent(id:"statement:d:demo",date:now,total:1264400,input:1200000,output:64400,hit:963600,miss:236400)
+        providers.previewStatement([statement])
+        check(usage(.today).count(nil)==base+statement.total,"statement takes precedence over recorded usage")
+        shot("46-平台账单")
+        let past=ProviderEvent(id:"session",date:now.addingTimeInterval(-48*86400),total:123456,input:123000,output:456,hit:120000,miss:3000)
+        let fresh=ProviderHub()
+        fresh.discover([.deepseek,.kimi,.doubao])
+        check(fresh.modes == [.deepseek:.local,.kimi:.local],"first launch enables only installed local readers")
+        fresh.previewLocal(.deepseek,[past])
+        fresh.discover([.deepseek])
+        check(fresh.enabled == [.deepseek] && fresh.totals[.deepseek]?.tokens==past.total,"rediscovery keeps history and drops uninstalled clients")
+        fresh.set(.deepseek,nil)
+        fresh.discover([.deepseek])
+        check(fresh.enabled.isEmpty && fresh.totals.isEmpty,"discovery respects an explicitly disabled service")
+        fresh.set(.deepseek,.plan)
+        fresh.previewLocal(.deepseek,[past])
+        fresh.discover([])
+        check(fresh.modes[.deepseek] == .plan && fresh.totals[.deepseek]?.tokens==past.total,"explicit API selection survives rediscovery with history")
+        providers.previewLocal(.deepseek,[past])
+        check(providers.totals[.deepseek]?.tokens==statement.total+past.total,"statement covers only its own day")
+        providers.previewStatement([])
+        check(providers.totals[.deepseek]?.tokens==10400+past.total,"local and API tokens share one row")
+        providers.set(.deepseek,.local)
+        check(providers.totals[.deepseek]?.tokens==10400+past.total,"local mode preserves API and Harness history")
+        providers.set(.deepseek,.plan)
+        check(providers.totals[.deepseek]?.tokens==10400+past.total,"API mode preserves Harness history")
+        providers.previewLocal(.kimi,[past])
+        let desktop=ProviderTurn(provider:.kimi,id:"kimi-work:fixture",start:nil,at:now,state:.done,tokens:100)
+        providers.recordWork([desktop,desktop])
+        providers.set(.kimi,.web)
+        check(providers.totals[.kimi]?.tokens==past.total+100,"Kimi Work and Code merge once even with web quotas")
+        let mirrored=ProviderEvent(id:"kimi-work-1",date:now,total:100,input:80,output:20,hit:60,miss:20,model:"kimi-work")
+        providers.preview([.kimi:ProviderReading(events:[past,mirrored])])
+        providers.recordWork([desktop,desktop])
+        check(providers.totals[.kimi]?.tokens==past.total+100 && providers.totals[.kimi]!.cache.hit>=60,"Kimi Work wire replaces duplicated desktop report and retains cache data")
+        let mcp=ProviderWindow(minutes:43200,usedPercent:100,unit:"MCP")
+        let separate=ProviderReading(windows:[mcp,model.windows[0]])
+        check(separate.validWindows.count==2 && separate.quotaWindows==[model.windows[0]] && mcp.label=="MCP","MCP never replaces model allowance")
+        providers.preview([.deepseek:ProviderReading()])
+        providers.previewLocal(.deepseek,[past])
+        switchDisplay(.edge)
+        canvas.deskChoice = .provider(.deepseek)
+        show(.desk)
+        selectSpan(.today)
+        click(95,210)
+        check(page == .tokens && providers.chartFilter == .deepseek && span == .all,"edge quota area opens full provider history")
+        switchDisplay(.notch)
+        canvas.deskChoice=nil
+        selectProvider(.deepseek,period:.today)
+        check(span == .all && usage(.all,filtered:true).providers[.deepseek]?.tokens==past.total && usage(.today).providers[.deepseek]==nil,"empty date range leads to all time without changing today")
+        show(.tokens)
+        shot("61-历史用量")
+        selectSpan(.week)
+        shot("62-查看全部")
+        selectAgent(nil)
+        providers.preview([.grok:grokFixture,.deepseek:ProviderReading(plan:"API",balance:95.87,currency:"CNY",events:testUsage,granted:5.0,toppedUp:90.87,available:true),.kimi:kimiFixture,.glm:model])
+        providerSettings(.deepseek)
+        click(104,top+53)
+        check(nativeConnection == .openAI,"built-in ChatGPT / Codex connection")
+        shot("91-Connections")
+        click(104,top+82)
+        check(nativeConnection == .gemini,"built-in Gemini connection")
+        click(104,top+138)
+        check(nativeConnection==nil && providers.selected == .grok,"change provider")
+        shot("42-Grok")
+        let counter=ProviderReading(plan:"Web",windows:[ProviderWindow(minutes:0,usedPercent:20,reset:now.addingTimeInterval(73000),used:12,total:60,unit:"requests")])
+        let original=providers.readings
+        providers.preview([.doubao:counter])
+        providers.selected = .doubao
+        shot("47-网页次数")
+        providers.preview(original)
+        providers.selected = .grok
+        services.used(.provider(.grok),at:now)
+        services.used(.provider(.deepseek),at:now.addingTimeInterval(-15))
+        services.used(.provider(.kimi),at:now.addingTimeInterval(-50))
+        services.used(.native(.openAI),at:now.addingTimeInterval(-180))
+        services.activated(.provider(.glm))
+        let orderJobs=data.jobs
+        let liveCards:[ServiceCard]=[.native(.openAI),.native(.gemini),.native(.claude)]
+        presentation.previewApps(liveCards+[.provider(.deepseek),.provider(.kimi)])
+        updateServices()
+        presentation.previewApps(liveCards)
+        updateServices()
+        check(Set(services.visible)==Set(liveCards),"running apps stay above exited clients with newer history")
+        presentation.previewApps([])
+        data.jobs=[]
+        click(80,top/2)
+        check(page == .desk && Array(services.visible)==[.provider(.grok),.provider(.deepseek),.provider(.kimi)],"three latest uses, no idle app ahead of activity")
+        shot("43-服务概览")
+        let deck=canvas.strip,inside=CGPoint(x:570,y:top+110)
+        check(deck.press(inside),"card region can drag")
+        let left=CGPoint(x:320,y:inside.y)
+        deck.drag(left)
+        check(deck.offset>240 && services.start==0,"drag follows finger before release")
+        deck.release(left)
+        check(services.start==1 && page == .desk,"drag settles by card and suppresses click")
+        shot("49-混合概览")
+        deck.scroll(at:inside,dx:0,dy:-1,precise:false,now:1)
+        check(services.start==2,"mouse wheel advances a card")
+        deck.scroll(at:inside,dx:290,dy:8,precise:true,phase:.began,now:2)
+        deck.scroll(at:inside,dx:0,dy:0,precise:true,phase:.ended,now:2.1)
+        deck.scroll(at:inside,dx:342,dy:0,precise:true,momentum:true,now:2.11)
+        check(services.start==1,"trackpad settles once, momentum cannot skip another card")
+        deck.scroll(at:inside,dx:-120,dy:0,precise:true,phase:.cancelled,now:3)
+        check(services.start==1,"cancelled scroll springs back")
+        chooseLanguage(true)
+        shot("50-EnglishHome")
+        click(canvas.w-182,top/2)
+        shot("59-EnglishMemory")
+        click(canvas.w-182,top/2)
+        canvas.showTip()
+        check(canvas.addTitle=="Manage services","English hover label")
+        shot("51-EnglishTip")
+        click(120,top+92)
+        check(page == .providers && providers.selected == .deepseek,"hit coordinates follow the strip after a slide")
+        shot("52-EnglishServices")
+        chooseLanguage(false)
+        show(.desk)
+        check(services.start==0,"reopening returns to recent services")
+        click(375,top+205)
+        check(page == .tokens && providers.chartFilter == .deepseek && usage(.today,filtered:true).cache.rate==75,"weighted cache chart")
+        shot("44-缓存命中")
+        check(canvas.chart?.series.values.reduce(0,+)==10400,"provider filter uses own chart")
+        deck.scroll(at:CGPoint(x:canvas.w-62,y:top+185),dx:0,dy:-1,precise:false,now:4)
+        check(services.chartStart==1,"scrollable chart service list")
+        chooseLanguage(true)
+        shot("53-EnglishUsage")
+        chooseLanguage(false)
+        let savedJobs=orderJobs
+        data.jobs=[]
+        providers.pin(.deepseek)
+        foreground=nil
+        show(.mini)
+        check(providerFocus == .deepseek && showPanel,"pinned provider compact")
+        shot("45-余额")
+        configureProviderTasks()
+        func turn(_ id:ProviderID,_ key:String,_ state:ProviderTurn.State,_ tokens:Int?=nil,_ request:String?=nil) {
+            let event=ProviderTurn(provider:id,id:key,start:now.addingTimeInterval(-118),at:now,state:state,tokens:tokens,requestID:request)
+            providerTurn(event,source:id == .deepseek ? .hook:.log)
+        }
+        turn(.kimi,"task",.running)
+        turn(.kimi,"task",.permission,nil,"one")
+        check(notice?.task?.state == .permission && pendingTurn != nil,"provider permission is urgent")
+        shot("60-权限")
+        dismissBanner()
+        check(providerFocus == .kimi && showPanel,"permission remains available after timeout")
+        shot("61-权限常驻")
+        turn(.kimi,"task",.permission,nil,"one")
+        check(page == .mini && queued.isEmpty,"identical request does not alert again")
+        turn(.kimi,"task",.running)
+        check(pendingTurn==nil,"resuming removes old request")
+        turn(.kimi,"task",.question,nil,"two")
+        check(notice?.task?.state == .question,"question after permission is a new alert")
+        shot("62-提问")
+        chooseLanguage(true)
+        shot("63-EnglishQuestion")
+        chooseLanguage(false)
+        turn(.kimi,"task",.done)
+        turn(.kimi,"task",.done,12789)
+        check(journal.recent.count==1 && notice?.task?.tokens==12789 && pendingTurn==nil && queued.isEmpty,"late usage enriches only one row")
+        check(page == .banner,"confirmed Kimi Code completion wakes notch")
+        shot("54-Kimi完成")
+        chooseLanguage(true)
+        shot("55-EnglishDone")
+        dismissBanner()
+        chooseLanguage(false)
+        turn(.grok,"one",.failed,4135)
+        check(notice?.task?.state == .failed,"abnormal turn wakes the notch")
+        shot("64-异常")
+        dismissBanner()
+        turn(.glm,"abort",.permission,nil,"cancel-permission")
+        turn(.glm,"abort",.cancelled)
+        check(page == .mini && journal.recent.count==3,"cancellation is silent but logged")
+        turn(.deepseek,"multi",.done,10400)
+        dismissBanner()
+        show(.tasks)
+        turn(.kimi,"second",.question,nil,"choice")
+        turn(.glm,"new",.running)
+        check(runningCount==2 && recentCount==recent.count+4 && queued.count==1,"provider and native task journal merged")
+        shot("65-任务日志")
+        chooseLanguage(true)
+        shot("66-EnglishTasks")
+        chooseLanguage(false)
+        turn(.kimi,"second",.running)
+        check(queued.isEmpty,"resolved question dropped while dashboard was open")
+        turn(.glm,"new",.permission,nil,"id")
+        show(.mini)
+        check(notice?.task?.state == .permission,"queued permissions restored when collapsed")
+        providers.preview([:])
+        configureProviderTasks()
+        check(journal.recent.isEmpty && journal.active.isEmpty && page == .mini,"disabling source removes tasks and stale alerts")
+        foreground = .openAI
+        providers.preview([:])
+        services.inventory=ServiceInventory(native:[.openAI])
+        show(.desk)
+        check(services.cards==[.native(.openAI)] && usage(.today).count(nil)==sample.series(.today).count(.openAI),"one installed agent excludes all unavailable clients and stale totals")
+        shot("56-单服务")
+        services.inventory=ServiceInventory(native:[.openAI],providers:[.qwen])
+        updateServices()
+        check(services.cards==[.native(.openAI),.provider(.qwen)],"detected client available without requesting a key")
+        shot("57-双服务")
+        providers.set(.qwen,nil)
+        check(services.cards==[.native(.openAI)],"hiding an installed service is respected")
+        providers.set(.grok,.plan)
+        check(services.cards==[.native(.openAI)],"selecting an unavailable source cannot add a phantom agent")
+        providers.preview([:])
+        services.inventory=ServiceInventory()
+        updateServices()
+        check(services.cards.isEmpty && usage(.today).count(nil)==nil,"empty install has no stock service cards")
+        shot("58-未连接")
+        services.inventory=ServiceInventory(native:Set(Agent.allCases))
+        data.jobs=savedJobs
+        selectAgent(nil)
+        selectSpan(.week)
+        show(.desk)
         data.gemini?.plan="Ultra"
         redraw()
         shot("29-Ultra")

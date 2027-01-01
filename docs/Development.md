@@ -12,6 +12,15 @@
 | [Sources/Panel.swift](../Sources/Panel.swift) · [TaskList.swift](../Sources/TaskList.swift) | 玻璃遮罩、展开与收起动画、两列原生滚动视图 |
 | [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [Chart.swift](../Sources/Chart.swift) | 会话增量索引、压缩归档读取、时间序列与图表 |
 | [Sources/ClaudeTokens.swift](../Sources/ClaudeTokens.swift) | Claude 周额度增量、桌面回复归属和 Claude Code 用量解析 |
+| [ProviderHub.swift](../Sources/ProviderHub.swift) · [ProviderView.swift](../Sources/ProviderView.swift) · [ProviderActions.swift](../Sources/ProviderActions.swift) | 新服务的来源选择、刷新、钥匙串与刘海显示 |
+| [Presentation.swift](../Sources/Presentation.swift) · [EdgeDock.swift](../Sources/EdgeDock.swift) · [EdgeSummary.swift](../Sources/EdgeSummary.swift) | 切换刘海、边缘停靠、菜单栏和独立窗口，边缘栏读取共用的内存账本 |
+| [ServiceInventory.swift](../Sources/ServiceInventory.swift) · [ServiceList.swift](../Sources/ServiceList.swift) · [ServiceStrip.swift](../Sources/ServiceStrip.swift) | 客户端检测、活动任务与运行状态优先的最近使用排序、卡片拖动及滚轮和触控板交互 |
+| [ProviderCompletion.swift](../Sources/ProviderCompletion.swift) · [CodeTurns.swift](../Sources/CodeTurns.swift) · [DatabaseTurns.swift](../Sources/DatabaseTurns.swift) | 用 FSEvents 读取已启用的本机任务、等待事件和轮次用量 |
+| [ProviderJournal.swift](../Sources/ProviderJournal.swift) · [ProviderWindows.swift](../Sources/ProviderWindows.swift) | 任务去重、结束记录、桌面状态与原窗口定位 |
+| [TaskPort.swift](../Sources/TaskPort.swift) · [orbit-task.swift](../Tools/orbit-task.swift) · [DeepTasks.swift](../Sources/DeepTasks.swift) | 本机任务上报、Chrome 事件和 DeepSeek 请求归组，详见[任务接入说明](Tasks.md) |
+| [ZstdReader.c](../Sources/ZstdReader.c) · [解码器](../Vendor/zstd/) | 在进程内按帧读取 DeepSeek Harness 的压缩记录 |
+| [PlanFetch.swift](../Sources/PlanFetch.swift) · [PlanTransport.swift](../Sources/PlanTransport.swift) · [LocalUsage.swift](../Sources/LocalUsage.swift) | 套餐接口、只读命令与本机会话索引，参见[各服务说明](Plans.md) |
+| [DeepSeek.swift](../Sources/DeepSeek.swift) · [DeepSeekMeter.swift](../Sources/DeepSeekMeter.swift) · [DeepStatement.swift](../Sources/DeepStatement.swift) · [DeepStorage.swift](../Sources/DeepStorage.swift) | 余额与用量解析、回环转发、ZIP 与 CSV 账单解析、SQLite 去重与持久化 |
 | [Sources/WindowVisibility.swift](../Sources/WindowVisibility.swift) | 当前屏幕的窗口遮挡判断与刘海显隐 |
 | [Sources/Model.swift](../Sources/Model.swift) | 客户端标识、额度、任务和系统内存 |
 | [Sources/Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) | 只读任务数据库、本地日志和用量读取 |
@@ -19,7 +28,7 @@
 | [Sources/Antigravity.swift](../Sources/Antigravity.swift) | 按需查询独立的 Gemini 模型额度 |
 | [Sources/ChromeUsage.swift](../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../Sources/UsageSchedule.swift) | 本机通信、用量校验与查询调度 |
 | [Browser/](../Browser/) | Chrome Manifest V3 扩展、C 通信程序和安装脚本 |
-| [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitArt.swift](../OrbitArt.swift) | 实体刘海悬停、图标轨道与构建时生成的光环底图 |
+| [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../OrbitArt.swift) | 实体刘海悬停、图标轨道与构建时生成的光环底图 |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | 应用图标生成和客户端图标许可 |
 | [Tests/](../Tests/) | Swift、JavaScript、Python 测试 |
 | [docs/images/](images/) | 2.0.7 首页、安装实拍及 1.3 版示例图 |
@@ -37,10 +46,26 @@ bash build.sh
 ```
 
 - `bash test.sh` 检查额度窗口、日期跨年、任务取消、结束去重、窗口遮挡、Token 去重和增量读取。基础测试使用模拟记录。
+- `bash test.sh --relay` 还会启动短时本地监听，测试 DeepSeek HTTP 转发、分段流式响应、去重和端口冲突。需本机端口 48921 空闲。测试用 URLProtocol 模拟上游，无需真实密钥或付费请求。可在基础测试后单独运行 `build/providers --relay`。
+- `build/providers --turn-watch` 在 `build/` 下创建临时会话，用 macOS 文件变化通知测试完成事件的投递和停止监听，同时在独立端口验证命令行工具和浏览器事件。常规 `bash test.sh` 已包含模拟日志、SQLite、服务探测和去重测试。
 - `bash test.sh --ax` 额外在屏幕外创建三个客户端的模拟授权窗口，检查跨窗口误配、前后台切换、请求消失和去重。需要给运行测试的终端辅助功能权限。测试不会操作真实客户端。
 - `bash verify.sh` 在 macOS 图形会话中运行，检查面板点击、任务滚动、语言切换、图表与动画。检查图来自实际图层，保存在 `build/verification/`。模糊背景由窗口合成器提供，透明 PNG 不包含桌面。
 - `bash verify.sh --profile` 启动独立的优化构建，使用 1 个模拟进行中任务、32 个最近任务和 180 天数据。先切换十次内存明细，再循环三次概览、任务、图表和收起，最后等待资源释放。测试不会向客户端发送消息。
 - `bash build.sh` 输出 `build/Agent-Orbit.zip`。编译缓存、检查图和生成物保存在 Git 忽略的 `build/` 下，临时构建目录在退出时清理。应用采用本地临时签名，未经 Apple 公证。更换构建后请检查系统辅助功能授权。
+
+### DeepSeek 旧版账本兼容
+
+Build 25 只从本机日志、转发和手动导入补充用量。Key 仅查余额。应用已移除独立网页登录、网页用量查询和定时补账逻辑，既不加载旧登录会话，也不清除旧网站数据。
+
+[DeepStorage.swift](../Sources/DeepStorage.swift) 在已有的 `usage-v3.sqlite` 中检查旧表 `cloudSync` 和 `cloudDays`。两表存在时只读取同步时间、账单日期和计数，校验后交给 [ProviderHub.swift](../Sources/ProviderHub.swift) 按日对账。新账本无需这些表。手动导入账单只替换先前手动导入的账单。仅在用户确认清空全部 API 记录时删除旧表及转发、导入记录。[回归用例](../Tests/ProviderTests.swift) 在独立数据库中检查旧记录加载、重开、合并和清空。
+
+[扩展 1.4.4](../Browser/GeminiBridge/manifest.json) 不再声明 `offscreen` 与 `platform.deepseek.com` 权限。安装器升级旧版 1.4.0 至 1.4.3 时处理已停用的网页脚本和后台页面，Chrome 需要重新加载扩展。[网页任务](../Browser/GeminiBridge/worker.js) 仍允许用户在 `chat.deepseek.com` 主动授权单页提醒。用 `bash Browser/test.sh` 在隔离环境检查清单、安装器与消息通道。
+
+### 新增服务的任务事件
+
+使用 `bash test.sh` 编译测试后，执行 `build/providers --turn-watch --relay` 可检查实际的 macOS 文件通知、独立消息端口、命令行工具及回环转发。上游使用模拟响应。测试需要本机 48921 端口空闲。网页识别、授权和定位由 `bash Browser/test.sh` 使用模拟文档和隔离的安装目录检查。
+
+`Vendor/zstd/zstddeclib.c` 为 [Zstandard 1.5.7](https://github.com/facebook/zstd/releases/tag/v1.5.7) 发布包内 `build/single_file_libs/create_single_file_decoder.sh` 对应的单文件解码器，采用随附的 [BSD 许可](../Vendor/zstd/LICENSE)。构建不依赖系统安装 zstd，也不下载依赖。压缩日志采用有界增量解码，损坏或不完整的数据不会产生结束事件。
 
 ### 权限和选择题提醒
 
@@ -52,9 +77,21 @@ Codex 复用任务文件变更通知，增量处理进行中的记录。每次�
 
 ### 待机悬停
 
-只在带实体刘海的屏幕上启用。没有任务和可见客户端时，工作台退出屏幕，鼠标感应区缩到摄像头遮挡范围内。系统跟踪鼠标进出，无需轮询位置或新增辅助功能授权。鼠标悬停时才加载光环底图并启动 Core Animation，图标每 9.6 秒转一圈。光环底图在构建时预先裁出底部圆角。鼠标离开时立即移除轨道与图标，空的黑色外框在 0.22 秒内收回。点击、出现任务或客户端窗口时，直接释放待机图层。系统开启「减弱动态效果」时不旋转。
+只在带实体刘海的屏幕上启用。没有任务和可见客户端时，工作台退出屏幕，鼠标感应区缩到摄像头遮挡范围内。系统跟踪鼠标进出，无需轮询位置或新增辅助功能授权。待机光环和边缘栏共用正在运行的客户端及有效任务列表。按服务去重，不用已安装的客户端补位。鼠标悬停时才加载光环底图并启动 Core Animation，图标每 9.6 秒转一圈。光环底图在构建时预先裁出底部圆角。鼠标离开时立即移除轨道与图标，空的黑色外框在 0.22 秒内收回。点击、出现任务或客户端窗口时，直接释放待机图层。系统开启「减弱动态效果」时不旋转。
 
 `bash verify.sh --profile --orbit` 在屏幕外比较待机、持续悬停 5 秒、再次隐藏 5 秒及连续 12 次快速进出的开销。测量只覆盖测试进程，不包含窗口服务器和 GPU。应用继续使用原有的 bundle ID、偏好设置、用量缓存、Chrome 扩展身份及通信目录，升级时无需重建账本。
+
+### 实时输出
+
+[OutputRate.swift](../Sources/OutputRate.swift) 在内存中分别保留 10 秒输出增量和 60 秒总增量，用最早到期的样本安排一次更新。窗口清空后不再唤醒。Codex 可能长期保持文件打开，目录通知会延后，因此复用 [Monitor](../Sources/Clients.swift) 已有的文件写入通知。两条路径串行读取同一游标，限制每次读取的尾部大小。相同请求只计算增长部分，切换监听集合时忽略旧回调。测速不修改历史账本。
+
+回归时保持同一日志文件打开，追加 120 个输出 Token，重复触发变更。预期文件关闭前已显示 12 tok/s，历史和重复事件不再计数。另在安装版核实实际有任务的客户端会刷新，避免只测关闭文件时的目录事件。
+
+菜单栏可以按用户顺序固定三个读数。折叠边栏根据速度调整高度，展开后只更新速度区图层。主窗口隐藏或最小化后暂停图表和榜单更新，任务观察仍运行。检查恢复窗口后能重新读取最新数据。榜单来源与刷新频率见[排行榜](Rankings.md)。
+
+### 边缘停靠的开销
+
+`bash verify.sh --profile --edge` 在不可见的独立程序中生成 12 个服务。先测单图标待机，再测展开详情，连续切换 24 次后测收回状态。每段静止 5 秒，CPU 列为自上一行起累计的进程时间，单位毫秒。用量与任务均为模拟记录，测试不启动真实监控。比较实际使用时应另行采样已安装的主进程，记录开始和结束时的窗口状态，分开报告待机与交互区间。
 
 ### 如何比较资源占用
 
@@ -68,7 +105,7 @@ Codex 复用任务文件变更通知，增量处理进行中的记录。每次�
 
 这项测试隔离了界面开销。它不包括客户端、窗口服务器、实际日志读取和首次建立压缩归档索引时的辅助进程。应用按需调用 ChatGPT 自带的 Node 读取 Zstandard 格式的 Codex 归档。缺少解压支持时，图表会提示部分记录无法读取。
 
-展开时按需读取会话目录，任务进行中每三秒检查最近写入的未压缩文件，目录和新会话在展开、任务变化和每分钟刷新时重新发现。只追加的 Codex 文件从上次完整行的末尾继续读取。缓存位于 `~/Library/Caches/local.clearlove.AgentIsland/tokens-v2.plist`，保存文件标识和时间戳、读取位置、计数与任务编号。常规收起状态不轮询会话目录，收到可计量的任务结束事件时会按需刷新。
+展开时按需读取会话目录，任务进行中每三秒检查最近写入的未压缩文件，目录和新会话在展开、任务变化和每分钟刷新时重新发现。只追加的 Codex 文件从上次完整行的末尾继续读取。缓存位于 `~/Library/Caches/local.clearlove.AgentIsland/tokens-v3.plist`，保存文件标识和时间戳、读取位置、计数与任务编号。常规收起状态不轮询原有三个客户端的会话目录，收到可计量的任务结束事件时会按需刷新。切换额度来源时，本机索引继续工作。检测到支持本机记录的已安装服务后自动读取本机历史，停用优先。任务结束触发一次本机刷新，不受额度查询节流影响。展开面板时刷新已启用服务，收起后按前台客户端或用户固定的服务按需刷新，自动刷新之间至少相隔 55 秒。
 
 ### Codex 账户与本机记录
 
@@ -76,6 +113,10 @@ Codex 复用任务文件变更通知，增量处理进行中的记录。每次�
 
 - 「全部」优先显示 `summary.lifetimeTokens`。图表和其他历史时段使用 `dailyUsageBuckets`，按返回的日历日期分组。末尾没有上报的日期不画成零。分日合计与累计不一致时保留累计并提示图表不完整。
 - 本机索引负责今天和单个任务。账户接口不可用时，历史页显示本机记录。每个时段只选一种 Codex 数据源，避免同一会话被计算两次。
+
+### 大型 Codex 任务的分项
+
+仅在打开明细时从原有 Token 索引取出该轮涉及的文件和各自的计数。按文件顺序流式读取，维持累计基线，忽略其他轮的增量。核对分项与各文件计数，再核对本轮总量。关闭明细不保留会话副本。回归覆盖重复文件、跨分支拆分与部分缺失情况。
 
 ### Claude 普通聊天与 Claude Code
 
@@ -146,3 +187,10 @@ build/live-task --read
 ```
 
 </details>
+
+
+### 主窗口和图表回归
+
+- 在刘海、菜单栏和边栏分别点黑洞。红色关闭按钮与 ⌘W 都应返回原有形态。临时打开不写入偏好，测试中途在设置里选择独立窗口后关闭，确认偏好生效。
+- 选近一年热力图，核对本地日期、首末周、闰日及夏令时。无记录和有记录的零用量分开。把光标停在某格上，确认提示与日期对应。
+- `bash verify.sh --profile --workspace` 使用隔离样例在主窗口轮换任务、Token、概览共 30 次。记录进程物理内存、生命周期峰值和分段 CPU 时间。与日常运行的实机采样分开比较。
