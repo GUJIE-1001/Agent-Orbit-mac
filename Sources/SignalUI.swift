@@ -22,8 +22,8 @@ extension Controller {
         return String(format:value<10 ? "%.1f":"%.0f",value)
     }
     func contextText(_ item:ServiceCard)->String? {
-        guard let value=output.context(item.signal) else {return nil}
-        let pct=Int((Double(value.free)*100/Double(value.limit)).rounded(.down))
+        guard let value=output.context(item.signal),value.limit>0 else {return nil}
+        let pct=max(0,min(100,Int((Double(value.free)*100/Double(value.limit)).rounded(.down))))
         return tr("上下文剩余 ","Context left ")+String(pct)+"%"
     }
     func balance(_ card:ServiceCard)->String? {
@@ -37,11 +37,11 @@ extension Controller {
 }
 
 extension IslandView {
-    func rateLabel(_ value:String,_ box:NSRect,_ size:CGFloat,_ alignment:NSTextAlignment = .center) {
+    func rateLabel(_ value:String,_ box:NSRect,_ size:CGFloat,_ alignment:NSTextAlignment = .center,darkSurface:Bool=false) {
         let font=NSFont.monospacedDigitSystemFont(ofSize:size,weight:.semibold)
         let width=(value as NSString).size(withAttributes:[.font:font]).width
         let actual=min(size,size*(box.width-3)/max(width,1))
-        label(value,box,actual,.semibold,mint,alignment,true)
+        label(value,box,actual,.semibold,darkSurface ? rgb(0x70E6DC):mint,alignment,true)
     }
     // All overview surfaces reserve this space for allowance or balance.
     func allowanceRings(_ item:ServiceCard,_ info:EdgeSummary,in area:NSRect) {
@@ -67,7 +67,7 @@ extension IslandView {
             let color=q.left<=10 ? gold:accent(item)
             if let cg=NSGraphicsContext.current?.cgContext {
                 cg.saveGState();cg.setLineCap(.round);cg.setLineWidth(single ? 5.5:4.5)
-                cg.setStrokeColor(rgb(0xFFFFFF,0.16).cgColor)
+                cg.setStrokeColor(ringTrack.cgColor)
                 cg.strokeEllipse(in:r(cx-radius,cy-radius,radius*2,radius*2))
                 if q.left>0 {
                     cg.addArc(center:.init(x:cx,y:cy),radius:radius,startAngle: -.pi/2,endAngle: -.pi/2+CGFloat(q.left)*2 * .pi/100,clockwise:false)

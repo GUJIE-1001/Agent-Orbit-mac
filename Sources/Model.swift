@@ -3,20 +3,86 @@ import CryptoKit
 import Darwin
 
 enum Agent: String, CaseIterable {
-    case openAI = "ChatGPT", gemini = "Gemini", claude = "Claude"
+    case openAI = "ChatGPT", gemini = "Gemini", antigravity = "Antigravity", claude = "Claude"
     var bundle: String {
         switch self {
         case .openAI: return "com.openai.codex"
         case .gemini: return "com.google.GeminiMacOS"
+        case .antigravity: return "com.google.antigravity"
         case .claude: return "com.anthropic.claudefordesktop"
         }
     }
-    static func find(_ id: String?) -> Agent? { allCases.first { $0.bundle == id } }
+    var appNames: [String] {
+        switch self {
+        case .openAI: return ["Codex", "ChatGPT"]
+        case .gemini: return ["Gemini"]
+        case .antigravity: return ["Antigravity", "Antigravity IDE", "Google Antigravity"]
+        case .claude: return ["Claude", "Claude Code"]
+        }
+    }
+    func matches(bundleIdentifier id: String?, name: String? = nil) -> Bool {
+        if let id {
+            let low = id.lowercased()
+            if low == bundle.lowercased() { return true }
+            if self == .openAI && low == "com.openai.chat" { return true }
+            if self == .antigravity {
+                if low == "com.google.antigravity" || low.hasPrefix("com.google.antigravity.") || low == "com.google.antigravity-ide" { return true }
+            }
+        }
+        if self == .antigravity, let name {
+            let low = name.lowercased()
+            if low == "antigravity" || low == "antigravity ide" || low == "google antigravity" { return true }
+        }
+        return false
+    }
+    static func find(_ id: String?, name: String? = nil) -> Agent? {
+        if let exact = allCases.first(where: { $0.matches(bundleIdentifier: id) }) { return exact }
+        if let name { return allCases.first(where: { $0.matches(bundleIdentifier: nil, name: name) }) }
+        return nil
+    }
+    static func find(_ app: NSRunningApplication?) -> Agent? {
+        guard let app else { return nil }
+        return find(app.bundleIdentifier, name: app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent)
+    }
+    func runningApps() -> [NSRunningApplication] {
+        let direct = NSRunningApplication.runningApplications(withBundleIdentifier: bundle)
+        if !direct.isEmpty && self != .openAI && self != .antigravity { return direct }
+        let matched = NSWorkspace.shared.runningApplications.filter {
+            !$0.isTerminated && matches(bundleIdentifier: $0.bundleIdentifier,
+                                        name: $0.localizedName ?? $0.bundleURL?.deletingPathExtension().lastPathComponent)
+        }
+        return matched.isEmpty ? direct : matched
+    }
     func openApp() {
-        guard let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundle) else {return}
-        let config=NSWorkspace.OpenConfiguration()
-        config.activates=true
-        NSWorkspace.shared.openApplication(at:url, configuration:config)
+        if let running = runningApps().first(where: { !$0.isTerminated && $0.activationPolicy == .regular }) {
+            running.unhide()
+            if running.activate(options: []) { return }
+        }
+        var url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+        if url == nil && self == .openAI {
+            url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.openai.chat")
+        }
+        if url == nil && self == .antigravity {
+            for alt in ["com.google.Antigravity", "com.google.antigravity-ide", "com.google.antigravity.ide"] {
+                if let found = NSWorkspace.shared.urlForApplication(withBundleIdentifier: alt) { url = found; break }
+            }
+        }
+        if url == nil && self == .antigravity {
+            for root in [URL(fileURLWithPath: "/Applications"), fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")] {
+                for appName in ["Antigravity.app", "Antigravity IDE.app"] {
+                    let candidate = root.appendingPathComponent(appName)
+                    if fm.fileExists(atPath: candidate.path) { url = candidate; break }
+                }
+                if url != nil { break }
+            }
+        }
+        guard let url else {
+            if self == .antigravity { Agent.gemini.openApp() }
+            return
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: config)
     }
 }
 
@@ -28,6 +94,43 @@ enum Language {
     static var english = defaults.string(forKey:"language") == "en"
 }
 func tr(_ zh:String,_ en:String)->String {Language.english ? en:zh}
+
+enum OrbitTheme:String,CaseIterable {
+    case glass,light,dark,warm
+    static var current:OrbitTheme = {
+        #if VERIFY
+        return .glass
+        #else
+        let raw=defaults.string(forKey:"orbit.theme") ?? ""
+        if raw == "obsidian" {return .dark}
+        return OrbitTheme(rawValue:raw) ?? .glass
+        #endif
+    }()
+    static func save(_ theme:OrbitTheme) {
+        current=theme
+        #if !VERIFY
+        defaults.set(theme.rawValue,forKey:"orbit.theme")
+        #endif
+    }
+    var isLight:Bool {self == .light || self == .warm}
+    var isTranslucent:Bool {self == .glass}
+    var title:String {
+        switch self {
+        case .glass:return tr("液态玻璃","Glass")
+        case .light:return tr("浅色","Light")
+        case .dark:return tr("深色","Dark")
+        case .warm:return tr("暖色","Warm")
+        }
+    }
+    var symbol:String {
+        switch self {
+        case .glass:return "drop.halffull"
+        case .light:return "sun.max.fill"
+        case .dark:return "moon.fill"
+        case .warm:return "leaf.fill"
+        }
+    }
+}
 
 func dict(_ data: Data) -> JSON? { (try? JSONSerialization.jsonObject(with: data)) as? JSON }
 func unix(_ x: Any?) -> Date? {
@@ -149,8 +252,13 @@ struct Quota: Equatable {
         }
         return nil
     }
-    static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false) -> Quota? {
-        if !claude && ((raw["limitId"] ?? raw["limit_id"]) as? String)?.lowercased() != "codex" {return nil}
+    static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false, allowUnscopedCodex: Bool = false) -> Quota? {
+        if !claude {
+            let id=(raw["limitId"] ?? raw["limit_id"]) as? String
+            if let id {
+                guard id.lowercased()=="codex" else {return nil}
+            } else if !allowUnscopedCodex {return nil}
+        }
         var p = WindowLimit(raw[claude ? "five_hour":"primary"], minutes:300)
         var w = WindowLimit(raw[claude ? "seven_day":"secondary"], minutes:10080)
         // Some Codex plans expose just one seven-day limit as "primary".
@@ -170,12 +278,13 @@ struct Job: Equatable {
     var uncertain = false
     var threadID:UUID?
     var questionID:String?
-    var isGravity:Bool {agent == .gemini && id.hasPrefix("ag:")}
+    var isGravity:Bool {agent == .antigravity || id.hasPrefix("ag:")}
     var isClaudeCode:Bool {agent == .claude && id.hasPrefix("cc:")}
-    var app: String {isClaudeCode ? "Claude Code" : isGravity ? "Antigravity" : isCodex ? "Codex" : agent.rawValue}
+    var isGeminiCLI:Bool {agent == .gemini && id.hasPrefix("gcli:")}
+    var app: String {isClaudeCode ? "Claude Code" : isGravity ? "Antigravity" : isGeminiCLI ? "Gemini CLI" : isCodex ? "Codex" : agent.rawValue}
     var displayTitle:String {
         if !title.isEmpty && !defaults.bool(forKey:"private") {return title}
-        let kind = isCodex || isGravity || isClaudeCode ? tr("任务","task"):tr("回复","reply")
+        let kind = isCodex || isGravity || isClaudeCode || isGeminiCLI ? tr("任务","task"):tr("回复","reply")
         return app+" "+kind+"  ·  "+hm(start)
     }
 }
@@ -218,6 +327,7 @@ struct Snapshot: Equatable {
     var codex: Quota?
     var claude: Quota?
     var gemini: Quota?
+    var antigravity: Quota?
     var claudeSample: Date?
     var claudeReadings=[ClaudeReading]()
     var geminiCount: Int?
@@ -227,7 +337,12 @@ struct Snapshot: Equatable {
     var geminiAvailable = false
     var cgLog = false
     func quota(_ a: Agent) -> Quota? {
-        switch a {case .openAI: return codex; case .claude: return claude; case .gemini: return gemini}
+        switch a {
+        case .openAI: return codex
+        case .claude: return claude
+        case .gemini: return gemini
+        case .antigravity: return antigravity
+        }
     }
     func timestamp(_ a:Agent)->Date? {
         quota(a)?.date ?? (a == .gemini ? geminiSample : a == .claude ? claudeSample : nil)
@@ -284,5 +399,104 @@ struct CacheSample: Codable, Equatable {
     static func measured(_ hit:Int?,_ input:Int?) -> Self? {
         guard let hit,let input,(1...1_000_000_000_000).contains(input),(0...input).contains(hit) else {return nil}
         return Self(hit:hit,miss:input-hit)
+    }
+}
+
+// Published context window capacities for recognized model families when a
+// client records exact single-call prompt tokens + model ID without repeating
+// context_window on every line. Unknown models return nil — never guess.
+enum ModelContextWindow {
+    private static let lock=NSLock()
+    private static var dynamicLimits=[String:Int]()
+
+    static func recordLimit(for model:String,_ raw:Any?) {
+        guard let n=raw as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),
+              let limit=n as? Int,(4096...10_000_000).contains(limit) else {return}
+        let key=model.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else {return}
+        lock.lock()
+        dynamicLimits[key]=limit
+        lock.unlock()
+    }
+
+    static func recordedLimit(for model:String?)->Int? {
+        guard let key=model?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),!key.isEmpty else {return nil}
+        lock.lock(); defer {lock.unlock()}
+        return dynamicLimits[key]
+    }
+
+    static func limit(for model:String?,explicit:Int?=nil,dynamic:Int?=nil,used:Int?=nil)->Int? {
+        if let explicit,(4096...10_000_000).contains(explicit) {return explicit}
+        if let dynamic,(4096...10_000_000).contains(dynamic) {return dynamic}
+        if let cached=recordedLimit(for:model),(4096...10_000_000).contains(cached) {return cached}
+        guard var key=model?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),!key.isEmpty else {return nil}
+        if let slash=key.lastIndex(of:"/") {key=String(key[key.index(after:slash)...])}
+        if let dot=key.range(of:"anthropic.") {key=String(key[dot.upperBound...])}
+        if let colon=key.firstIndex(of:":"),!key.contains("[1m]") {
+            let prefix=String(key[..<colon])
+            if !prefix.isEmpty {key=prefix}
+        }
+        // Gemini 1.5 / 2.0 / 2.5 / 3 / 4
+        if key.hasPrefix("gemini-4") || key.hasPrefix("gemini-3") ||
+           key.hasPrefix("gemini-2.5") || key.hasPrefix("gemini-2.0") || key.hasPrefix("gemini-2-") {
+            return 1_048_576
+        }
+        if key.hasPrefix("gemini-1.5-pro") {return 2_097_152}
+        if key.hasPrefix("gemini-1.5") {return 1_048_576}
+        // Claude 3.5 / 3.7 / 4.x
+        if key.hasPrefix("claude-") {
+            if key.contains("[1m]") || key.contains("-1m") || key.hasSuffix("1m") {return 1_000_000}
+            let isClaude4=key.hasPrefix("claude-4") || key.hasPrefix("claude-opus-4") ||
+                key.hasPrefix("claude-sonnet-4") || key.hasPrefix("claude-haiku-4")
+            if isClaude4 {
+                if let used,used>200_000,used<=1_000_000 {return 1_000_000}
+                return 200_000
+            }
+            if key.hasPrefix("claude-3-7") || key.hasPrefix("claude-3.7") ||
+               key.hasPrefix("claude-3-5") || key.hasPrefix("claude-3.5") ||
+               key.hasPrefix("claude-3-opus") || key.hasPrefix("claude-3-sonnet") ||
+               key.hasPrefix("claude-3-haiku") {
+                return 200_000
+            }
+            return nil
+        }
+        // OpenAI GPT / o-series
+        if key.hasPrefix("gpt-5") || key.hasPrefix("codex-") {return 400_000}
+        if key.hasPrefix("gpt-4.1") {return 1_047_576}
+        if key.hasPrefix("gpt-4o") || key.hasPrefix("gpt-4-turbo") {return 128_000}
+        if key=="o1" || key.hasPrefix("o1-") || key=="o3" || key.hasPrefix("o3-") || key=="o4" || key.hasPrefix("o4-") {
+            return 200_000
+        }
+        // DeepSeek
+        if key.hasPrefix("deepseek-v3") || key.hasPrefix("deepseek-r1") ||
+           key.hasPrefix("deepseek-chat") || key.hasPrefix("deepseek-reasoner") {
+            return 128_000
+        }
+        // Qwen
+        if key.hasPrefix("qwen3") || key.hasPrefix("qwen-3") {
+            if key.contains("1m") {return 1_000_000}
+            if let used,used>131_072,used<=262_144 {return 262_144}
+            return 131_072
+        }
+        if key.hasPrefix("qwen2.5") || key.hasPrefix("qwen-2.5") || key.hasPrefix("qwq-") {return 131_072}
+        // Kimi / Moonshot
+        if key.hasPrefix("kimi-k2-0711") {return 131_072}
+        if key.hasPrefix("kimi-k2") {return 262_144}
+        if key.hasPrefix("moonshot-v1-128k") {return 131_072}
+        if key.hasPrefix("moonshot-v1-32k") {return 32_768}
+        if key.hasPrefix("moonshot-v1-8k") {return 8_192}
+        // Zhipu GLM
+        if key.hasPrefix("glm-4-long") {return 1_000_000}
+        if key.hasPrefix("glm-5") || key.hasPrefix("glm-4.7") || key.hasPrefix("glm-4.6") {return 200_000}
+        if key.hasPrefix("glm-4.5") || key.hasPrefix("glm-4-plus") || key.hasPrefix("glm-4-air") || key.hasPrefix("glm-4-flash") {
+            return 131_072
+        }
+        // MiniMax
+        if key.hasPrefix("minimax-m2") {return 204_800}
+        if key.hasPrefix("minimax-m1") || key.hasPrefix("minimax-text-01") {return 1_000_000}
+        // Grok
+        if key.hasPrefix("grok-4") || key.hasPrefix("grok-code") {return 256_000}
+        if key.hasPrefix("grok-3") {return 131_072}
+        return nil
     }
 }

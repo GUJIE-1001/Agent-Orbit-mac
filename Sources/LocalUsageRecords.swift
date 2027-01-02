@@ -247,8 +247,84 @@ extension LocalUsageIndex {
                 }
             }
             return nil
+        case .openclaw:
+            guard let msg=row["message"] as? JSON,msg["role"] as? String=="assistant",
+                  let u=msg["usage"] as? JSON else {return nil}
+            let input=u["input"] ?? u["inputTokens"] ?? u["input_tokens"] ?? u["prompt_tokens"]
+            let output=u["output"] ?? u["outputTokens"] ?? u["output_tokens"] ?? u["completion_tokens"]
+            let read=u["cacheRead"] ?? u["cache_read_input_tokens"] ?? u["cacheReadTokens"] ?? u["cached_tokens"]
+            let write=u["cacheWrite"] ?? u["cache_creation_input_tokens"] ?? u["cacheWriteTokens"]
+            let reasoning=u["reasoning"] ?? u["reasoningTokens"] ?? u["reasoning_tokens"]
+            let total=u["totalTokens"] ?? u["total_tokens"] ?? u["total"]
+            let id=row["id"] ?? msg["id"] ?? row["messageId"]
+            let at=row["timestamp"] ?? msg["timestamp"]
+            let model=msg["model"] ?? row["model"]
+            return measured("openclaw",id:id,at:at,model:model,input:input,output:output,
+                            read:read,write:write,reasoning:reasoning,total:total,separate:true)
+        case .cursor:
+            let msg=row["message"] as? JSON
+            if let role=(msg?["role"] ?? row["role"]) as? String,role != "assistant" {return nil}
+            guard let u=(msg?["usage"] ?? row["usage"] ?? row["tokenUsage"] ?? row["metrics"]) as? JSON else {return nil}
+            let input=u["inputTokens"] ?? u["input_tokens"] ?? u["prompt_tokens"] ?? u["input"]
+            let output=u["outputTokens"] ?? u["output_tokens"] ?? u["completion_tokens"] ?? u["output"]
+            let read=u["cacheReadTokens"] ?? u["cache_read_input_tokens"] ?? u["cacheRead"] ?? u["cached_tokens"]
+            let write=u["cacheWriteTokens"] ?? u["cache_creation_input_tokens"] ?? u["cacheWrite"]
+            let reasoning=u["reasoningTokens"] ?? u["reasoning_tokens"] ?? u["reasoning"]
+            let total=u["totalTokens"] ?? u["total_tokens"] ?? u["total"]
+            let id=row["id"] ?? msg?["id"] ?? row["requestId"] ?? row["turnId"]
+            let at=row["timestamp"] ?? msg?["timestamp"] ?? row["createdAt"]
+            let model=msg?["model"] ?? row["model"] ?? u["model"]
+            return measured("cursor",id:id,at:at,model:model,input:input,output:output,
+                            read:read,write:write,reasoning:reasoning,total:total,separate:true)
         default:return nil
         }
+    }
+
+    static func opencodeMessage(_ row:JSON,id fallbackID:String)->ProviderEvent? {
+        guard row["role"] as? String=="assistant",let tokens=row["tokens"] as? JSON else {return nil}
+        let cache=tokens["cache"] as? JSON
+        let time=row["time"] as? JSON
+        let at=time?["completed"] ?? time?["created"] ?? row["timestamp"]
+        return measured("opencode",id:row["id"] ?? fallbackID,at:at,model:row["modelID"] ?? row["model"],
+                        input:tokens["input"],output:tokens["output"],
+                        read:cache?["read"] ?? tokens["cacheRead"],write:cache?["write"] ?? tokens["cacheWrite"],
+                        reasoning:tokens["reasoning"],total:tokens["total"],separate:true)
+    }
+
+    static func copilotLine(_ row:JSON,session:String)->[ProviderEvent] {
+        let kind=(row["type"] as? String) ?? ""
+        let data=row["data"] as? JSON ?? row
+        let at=row["timestamp"] ?? data["timestamp"]
+        if kind=="session.shutdown",let metrics=data["modelMetrics"] as? [String:JSON] {
+            var out=[ProviderEvent]()
+            for (model,entry) in metrics.sorted(by:{$0.key<$1.key}) {
+                guard let u=entry["usage"] as? JSON else {continue}
+                let key="\(session)#\(model)"
+                if let e=measured("copilot-summary",id:key,at:at,model:model,
+                                  input:u["inputTokens"] ?? u["input_tokens"],
+                                  output:u["outputTokens"] ?? u["output_tokens"],
+                                  read:u["cacheReadTokens"] ?? u["cache_read_input_tokens"],
+                                  write:u["cacheWriteTokens"] ?? u["cache_creation_input_tokens"],
+                                  reasoning:u["reasoningTokens"] ?? u["reasoning_tokens"],
+                                  total:u["totalTokens"] ?? u["total_tokens"],separate:true) {
+                    out.append(e)
+                }
+            }
+            return out
+        }
+        guard let u=(data["usage"] ?? row["usage"]) as? JSON else {return []}
+        let id=row["id"] ?? data["messageId"] ?? data["id"]
+        let model=data["model"] ?? row["model"] ?? u["model"]
+        if let e=measured("copilot",id:id,at:at,model:model,
+                          input:u["inputTokens"] ?? u["input_tokens"] ?? u["prompt_tokens"],
+                          output:u["outputTokens"] ?? u["output_tokens"] ?? u["completion_tokens"],
+                          read:u["cacheReadTokens"] ?? u["cache_read_input_tokens"] ?? u["cached_tokens"],
+                          write:u["cacheWriteTokens"] ?? u["cache_creation_input_tokens"],
+                          reasoning:u["reasoningTokens"] ?? u["reasoning_tokens"],
+                          total:u["totalTokens"] ?? u["total_tokens"],separate:true) {
+            return [e]
+        }
+        return []
     }
 }
 
@@ -275,12 +351,20 @@ enum LocalUsageSQLite {
             func number(_ column:Int32) -> Int? {
                 sqlite3_column_type(stmt,column)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,column)):nil
             }
+            func timestamp(_ column:Int32) -> Any? {
+                switch sqlite3_column_type(stmt,column) {
+                case SQLITE_INTEGER:return Int(sqlite3_column_int64(stmt,column))
+                case SQLITE_FLOAT:return sqlite3_column_double(stmt,column)
+                case SQLITE_TEXT:return text(column)
+                default:return nil
+                }
+            }
             var events=[ProviderEvent]()
             while true {
                 switch sqlite3_step(stmt) {
                 case SQLITE_DONE:return events
                 case SQLITE_ROW:
-                    if provider == .tencent {
+                    if provider == .tencent || provider == .workbuddy {
                         // WorkBuddy's legacy database stores session totals
                         // only. Splitting them into prompt/output invents data.
                         guard let session=text(0),!session.isEmpty,let stamp=number(1),let date=unix(stamp),
@@ -288,6 +372,19 @@ enum LocalUsageSQLite {
                         let hash=Data(SHA256.hash(data:Data(session.utf8)).prefix(16)).base64EncodedString()
                         let event=ProviderEvent(id:"local:workbuddy:"+hash,date:date,total:total)
                         if event.usable {events.append(event)}
+                    } else if provider == .hermes {
+                        // Hermes normalizes input_tokens to fresh input (excluding cache).
+                        // output_tokens already includes reasoning_tokens.
+                        if let event=LocalUsageIndex.event("hermes",id:text(0),at:timestamp(1),model:text(2),
+                            input:number(3),output:number(4),read:number(5),write:number(6),disjoint:true) {
+                            events.append(event)
+                        }
+                    } else if provider == .opencode {
+                        if let event=LocalUsageIndex.measured("opencode",id:text(0),at:timestamp(1),model:text(2),
+                            input:number(3),output:number(4),read:number(5),write:number(6),reasoning:number(7),
+                            total:number(8),separate:true) {
+                            events.append(event)
+                        }
                     } else if modern {
                         if let event=LocalUsageIndex.measured("glm",id:text(0),at:number(1),model:text(2),
                             input:number(3),output:number(4),read:number(5),write:number(6),reasoning:number(7),
@@ -300,7 +397,49 @@ enum LocalUsageSQLite {
                 }
             }
         }
-        if provider == .tencent {
+        if provider == .hermes {
+            if let rows=query("""
+                SELECT session_id || ':' || COALESCE(model,'') || ':' || COALESCE(task,''),
+                       COALESCE(last_seen, first_seen), model,
+                       COALESCE(input_tokens,0), COALESCE(output_tokens,0),
+                       cache_read_tokens, cache_write_tokens
+                  FROM session_model_usage
+                 WHERE COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_read_tokens,0)+COALESCE(cache_write_tokens,0) > 0
+                """),!rows.isEmpty {return rows}
+            return query("""
+                SELECT id, COALESCE(ended_at, started_at), model,
+                       COALESCE(input_tokens,0), COALESCE(output_tokens,0),
+                       cache_read_tokens, cache_write_tokens
+                  FROM sessions
+                 WHERE COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_read_tokens,0)+COALESCE(cache_write_tokens,0) > 0
+                """)
+        }
+        if provider == .opencode {
+            return query("""
+                SELECT id,
+                       COALESCE(json_extract(data,'$.time.completed'), time_updated, time_created),
+                       json_extract(data,'$.modelID'),
+                       json_extract(data,'$.tokens.input'),
+                       json_extract(data,'$.tokens.output'),
+                       json_extract(data,'$.tokens.cache.read'),
+                       json_extract(data,'$.tokens.cache.write'),
+                       json_extract(data,'$.tokens.reasoning'),
+                       json_extract(data,'$.tokens.total')
+                  FROM message
+                 WHERE json_valid(data) AND json_extract(data,'$.role')='assistant'
+                   AND json_type(data,'$.tokens')='object'
+                """)
+        }
+        if provider == .cursor {
+            // Optional read-only usage rows from Cursor chat store.db; never touches state.vscdb auth.
+            return query("""
+                SELECT id, COALESCE(updated_at, created_at), model,
+                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+                  FROM messages
+                 WHERE COALESCE(input_tokens,0)+COALESCE(output_tokens,0) > 0
+                """) ?? []
+        }
+        if provider == .tencent || provider == .workbuddy {
             return query("SELECT session_id, updated_at, used FROM session_usage WHERE used>0")
         }
         if provider == .glm {

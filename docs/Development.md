@@ -16,32 +16,35 @@ The app archive is `build/Agent-Orbit.zip`. The scripts sign locally without App
 
 | Path | Responsibility |
 | --- | --- |
-| [Sources/Controller.swift](../Sources/Controller.swift) | Panel state, active client, timers, and alert queue |
-| [Sources/Permission.swift](../Sources/Permission.swift) | Desktop approval controls and question routing |
-| [Sources/IslandView.swift](../Sources/IslandView.swift) | Retina drawing, hit testing, and partial redraws |
-| [Sources/Panel.swift](../Sources/Panel.swift) · [TaskList.swift](../Sources/TaskList.swift) | Panel geometry and task rows |
-| [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [Chart.swift](../Sources/Chart.swift) | Codex session indexing, archive decoding, and charts |
-| [Sources/ClaudeTokens.swift](../Sources/ClaudeTokens.swift) | Claude chat attribution and Code logs |
-| [ProviderHub.swift](../Sources/ProviderHub.swift) · [ProviderView.swift](../Sources/ProviderView.swift) · [ProviderActions.swift](../Sources/ProviderActions.swift) | Service setup, actions, and provider state |
-| [Presentation.swift](../Sources/Presentation.swift) · [EdgeDock.swift](../Sources/EdgeDock.swift) · [EdgeSummary.swift](../Sources/EdgeSummary.swift) | Display modes, dock geometry, and service summaries |
-| [ServiceInventory.swift](../Sources/ServiceInventory.swift) · [ServiceList.swift](../Sources/ServiceList.swift) · [ServiceStrip.swift](../Sources/ServiceStrip.swift) | App discovery, active-first ordering, and card scrolling |
-| [ProviderCompletion.swift](../Sources/ProviderCompletion.swift) · [CodeTurns.swift](../Sources/CodeTurns.swift) · [DatabaseTurns.swift](../Sources/DatabaseTurns.swift) | Completion events, CLI turns, and database records |
-| [ProviderJournal.swift](../Sources/ProviderJournal.swift) · [ProviderWindows.swift](../Sources/ProviderWindows.swift) | Recent task history and desktop control matching |
-| [TaskPort.swift](../Sources/TaskPort.swift) · [orbit-task.swift](../Tools/orbit-task.swift) · [DeepTasks.swift](../Sources/DeepTasks.swift) | Local event port, CLI reporter, and DeepSeek request groups |
-| [ZstdReader.c](../Sources/ZstdReader.c) · [Decoder](../Vendor/zstd/) | Bounded decoding of compressed Harness sessions |
-| [PlanFetch.swift](../Sources/PlanFetch.swift) · [PlanTransport.swift](../Sources/PlanTransport.swift) · [LocalUsage.swift](../Sources/LocalUsage.swift) | Plan endpoints, transport, and local readers |
-| [DeepSeek.swift](../Sources/DeepSeek.swift) · [DeepSeekMeter.swift](../Sources/DeepSeekMeter.swift) · [DeepStatement.swift](../Sources/DeepStatement.swift) · [DeepStorage.swift](../Sources/DeepStorage.swift) | DeepSeek responses, relay metering, statements, and persistence |
-| [Sources/WindowVisibility.swift](../Sources/WindowVisibility.swift) | Screen visibility and window occlusion |
-| [Sources/Model.swift](../Sources/Model.swift) | Clients, quotas, tasks, and memory readings |
-| [Sources/Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) | Codex and desktop client observation |
-| [Sources/VisibleStatus.swift](../Sources/VisibleStatus.swift) · [GeminiUsage.swift](../Sources/GeminiUsage.swift) | Visible usage controls and Gemini limits |
-| [Sources/Antigravity.swift](../Sources/Antigravity.swift) | On-demand Gemini model limits from Antigravity |
+| [Sources/main.swift](../Sources/main.swift) · [Controller.swift](../Sources/Controller.swift) | App entry point, panel state, active client, timers, and alert queue |
+| [Sources/Presentation.swift](../Sources/Presentation.swift) · [Panel.swift](../Sources/Panel.swift) | Five display modes, tiered menu-bar gesture drawer, temporary workspace window, and animations |
+| [Sources/FloatingOrb.swift](../Sources/FloatingOrb.swift) | Draggable Floating Orb mode with black-hole shader core, dynamic orbital arc, quota ring, and telemetry pill |
+| [Sources/EdgeDock.swift](../Sources/EdgeDock.swift) · [EdgeSummary.swift](../Sources/EdgeSummary.swift) | Edge Dock geometry, G3 smooth fillets, idle peek easter egg, and service summaries |
+| [Sources/Workspace.swift](../Sources/Workspace.swift) · [WorkspaceHome.swift](../Sources/WorkspaceHome.swift) · [WorkspaceDetail.swift](../Sources/WorkspaceDetail.swift) | Standalone Bento dashboard (14 pt Laws of UX grid), Mac Memory header pill, stacked activity bar, and detail views |
+| [Sources/OrbitGlass.swift](../Sources/OrbitGlass.swift) | Four-layer Liquid Glass renderer and 4 global appearance themes (Liquid Glass, Light, Dark, Warm) |
+| [Sources/IslandView.swift](../Sources/IslandView.swift) · [TaskList.swift](../Sources/TaskList.swift) · [TaskDetail.swift](../Sources/TaskDetail.swift) | Retina drawing, hit testing, partial redraws, task rows, and turn breakdown view |
+| [Sources/Permission.swift](../Sources/Permission.swift) · [SignalUI.swift](../Sources/SignalUI.swift) | In-place desktop approval buttons, Codex question replies, and floating alert overlays |
+| [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [ClaudeTokens.swift](../Sources/ClaudeTokens.swift) | Codex session indexing, archive decoding, preserved deleted-session history, and Claude token attribution |
+| [Sources/Chart.swift](../Sources/Chart.swift) · [UsageStyle.swift](../Sources/UsageStyle.swift) · [OutputRate.swift](../Sources/OutputRate.swift) | Trend/Bar charts, annual hover-focus HeatMap, 3D optical glass Skyline, and real-time `tok/s` / `tok/min` engine |
+| [Sources/LocalUsage.swift](../Sources/LocalUsage.swift) · [LocalUsageRecords.swift](../Sources/LocalUsageRecords.swift) | Multi-client local JSONL / SQLite session parsers for OpenCode, Hermes, OpenClaw, WorkBuddy, Cursor, Kimi, Copilot, etc. |
+| [Sources/ProviderHub.swift](../Sources/ProviderHub.swift) · [ProviderView.swift](../Sources/ProviderView.swift) · [ProviderActions.swift](../Sources/ProviderActions.swift) | Service setup, actions, and provider state across all 19 tracked clients |
+| [Sources/ServiceInventory.swift](../Sources/ServiceInventory.swift) · [ServiceList.swift](../Sources/ServiceList.swift) · [ServiceStrip.swift](../Sources/ServiceStrip.swift) | App discovery, active-first ordering, and card scrolling |
+| [Sources/ProviderCompletion.swift](../Sources/ProviderCompletion.swift) · [CodeTurns.swift](../Sources/CodeTurns.swift) · [CodeActivity.swift](../Sources/CodeActivity.swift) · [DatabaseTurns.swift](../Sources/DatabaseTurns.swift) · [ProviderTurn.swift](../Sources/ProviderTurn.swift) | Completion events, Claude Code process/hook telemetry, CLI turns, and database records |
+| [Sources/ProviderJournal.swift](../Sources/ProviderJournal.swift) · [ProviderWindows.swift](../Sources/ProviderWindows.swift) | Recent task history and desktop control matching |
+| [Sources/TaskPort.swift](../Sources/TaskPort.swift) · [Tools/orbit-task.swift](../Tools/orbit-task.swift) · [DeepTasks.swift](../Sources/DeepTasks.swift) | Local event port, CLI hook reporter & in-place approval bridge, and DeepSeek request groups |
+| [Sources/ZstdReader.c](../Sources/ZstdReader.c) · [Vendor/zstd/](../Vendor/zstd/) | Bounded decoding of compressed Harness sessions |
+| [Sources/PlanFetch.swift](../Sources/PlanFetch.swift) · [PlanTransport.swift](../Sources/PlanTransport.swift) · [PlanAccount.swift](../Sources/PlanAccount.swift) · [PlanModels.swift](../Sources/PlanModels.swift) · [PlanControl.swift](../Sources/PlanControl.swift) | Plan endpoints, transport, OAuth/CLI account bindings, and quota parsers |
+| [Sources/DeepSeek.swift](../Sources/DeepSeek.swift) · [DeepSeekMeter.swift](../Sources/DeepSeekMeter.swift) · [DeepStatement.swift](../Sources/DeepStatement.swift) · [DeepStorage.swift](../Sources/DeepStorage.swift) | DeepSeek responses, relay metering, statements, and SQLite persistence |
+| [Sources/WindowVisibility.swift](../Sources/WindowVisibility.swift) | Multi-display screen visibility, minimized detection, and window occlusion |
+| [Sources/Model.swift](../Sources/Model.swift) · [Codex.swift](../Sources/Codex.swift) · [Clients.swift](../Sources/Clients.swift) · [KimiWork.swift](../Sources/KimiWork.swift) | Clients, quotas, tasks, context window occupancy, memory readings, and Codex/desktop observers |
+| [Sources/VisibleStatus.swift](../Sources/VisibleStatus.swift) · [GeminiUsage.swift](../Sources/GeminiUsage.swift) · [Antigravity.swift](../Sources/Antigravity.swift) | Visible usage controls, Gemini limits, and standalone Antigravity client/CLI telemetry |
 | [Sources/ChromeUsage.swift](../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../Sources/UsageSchedule.swift) | Chrome requests and refresh scheduling |
+| [Sources/RankingStore.swift](../Sources/RankingStore.swift) · [RankingView.swift](../Sources/RankingView.swift) | Model leaderboard cache, validation, and segmented field rankings |
 | [Browser/](../Browser/) | Manifest V3 extension, native messaging, and installer |
-| [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../OrbitArt.swift) | Idle animation and menu bar artwork |
-| [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | Application icon and service marks |
-| [Tests/](../Tests/) | Native, browser, and installer tests |
-| [docs/images/v3/](images/v3/) | Version 3 previews rendered with synthetic records |
+| [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../OrbitArt.swift) | Idle notch animation, dynamic menu bar icons, theme-adaptive glyph ink, and build-time halo artwork |
+| [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | Application icon and official service brand marks |
+| [Tests/](../Tests/) | Native, UI verification, performance, browser, and installer tests |
+| [docs/images/v3.1/](images/v3.1/) | Version 3.1 previews rendered with synthetic records |
 
 ## Tests with synthetic data
 

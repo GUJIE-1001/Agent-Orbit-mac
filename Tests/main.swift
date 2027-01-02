@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import ApplicationServices
 signal(SIGPIPE,SIG_IGN)
 func require(_ truth:Bool, _ message:String) {
     if !truth {print("FAIL",message);exit(1)}
@@ -153,9 +154,16 @@ func checkAccounts() {
         require(!AntigravityUsage.matches(Data(line.utf8),tag:tag),"reject mismatched, missing and ambiguous CLI account")
     }
     let g=gravity([seven,five])
-    require(g?.limits(.gemini).map(\.left)==[73,33] && g?.plan==nil && g?.week?.reset==Date(timeIntervalSince1970:Double(week)),
+    require(g?.limits(.antigravity).map(\.left)==[73,33] && g?.plan==nil && g?.week?.reset==Date(timeIntervalSince1970:Double(week)),
             "Antigravity uses the correct model family and independent reset dates")
-    require(gravity([seven])?.limits(.gemini).map(\.left)==[33] && gravity([])==nil,"Antigravity partial and missing data")
+    require(gravity([seven])?.limits(.antigravity).map(\.left)==[33] && gravity([])==nil,"Antigravity partial and missing data")
+    require(Agent.find("com.google.antigravity") == .antigravity &&
+            Agent.find("com.google.Antigravity") == .antigravity &&
+            Agent.find(nil,name:"Antigravity") == .antigravity &&
+            Agent.find(Agent.gemini.bundle) == .gemini,"Antigravity and Gemini resolve as distinct native agents")
+    var splitSnap=Snapshot()
+    splitSnap.gemini=active; splitSnap.antigravity=g
+    require(splitSnap.quota(.gemini)==active && splitSnap.quota(.antigravity)==g,"Snapshot stores Gemini and Antigravity quotas independently")
     for invalid in [true,-1.0,1.1,"0.9"] as [Any] {
         var bad=five;bad["remaining_fraction"]=invalid
         require(gravity([bad])==nil,"Antigravity rejects invalid ratios")
@@ -278,4 +286,136 @@ require(run.state == .busy && done.state == .finished,"Claude desktop active and
 require(claude.observe(.claude,done.state,at:start)==nil && !claude.active,"old reply ignored on launch")
 require(claude.observe(.claude,run.state,at:start)==nil && claude.active,"Claude in progress")
 require(claude.observe(.claude,done.state,at:later)?.end == .done && !claude.active && claude.observe(.claude,done.state,at:later)==nil,"Claude confirmed completion, exactly once")
+require(GeminiMode.isExitButton("Exit Antigravity") && GeminiMode.isExitButton("退出 Antigravity") && GeminiMode.isExitButton("關閉 Antigravity"),
+        "GeminiMode recognizes localized Exit Antigravity controls")
+require(!GeminiMode.isExitButton("Toggle Antigravity") && !GeminiMode.isExitButton("开启/关闭 Antigravity") && !GeminiMode.isExitButton("Antigravity"),
+        "GeminiMode never mistakes the entry switcher for Antigravity active state")
+require(GeminiMode.isLocalWebView(URL(string:"http://127.0.0.1:9897/c/123")) &&
+        GeminiMode.isLocalWebView(URL(string:"http://localhost:27182/")) &&
+        !GeminiMode.isLocalWebView(URL(string:"https://gemini.google.com/app")),
+        "GeminiMode restricts CodeMode webview detection to local Jetski origins")
+require(GeminiMode.resolve(exitButton:true,chatComposer:true,localWebView:false,menuChecked:false) &&
+        GeminiMode.resolve(exitButton:false,chatComposer:false,localWebView:true,menuChecked:false) &&
+        !GeminiMode.resolve(exitButton:false,chatComposer:true,localWebView:true,menuChecked:false) &&
+        !GeminiMode.resolve(exitButton:false,chatComposer:false,localWebView:false,menuChecked:false) &&
+        GeminiMode.resolve(windowTitle:"Antigravity",exitButton:false,chatComposer:false,localWebView:false,menuChecked:false) &&
+        GeminiMode.resolve(exitButton:false,chatComposer:false,localWebView:false,menuChecked:true),
+        "GeminiMode resolves Antigravity vs Gemini Chat cleanly even with hidden webviews")
+require(!GeminiMode.isChatComposerButton("Toggle Antigravity") && !GeminiMode.isChatComposerButton("开启/关闭 Antigravity") &&
+        GeminiMode.isChatComposerButton("发送") && GeminiMode.isChatComposerButton("Send"),
+        "persistent toggle toolbar button never suppresses Antigravity webview detection")
+
+// Phase 2 tests: Codex refresh policy, CLI-only rollout fallback, multi-path binary discovery, Antigravity local RPC & cache
+do {
+    let baseTime=Date()
+    let resetAt=baseTime.addingTimeInterval(600)
+    let codexQ=Quota(primary:WindowLimit(left:40,reset:resetAt,minutes:300),
+                     week:WindowLimit(left:82,reset:baseTime.addingTimeInterval(86400*4),minutes:10080),
+                     date:baseTime,plan:"Plus",live:true)
+    var policy=CodexRefreshPolicy()
+    require(policy.nextResetTrigger(for:codexQ,now:baseTime)==resetAt.addingTimeInterval(30),
+            "CodexRefreshPolicy schedules reset boundary wake-up at resetsAt + 30s")
+    require(policy.adaptiveCooldown(active:true,burnPerMin:nil,foregroundOrDesk:false,nearReset:false)==180 &&
+            policy.adaptiveCooldown(active:false,burnPerMin:25_000,foregroundOrDesk:false,nearReset:false)==180 &&
+            policy.adaptiveCooldown(active:false,burnPerMin:nil,foregroundOrDesk:true,nearReset:false)==600 &&
+            policy.adaptiveCooldown(active:false,burnPerMin:nil,foregroundOrDesk:false,nearReset:false)==1800,
+            "CodexRefreshPolicy adapts polling cadence to active burn rate and visibility")
+    policy.markStarted(for:codexQ,now:resetAt.addingTimeInterval(30))
+    require(policy.nextResetTrigger(for:codexQ,now:resetAt.addingTimeInterval(35))==resetAt.addingTimeInterval(90),
+            "CodexRefreshPolicy schedules one retry at resetsAt + 90s when quota stays stale")
+    policy.markStarted(for:codexQ,now:resetAt.addingTimeInterval(90))
+    let primaryOnly=Quota(primary:codexQ.primary,week:nil,date:baseTime,plan:"Plus",live:true)
+    require(policy.nextResetTrigger(for:primaryOnly,now:resetAt.addingTimeInterval(95))==nil &&
+            policy.nextResetTrigger(for:codexQ,now:resetAt.addingTimeInterval(95))==codexQ.week?.reset.addingTimeInterval(30),
+            "CodexRefreshPolicy caps reset-boundary retries at two attempts and advances to weekly reset")
+    policy.markCompleted(success:false);policy.markCompleted(success:false)
+    require(policy.adaptiveCooldown(active:true,burnPerMin:nil,foregroundOrDesk:true,nearReset:true)==180,
+            "CodexRefreshPolicy applies bounded failure backoff")
+    policy.markCompleted(success:false)
+    require(policy.adaptiveCooldown(active:true,burnPerMin:nil,foregroundOrDesk:true,nearReset:true)==540,
+            "CodexRefreshPolicy backs off exponentially on repeated RPC failures")
+    policy.markCompleted(success:true)
+    require(policy.failures==0,"CodexRefreshPolicy resets failure backoff on success")
+
+    let tmpCodex=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("build/.codex-cli-"+UUID().uuidString)
+    defer {try? fm.removeItem(at:tmpCodex)}
+    let rollout=tmpCodex.appendingPathComponent(".codex/sessions/2026/12/31/rollout-cli.jsonl")
+    try! fm.createDirectory(at:rollout.deletingLastPathComponent(),withIntermediateDirectories:true)
+    let rolloutLine:JSON=[
+        "timestamp":baseTime.timeIntervalSince1970,
+        "type":"event_msg",
+        "payload":["type":"token_count","rate_limits":[
+            "primary":["used_percent":25,"window_minutes":300,"resets_at":Int(resetAt.timeIntervalSince1970)],
+            "secondary":["used_percent":12,"window_minutes":10080,"resets_at":Int(baseTime.addingTimeInterval(86400*4).timeIntervalSince1970)]
+        ]]
+    ]
+    try! (JSONSerialization.data(withJSONObject:rolloutLine)+Data([10])).write(to:rollout)
+    let cliReader=CodexReader(base:tmpCodex.appendingPathComponent(".codex").path)
+    let cliQuota=cliReader.update()
+    require(cliQuota?.first?.left==75 && cliQuota?.second?.left==88,
+            "CodexReader falls back to recent CLI rollouts with unscoped rate_limits when SQLite is absent")
+
+    let nvmCodex=tmpCodex.appendingPathComponent(".nvm/versions/node/v22.14.0/bin/codex")
+    try! fm.createDirectory(at:nvmCodex.deletingLastPathComponent(),withIntermediateDirectories:true)
+    try! Data("#!/bin/sh\n".utf8).write(to:nvmCodex)
+    try! fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:nvmCodex.path)
+    require(LiveQuery.binaryPath(home:tmpCodex.path,appRoots:[],workspaceURLs:[])==nvmCodex.path,
+            "LiveQuery discovers codex binary across nvm and CLI paths")
+
+    let psSample="""
+      101 /usr/sbin/syslogd
+      4242 /Applications/Gemini.app/Contents/Helpers/language_server_macos_arm --app_data_dir antigravity --csrf_token=tok-abc-123 --server_port 51234
+      4243 /Applications/Antigravity.app/Contents/Resources/bin/language_server --app_data_dir antigravity --csrf_token=tok-standalone-456 --server_port 51236
+      5555 /Applications/Windsurf.app/Contents/Resources/language_server_macos_arm --csrf_token=other
+    """
+    let parsedServers=AntigravityUsage.parseServerProcesses(psSample)
+    require(parsedServers.count==2 && parsedServers[0].pid==4242 && parsedServers[0].csrfToken=="tok-abc-123" && parsedServers[0].hintPort==51234 &&
+            parsedServers[1].pid==4243 && parsedServers[1].csrfToken=="tok-standalone-456" && parsedServers[1].hintPort==51236,
+            "AntigravityUsage discovers both Gemini-embedded and standalone Antigravity.app local language servers")
+    require(Agent.find("com.openai.chat") == .openAI &&
+            Agent.find("com.google.antigravity-ide") == .antigravity &&
+            Agent.find(nil,name:"Antigravity IDE") == .antigravity &&
+            Agent.find(nil,name:"Google Antigravity") == .antigravity,
+            "Agent.find recognizes standalone Antigravity variants and ChatGPT macOS bundle IDs")
+    let lsofSample="language_ 4242 user 12u IPv4 0x1 0t0 TCP 127.0.0.1:51234 (LISTEN)\nlanguage_ 4242 user 13u IPv4 0x2 0t0 TCP [::1]:51235 (LISTEN)\n"
+    require(AntigravityUsage.parseListeningPorts(lsofSample)==[51234,51235],
+            "AntigravityUsage parses loopback listening ports from lsof")
+    let agTag="59798a28-d106-49ad-9a4c-fea296a54070:JbWBrIA4OtOgy+yPDjARJF7LyTU3zrGZGGOmaAn+dfU="
+    let rpcPayload:JSON=[
+        "userStatus":[
+            "email":"Tester@example.invalid",
+            "planStatus":["planInfo":["planName":"Google AI Ultra 20x"]],
+            "cascadeModelConfigData":["clientModelConfigs":[
+                ["label":"Claude Sonnet","quotaInfo":["remainingFraction":0.05,"resetTime":resetAt.timeIntervalSince1970]],
+                ["label":"Gemini 3 Pro","maxTokens":1_048_576,"modelOrAlias":["model":"gemini-3-pro"],"quotaInfo":["remainingFraction":0.78,"resetTime":resetAt.timeIntervalSince1970]],
+                ["label":"Gemini 3 Flash","modelOrAlias":["model":"gemini-3-flash"],"quotaInfo":["remainingFraction":0.92,"resetTime":baseTime.addingTimeInterval(86400*3).timeIntervalSince1970]]
+            ]]
+        ]
+    ]
+    let rpcQuota=AntigravityUsage.parseServerStatus(rpcPayload,now:baseTime,matching:agTag)
+    require(rpcQuota?.first?.left==78 && rpcQuota?.second?.left==92 && rpcQuota?.plan=="Ultra 20×" && rpcQuota?.googleTag==agTag &&
+            ModelContextWindow.recordedLimit(for:"gemini-3-pro")==1_048_576,
+            "AntigravityUsage parses Connect-RPC GetUserStatus for Gemini pool only, matches Google tag, and caches model context window")
+    let suite=UserDefaults(suiteName:"orbit.test.ag.\(UUID().uuidString)")!
+    if let rpcQuota {
+        AntigravityUsage.cache(rpcQuota,to:suite)
+        let restored=AntigravityUsage.cached(from:suite,now:baseTime)
+        require(restored?.first?.left==78 && restored?.second?.left==92 && restored?.plan=="Ultra 20×",
+                "AntigravityUsage persists and restores fresh quota cache cleanly")
+    }
+
+    // Phase 3 tests: in-place permission control classification & safety
+    require(PermissionControl.allow.isApprove && PermissionControl.specific.isApprove && PermissionControl.proceed.isApprove &&
+            !PermissionControl.deny.isApprove && PermissionControl.deny.isDeny && PermissionControl.cancel.isDeny &&
+            PermissionControl.isAlwaysAllow("Always allow") && PermissionControl.isAlwaysAllow("始终允许") &&
+            !PermissionControl.isAlwaysAllow("Allow once") && !PermissionControl.isAlwaysAllow("允许一次"),
+            "PermissionControl classifies approve/deny actions and avoids treating always-allow as one-time")
+    let fakeAX=AXUIElementCreateApplication(getpid())
+    let noInline=PermissionRequest(agent:.claude,pid:getpid(),window:fakeAX,control:fakeAX,link:nil,title:"")
+    let withInline=PermissionRequest(agent:.claude,pid:getpid(),window:fakeAX,control:fakeAX,link:nil,title:"Run build",
+                                     allowControl:fakeAX,denyControl:fakeAX)
+    require(!noInline.canActInPlace && withInline.canActInPlace,
+            "PermissionRequest reports in-place action capability only when verified controls exist")
+}
+
 

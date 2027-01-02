@@ -8,32 +8,35 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| [Sources/Controller.swift](../../Sources/Controller.swift) | 面板状态、客户端切换、提醒队列与计时器 |
-| [Sources/Permission.swift](../../Sources/Permission.swift) | 桌面权限控件、请求定位和等待回答提醒 |
-| [Sources/IslandView.swift](../../Sources/IslandView.swift) | Retina 绘制、局部更新和点击区域 |
-| [Sources/Panel.swift](../../Sources/Panel.swift) · [TaskList.swift](../../Sources/TaskList.swift) | 玻璃遮罩、展开与收起动画、两列原生滚动视图 |
-| [Sources/Tokens.swift](../../Sources/Tokens.swift) · [Archive.cjs](../../Sources/Archive.cjs) · [Chart.swift](../../Sources/Chart.swift) | 会话增量索引、压缩归档读取、时间序列与图表 |
-| [Sources/ClaudeTokens.swift](../../Sources/ClaudeTokens.swift) | Claude 周额度增量、桌面回复归属和 Claude Code 用量解析 |
-| [ProviderHub.swift](../../Sources/ProviderHub.swift) · [ProviderView.swift](../../Sources/ProviderView.swift) · [ProviderActions.swift](../../Sources/ProviderActions.swift) | 新服务的来源选择、刷新、钥匙串与刘海显示 |
-| [Presentation.swift](../../Sources/Presentation.swift) · [EdgeDock.swift](../../Sources/EdgeDock.swift) · [EdgeSummary.swift](../../Sources/EdgeSummary.swift) | 切换刘海、边缘停靠、菜单栏和独立窗口，边缘栏读取共用的内存账本 |
-| [ServiceInventory.swift](../../Sources/ServiceInventory.swift) · [ServiceList.swift](../../Sources/ServiceList.swift) · [ServiceStrip.swift](../../Sources/ServiceStrip.swift) | 客户端检测、活动任务与运行状态优先的最近使用排序、卡片拖动及滚轮和触控板交互 |
-| [ProviderCompletion.swift](../../Sources/ProviderCompletion.swift) · [CodeTurns.swift](../../Sources/CodeTurns.swift) · [DatabaseTurns.swift](../../Sources/DatabaseTurns.swift) | 用 FSEvents 读取已启用的本机任务、等待事件和轮次用量 |
-| [ProviderJournal.swift](../../Sources/ProviderJournal.swift) · [ProviderWindows.swift](../../Sources/ProviderWindows.swift) | 任务去重、结束记录、桌面状态与原窗口定位 |
-| [TaskPort.swift](../../Sources/TaskPort.swift) · [orbit-task.swift](../../Tools/orbit-task.swift) · [DeepTasks.swift](../../Sources/DeepTasks.swift) | 本机任务上报、Chrome 事件和 DeepSeek 请求归组，详见[任务接入说明](Tasks.md) |
-| [ZstdReader.c](../../Sources/ZstdReader.c) · [解码器](../../Vendor/zstd/) | 在进程内按帧读取 DeepSeek Harness 的压缩记录 |
-| [PlanFetch.swift](../../Sources/PlanFetch.swift) · [PlanTransport.swift](../../Sources/PlanTransport.swift) · [LocalUsage.swift](../../Sources/LocalUsage.swift) | 套餐接口、只读命令与本机会话索引，参见[各服务说明](Plans.md) |
-| [DeepSeek.swift](../../Sources/DeepSeek.swift) · [DeepSeekMeter.swift](../../Sources/DeepSeekMeter.swift) · [DeepStatement.swift](../../Sources/DeepStatement.swift) · [DeepStorage.swift](../../Sources/DeepStorage.swift) | 余额与用量解析、回环转发、ZIP 与 CSV 账单解析、SQLite 去重与持久化 |
-| [Sources/WindowVisibility.swift](../../Sources/WindowVisibility.swift) | 当前屏幕的窗口遮挡判断与刘海显隐 |
-| [Sources/Model.swift](../../Sources/Model.swift) | 客户端标识、额度、任务和系统内存 |
-| [Sources/Codex.swift](../../Sources/Codex.swift) · [Clients.swift](../../Sources/Clients.swift) | 只读任务数据库、本地日志和用量读取 |
-| [Sources/VisibleStatus.swift](../../Sources/VisibleStatus.swift) · [GeminiUsage.swift](../../Sources/GeminiUsage.swift) | 辅助功能控件识别、桌面用量解析及缓存 |
-| [Sources/Antigravity.swift](../../Sources/Antigravity.swift) | 按需查询独立的 Gemini 模型额度 |
-| [Sources/ChromeUsage.swift](../../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../../Sources/UsageSchedule.swift) | 本机通信、用量校验与查询调度 |
+| [Sources/main.swift](../../Sources/main.swift) · [Controller.swift](../../Sources/Controller.swift) | 应用入口、面板状态、客户端切换、提醒队列与计时器 |
+| [Sources/Presentation.swift](../../Sources/Presentation.swift) · [Panel.swift](../../Sources/Panel.swift) | 五种形态切换、菜单栏分级下拉抽屉、临时主窗与交互动画 |
+| [Sources/FloatingOrb.swift](../../Sources/FloatingOrb.swift) | 可拖动悬浮球形态、黑洞核心动效、动态轨道弧、额度能量环与遥测胶囊 |
+| [Sources/EdgeDock.swift](../../Sources/EdgeDock.swift) · [EdgeSummary.swift](../../Sources/EdgeSummary.swift) | 边缘停靠几何、G3 连续曲率收角、待机黑洞彩蛋与服务摘要 |
+| [Sources/Workspace.swift](../../Sources/Workspace.swift) · [WorkspaceHome.swift](../../Sources/WorkspaceHome.swift) · [WorkspaceDetail.swift](../../Sources/WorkspaceDetail.swift) | 独立窗口 Bento 看板（14 pt Laws of UX 网格）、顶栏内存胶囊与详情页 |
+| [Sources/OrbitGlass.swift](../../Sources/OrbitGlass.swift) | 四层原生液态玻璃渲染与全局四套主题（液态玻璃、浅色、深色、暖色） |
+| [Sources/IslandView.swift](../../Sources/IslandView.swift) · [TaskList.swift](../../Sources/TaskList.swift) · [TaskDetail.swift](../../Sources/TaskDetail.swift) | Retina 绘制、局部更新、点击区域、任务列表与单轮分项明细 |
+| [Sources/Permission.swift](../../Sources/Permission.swift) · [SignalUI.swift](../../Sources/SignalUI.swift) | 原地权限审批按钮、Codex 选择题回复与独立浮层提醒 |
+| [Sources/Tokens.swift](../../Sources/Tokens.swift) · [Archive.cjs](../../Sources/Archive.cjs) · [ClaudeTokens.swift](../../Sources/ClaudeTokens.swift) | 会话增量索引、压缩归档读取、已删会话留存与 Claude 用量归属 |
+| [Sources/Chart.swift](../../Sources/Chart.swift) · [UsageStyle.swift](../../Sources/UsageStyle.swift) · [OutputRate.swift](../../Sources/OutputRate.swift) | 趋势/柱状图、年度悬停聚焦热力图、3D 光学玻璃天际线与实时 `tok/s` / `tok/min` |
+| [Sources/LocalUsage.swift](../../Sources/LocalUsage.swift) · [LocalUsageRecords.swift](../../Sources/LocalUsageRecords.swift) | OpenCode、Hermes、OpenClaw、WorkBuddy、Cursor、Kimi、Copilot 等多端本机会话解析 |
+| [Sources/ProviderHub.swift](../../Sources/ProviderHub.swift) · [ProviderView.swift](../../Sources/ProviderView.swift) · [ProviderActions.swift](../../Sources/ProviderActions.swift) | 19 项服务的来源选择、刷新、钥匙串与展示状态 |
+| [Sources/ServiceInventory.swift](../../Sources/ServiceInventory.swift) · [ServiceList.swift](../../Sources/ServiceList.swift) · [ServiceStrip.swift](../../Sources/ServiceStrip.swift) | 客户端检测、活动任务与运行状态优先排序、卡片滚动与触控板交互 |
+| [Sources/ProviderCompletion.swift](../../Sources/ProviderCompletion.swift) · [CodeTurns.swift](../../Sources/CodeTurns.swift) · [CodeActivity.swift](../../Sources/CodeActivity.swift) · [DatabaseTurns.swift](../../Sources/DatabaseTurns.swift) · [ProviderTurn.swift](../../Sources/ProviderTurn.swift) | FSEvents 本机任务完成、Claude Code 进程感知、CLI 轮次与数据库读取 |
+| [Sources/ProviderJournal.swift](../../Sources/ProviderJournal.swift) · [ProviderWindows.swift](../../Sources/ProviderWindows.swift) | 任务去重、结束记录、桌面状态与原窗口定位 |
+| [Sources/TaskPort.swift](../../Sources/TaskPort.swift) · [Tools/orbit-task.swift](../../Tools/orbit-task.swift) · [DeepTasks.swift](../../Sources/DeepTasks.swift) | 本机任务上报、CLI 钩子原地审批桥接与 DeepSeek 请求归组 |
+| [Sources/ZstdReader.c](../../Sources/ZstdReader.c) · [Vendor/zstd/](../../Vendor/zstd/) | 在进程内按帧解码 DeepSeek Harness 压缩记录 |
+| [Sources/PlanFetch.swift](../../Sources/PlanFetch.swift) · [PlanTransport.swift](../../Sources/PlanTransport.swift) · [PlanAccount.swift](../../Sources/PlanAccount.swift) · [PlanModels.swift](../../Sources/PlanModels.swift) · [PlanControl.swift](../../Sources/PlanControl.swift) | 套餐接口、传输层、账号绑定与额度解析 |
+| [Sources/DeepSeek.swift](../../Sources/DeepSeek.swift) · [DeepSeekMeter.swift](../../Sources/DeepSeekMeter.swift) · [DeepStatement.swift](../../Sources/DeepStatement.swift) · [DeepStorage.swift](../../Sources/DeepStorage.swift) | 余额与用量解析、回环转发、ZIP/CSV 账单解析与 SQLite 持久化 |
+| [Sources/WindowVisibility.swift](../../Sources/WindowVisibility.swift) | 多屏可见性检测、最小化识别与窗口遮挡判断 |
+| [Sources/Model.swift](../../Sources/Model.swift) · [Codex.swift](../../Sources/Codex.swift) · [Clients.swift](../../Sources/Clients.swift) · [KimiWork.swift](../../Sources/KimiWork.swift) | 客户端标识、额度、上下文占用、任务、系统内存与桌面观测 |
+| [Sources/VisibleStatus.swift](../../Sources/VisibleStatus.swift) · [GeminiUsage.swift](../../Sources/GeminiUsage.swift) · [Antigravity.swift](../../Sources/Antigravity.swift) | 辅助功能控件识别、Gemini 额度与独立 Antigravity 客户端/CLI 遥测 |
+| [Sources/ChromeUsage.swift](../../Sources/ChromeUsage.swift) · [UsageSchedule.swift](../../Sources/UsageSchedule.swift) | Chrome 本机通信、用量校验与查询调度 |
+| [Sources/RankingStore.swift](../../Sources/RankingStore.swift) · [RankingView.swift](../../Sources/RankingView.swift) | 模型排行榜缓存、校验与分维度分段展示 |
 | [Browser/](../../Browser/) | Chrome Manifest V3 扩展、C 通信程序和安装脚本 |
-| [Sources/IdleNotch.swift](../../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../../OrbitArt.swift) | 实体刘海悬停、图标轨道与构建时生成的光环底图 |
-| [Icon.swift](../../Icon.swift) · [Assets/](../../Assets/) | 应用图标生成和客户端图标许可 |
-| [Tests/](../../Tests/) | Swift、JavaScript、Python 测试 |
-| [docs/images/v3/](../images/v3/) | 用模拟数据渲染的四种形态、热力图、排行榜和待机星轨 |
+| [Sources/IdleNotch.swift](../../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../../OrbitArt.swift) | 实体刘海待机悬停、菜单栏动态图标、按主题自适应的浅/深色墨迹图标与光环底图 |
+| [Icon.swift](../../Icon.swift) · [Assets/](../../Assets/) | 应用图标生成与 19 项服务官方标识 |
+| [Tests/](../../Tests/) | Swift、界面回归、性能剖析、JavaScript 与 Python 测试 |
+| [docs/images/v3.1/](../images/v3.1/) | 用模拟数据渲染的 v3.1 五种形态、四套主题、热力图、玻璃天际线与排行榜 |
 
 ## 主应用
 

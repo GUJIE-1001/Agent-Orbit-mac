@@ -5,8 +5,17 @@ import Darwin
 // The in-memory index retains file metadata and usage, never conversation
 // text. The owner calls this on its background refresh queue.
 enum LocalUsage {
+    private static let archiveURL:URL? = {
+        #if VERIFY
+        return nil
+        #else
+        return fm.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
+            .appendingPathComponent("Agent Island/provider-archive-v1.plist")
+        #endif
+    }()
     private static let index = LocalUsageIndex(root: fm.homeDirectoryForCurrentUser,
-                                               environment: ProcessInfo.processInfo.environment)
+                                               environment: ProcessInfo.processInfo.environment,
+                                               archive: archiveURL)
     static func read(_ provider: ProviderID) -> [ProviderEvent] { index.read(provider) }
     static func deepSeekHistory() -> [ProviderTurn] { index.deepSeekHistory() }
 }
@@ -14,8 +23,11 @@ enum LocalUsage {
 final class LocalUsageIndex {
     private let root: URL
     private let environment: [String:String]
+    private let archiveURL: URL?
     private let lock = NSLock()
     private var cache = [ProviderID:[URL:Entry]]()
+    private var archivedEvents = [String:[String:ProviderEvent]]()
+    private var archiveLoaded = false
     private var deepSeekTurns=[ProviderTurn]()
 
     func deepSeekHistory()->[ProviderTurn] {
@@ -23,11 +35,26 @@ final class LocalUsageIndex {
         return deepSeekTurns
     }
 
-    init(root:URL, environment:[String:String] = [:]) {
+    init(root:URL, environment:[String:String] = [:], archive:URL? = nil) {
         self.root=root
+        self.archiveURL=archive
         self.environment=environment.filter {
-            ["GROK_HOME","KIMI_CODE_HOME","DSH_HOME","MINIMAX_DATA_DIR","MAVIS_DATA_DIR"].contains($0.key)
+            ["GROK_HOME","KIMI_CODE_HOME","DSH_HOME","MINIMAX_DATA_DIR","MAVIS_DATA_DIR","HERMES_HOME","OPENCLAW_HOME","OPENCODE_DATA_DIR","XDG_DATA_HOME","COPILOT_HOME","CURSOR_HOME"].contains($0.key)
         }
+    }
+    private func loadArchiveIfNeeded() {
+        guard !archiveLoaded else {return}
+        archiveLoaded=true
+        guard let archiveURL,let data=try? Data(contentsOf:archiveURL,options:.mappedIfSafe),
+              let saved=try? PropertyListDecoder().decode([String:[String:ProviderEvent]].self,from:data) else {return}
+        archivedEvents=saved
+    }
+    private func saveArchive() {
+        guard let archiveURL else {return}
+        let encoder=PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try? fm.createDirectory(at:archiveURL.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try? encoder.encode(archivedEvents).write(to:archiveURL,options:.atomic)
     }
     // Both names are still used by MiniMax Code. Never follow a profile
     // alias into an unrelated directory or count a linked store twice.
@@ -99,6 +126,7 @@ final class LocalUsageIndex {
 
     func read(_ provider:ProviderID) -> [ProviderEvent] {
         lock.lock(); defer {lock.unlock()}
+        loadArchiveIfNeeded()
         let previous=cache[provider] ?? [:]
         var current=[URL:Entry]()
         var desktop=Set<URL>()
@@ -110,6 +138,15 @@ final class LocalUsageIndex {
         func scanDB(_ db:URL) {
             guard db.resolvingSymlinksInPath().path==db.standardizedFileURL.path else {return}
             scan(db,companion:URL(fileURLWithPath:db.path+"-wal"))
+        }
+        func opencodeBase()->URL {
+            if let override=environment["OPENCODE_DATA_DIR"],override.hasPrefix("/"),override.count>1 {
+                return URL(fileURLWithPath:override,isDirectory:true)
+            }
+            if let xdg=environment["XDG_DATA_HOME"],xdg.hasPrefix("/"),xdg.count>1 {
+                return URL(fileURLWithPath:xdg,isDirectory:true).appendingPathComponent("opencode",isDirectory:true)
+            }
+            return root.appendingPathComponent(".local/share/opencode",isDirectory:true)
         }
         func scan(_ file:URL, companion:URL?=nil, lines:Bool=false) {
             guard let stamp=Stamp(file) else {return}
@@ -151,6 +188,10 @@ final class LocalUsageIndex {
                         guard let json=Self.json(file) else {return}
                         if provider == .grok {
                             entry.events=Self.grokUsage(json)
+                        } else if provider == .opencode {
+                            if let event=Self.opencodeMessage(json,id:file.deletingPathExtension().lastPathComponent) {
+                                entry.events=[event]
+                            }
                         } else if let event=Self.harness(json,id:file.deletingPathExtension().lastPathComponent) {
                             entry.events=[event]
                         }
@@ -212,7 +253,8 @@ final class LocalUsageIndex {
                 let logs=base("Library/Application Support/CodeBuddyExtension/Logs")
                 for file in files(logs,depth:5,{$0.pathExtension=="log"}) {scan(file,lines:true)}
             }
-            let homes=[base(".workbuddy"),base(".workbuddy-ai")]
+        case .workbuddy:
+            let homes=[base(".workbuddy"),base(".workbuddy-ai"),base("Library/Application Support/WorkBuddy")]
             var detailed=false
             for dir in homes {
                 for file in files(dir.appendingPathComponent("projects"),depth:6,{$0.pathExtension=="jsonl"}) {
@@ -257,9 +299,68 @@ final class LocalUsageIndex {
                     else {exclude.formUnion(logs)}
                 }
             }
+        case .hermes:
+            let dir=base(".hermes","HERMES_HOME")
+            scanDB(dir.appendingPathComponent("state.db"))
+            for db in files(dir.appendingPathComponent("profiles"),depth:2,{$0.lastPathComponent=="state.db"}) {
+                scanDB(db)
+            }
+        case .openclaw:
+            let dir=base(".openclaw","OPENCLAW_HOME")
+            for file in files(dir.appendingPathComponent("agents"),depth:3,{
+                $0.pathExtension=="jsonl" && $0.deletingLastPathComponent().lastPathComponent=="sessions"
+            }) {scan(file,lines:true)}
+            for file in files(dir.appendingPathComponent("sessions"),depth:1,{$0.pathExtension=="jsonl"}) {
+                scan(file,lines:true)
+            }
+        case .opencode:
+            let dir=opencodeBase()
+            let db=dir.appendingPathComponent("opencode.db")
+            scanDB(db)
+            if !present(db) {
+                for file in files(dir.appendingPathComponent("storage/message"),depth:2,{$0.pathExtension=="json"}) {
+                    scan(file)
+                }
+            }
+        case .cursor:
+            let dir=base(".cursor","CURSOR_HOME")
+            for file in files(dir.appendingPathComponent("projects"),depth:3,{
+                $0.pathExtension=="jsonl" && $0.deletingLastPathComponent().lastPathComponent=="agent-transcripts"
+            }) {scan(file,lines:true)}
+            for db in files(dir.appendingPathComponent("chats"),depth:3,{$0.lastPathComponent=="store.db"}) {
+                scanDB(db)
+            }
+        case .copilot:
+            let dir=base(".copilot","COPILOT_HOME")
+            for file in files(dir.appendingPathComponent("session-state"),depth:2,{$0.lastPathComponent=="events.jsonl"}) {
+                scan(file,lines:true)
+            }
         default: break
         }
         cache[provider]=current
+        var archiveDirty=false
+        if archiveURL != nil {
+            var retained=archivedEvents[provider.rawValue] ?? [:]
+            for (file,old) in previous where current[file]==nil {
+                for row in old.events where row.usable {
+                    if let prior=retained[row.id],prior.total>=row.total {continue}
+                    retained[row.id]=row
+                    archiveDirty=true
+                }
+                if let row=old.finalEvent,row.usable {
+                    if let prior=retained[row.id],prior.total>=row.total {continue}
+                    retained[row.id]=row
+                    archiveDirty=true
+                }
+            }
+            if archiveDirty {
+                if retained.count>50_000 {
+                    retained=Dictionary(uniqueKeysWithValues:retained.values.sorted{$0.date>$1.date}.prefix(50_000).map{($0.id,$0)})
+                }
+                archivedEvents[provider.rawValue]=retained
+                saveArchive()
+            }
+        }
         if provider == .deepseek {
             // The archive, live log and projection describe the same session.
             // Prefer a complete timeline. A truncated log must never replace a
@@ -276,11 +377,19 @@ final class LocalUsageIndex {
             }
             deepSeekTurns=Array(logs.values.flatMap(\.ended).sorted{$0.at>$1.at}.prefix(32))
             var events=[ProviderEvent]()
+            var liveIDs=Set<String>()
             for (id,log) in logs where log.total >= (snapshots[id]?.total ?? 0) {
                 snapshots[id]=nil
                 events+=log.events
+                for e in log.events {liveIDs.insert(e.id)}
             }
-            events.append(contentsOf:snapshots.values)
+            for e in snapshots.values {
+                events.append(e)
+                liveIDs.insert(e.id)
+            }
+            if let retained=archivedEvents[provider.rawValue] {
+                for row in retained.values where liveIDs.insert(row.id).inserted {events.append(row)}
+            }
             return events.sorted{$0.date==$1.date ? $0.id<$1.id : $0.date<$1.date}
         }
         // Client imports and forks can replay a message in a different file.
@@ -304,6 +413,9 @@ final class LocalUsageIndex {
             }
             entry.events.forEach(accept)
             if let event=entry.finalEvent {accept(event)}
+        }
+        if let retained=archivedEvents[provider.rawValue] {
+            for row in retained.values {merge(row)}
         }
         return unique.values.sorted { $0.date == $1.date ? $0.id<$1.id : $0.date<$1.date }
     }
@@ -339,16 +451,21 @@ final class LocalUsageIndex {
             let unified=provider == .grok && file.lastPathComponent=="unified.jsonl"
             let ide=provider == .tencent && file.pathExtension=="log"
             let needle=Data((provider == .qwen ? "usageMetadata" : provider == .grok ?
-                (unified ? "shell.turn.inference_done":"turn_completed") : "usage").utf8)
-            let extra=provider == .tencent ? Data("rawUsage".utf8):provider == .minimax ? Data("advisor".utf8):nil
-            let buddy=file.pathComponents.contains(".codebuddy") ? "codebuddy":"workbuddy"
-            func parse(_ line:Data)->ProviderEvent? {
-                guard line.range(of:needle) != nil || extra.map({line.range(of:$0) != nil})==true else {return nil}
-                if ide {return Self.buddyReport(line)}
-                guard let json=dict(line) else {return nil}
-                if provider == .tencent {return Self.buddy(json,client:buddy)}
-                if unified {return Self.grokInference(json)}
-                return Self.line(json,provider:provider)
+                (unified ? "shell.turn.inference_done":"turn_completed") : provider == .copilot ? "Tokens" : "usage").utf8)
+            let extra:Data?=(provider == .tencent || provider == .workbuddy) ? Data("rawUsage".utf8)
+                : provider == .minimax ? Data("advisor".utf8)
+                : provider == .cursor ? Data("tokenUsage".utf8)
+                : provider == .copilot ? Data("usage".utf8) : nil
+            let buddy=provider == .workbuddy ? "workbuddy":(file.pathComponents.contains(".codebuddy") ? "codebuddy":"workbuddy")
+            let sessionDir=file.deletingLastPathComponent().lastPathComponent
+            func parse(_ line:Data)->[ProviderEvent] {
+                guard line.range(of:needle) != nil || extra.map({line.range(of:$0) != nil})==true else {return []}
+                if ide {return Self.buddyReport(line).map{[$0]} ?? []}
+                guard let json=dict(line) else {return []}
+                if provider == .tencent || provider == .workbuddy {return Self.buddy(json,client:buddy).map{[$0]} ?? []}
+                if unified {return Self.grokInference(json).map{[$0]} ?? []}
+                if provider == .copilot {return Self.copilotLine(json,session:sessionDir)}
+                return Self.line(json,provider:provider).map{[$0]} ?? []
             }
             var pending=Data(), skip=false, position=entry.offset
             while let chunk=try autoreleasepool(invoking:{try stream.read(upToCount:256*1024)}), !chunk.isEmpty {
@@ -358,7 +475,10 @@ final class LocalUsageIndex {
                     if pending.count+end-cursor>4*1024*1024 {skip=true; pending.removeAll()}
                     if !skip {pending.append(chunk[cursor..<end])}
                     if end==chunk.endIndex {break}
-                    if !skip,let event=autoreleasepool(invoking:{parse(pending)}) {entry.events.append(event)}
+                    if !skip {
+                        let parsed=autoreleasepool(invoking:{parse(pending)})
+                        if !parsed.isEmpty {entry.events.append(contentsOf:parsed)}
+                    }
                     skip=false
                     pending.removeAll(keepingCapacity:true)
                     cursor=end+1
@@ -368,7 +488,17 @@ final class LocalUsageIndex {
             }
             if !skip,!pending.isEmpty {
                 // A later append will reparse this line from the prior LF.
-                entry.finalEvent=parse(pending)
+                let tail=parse(pending)
+                if tail.count==1 {entry.finalEvent=tail[0]}
+                else if tail.count>1 {entry.events.append(contentsOf:tail)}
+            }
+            if provider == .copilot {
+                let detailed=entry.events.contains{!$0.id.hasPrefix("local:copilot-summary:")} ||
+                    (entry.finalEvent.map{!$0.id.hasPrefix("local:copilot-summary:")} ?? false)
+                if detailed {
+                    entry.events.removeAll{$0.id.hasPrefix("local:copilot-summary:")}
+                    if entry.finalEvent?.id.hasPrefix("local:copilot-summary:") == true {entry.finalEvent=nil}
+                }
             }
             if entry.offset>0 {entry.boundary=try boundary(entry.offset)}
             return true

@@ -2,6 +2,74 @@ import Foundation
 import CoreServices
 import Darwin
 
+// Lightweight PID-level registry for live Claude Code CLI / IDE processes
+// written to ~/.claude/sessions/<pid>.json. Never retains private paths.
+struct ClaudeProcessSession:Equatable {
+    let pid:pid_t
+    let sessionID:String
+    let startedAt:Date?
+    let entrypoint:String?
+}
+
+enum ClaudeSessionTracker {
+    static func isProcessAlive(_ pid:pid_t,startedAt:Date?=nil)->Bool {
+        guard pid>1 else {return false}
+        if kill(pid,0) != 0 && errno != EPERM {return false}
+        guard let startedAt else {return true}
+        var mib:[Int32]=[CTL_KERN,KERN_PROC,KERN_PROC_PID,pid]
+        var info=kinfo_proc()
+        var size=MemoryLayout<kinfo_proc>.size
+        if sysctl(&mib,UInt32(mib.count),&info,&size,nil,0)==0 && size==MemoryLayout<kinfo_proc>.size {
+            let born=Double(info.kp_proc.p_starttime.tv_sec)+Double(info.kp_proc.p_starttime.tv_usec)/1_000_000
+            // Reject a recycled PID whose process started well after the session file.
+            if born>0 && born>startedAt.timeIntervalSince1970+60 {return false}
+        }
+        return true
+    }
+
+    static func parse(_ data:Data,filenamePID:pid_t)->ClaudeProcessSession? {
+        guard !data.isEmpty,data.count<=32*1024 else {return nil}
+        let decoded:JSON?
+        if let direct=dict(data) {
+            decoded=direct
+        } else if let end=data.lastIndex(of:125) {
+            // Claude Code occasionally rewrites shorter JSON without truncating trailing bytes.
+            decoded=dict(Data(data[...end]))
+        } else {decoded=nil}
+        guard let obj=decoded,let sid=(obj["sessionId"] ?? obj["session_id"]) as? String,
+              !sid.isEmpty,sid.utf8.count<=128 else {return nil}
+        let pidValue=(obj["pid"] as? NSNumber).flatMap{CFGetTypeID($0) != CFBooleanGetTypeID() ? pid_t($0.int32Value):nil} ?? filenamePID
+        guard pidValue>1 else {return nil}
+        let started=unix(obj["startedAt"] ?? obj["started_at"])
+        let entry=(obj["entrypoint"] ?? obj["kind"]) as? String
+        let cleanEntry=entry.flatMap{!$0.isEmpty && $0.utf8.count<=48 ? $0:nil}
+        return ClaudeProcessSession(pid:pidValue,sessionID:sid,startedAt:started,entrypoint:cleanEntry)
+    }
+
+    static func scan(home:URL,liveness:(pid_t,Date?)->Bool=isProcessAlive)->[ClaudeProcessSession] {
+        let dir=home.appendingPathComponent(".claude/sessions",isDirectory:true)
+        var st=stat()
+        guard lstat(dir.path,&st)==0,st.st_mode & S_IFMT == S_IFDIR,
+              dir.resolvingSymlinksInPath().path==dir.standardizedFileURL.path,
+              let entries=try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:nil,options:[.skipsHiddenFiles]) else {return []}
+        var alive=[ClaudeProcessSession]()
+        for file in entries.prefix(64) where file.pathExtension=="json" {
+            guard let pid=pid_t(file.deletingPathExtension().lastPathComponent),pid>1 else {continue}
+            let fd=open(file.path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
+            guard fd>=0 else {continue}
+            let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+            defer {try? handle.close()}
+            var fst=stat()
+            guard fstat(fd,&fst)==0,fst.st_mode & S_IFMT == S_IFREG,fst.st_size>0,fst.st_size<=32*1024,
+                  let data=try? handle.read(upToCount:Int(fst.st_size)),
+                  let session=parse(data,filenamePID:pid),
+                  liveness(session.pid,session.startedAt) else {continue}
+            alive.append(session)
+        }
+        return alive.sorted{$0.pid<$1.pid}
+    }
+}
+
 // Observe only the client-owned session directories. No timer walks folders.
 // The projection stores opaque turn keys and counters, never prompt contents.
 final class CodeActivity {
@@ -10,6 +78,7 @@ final class CodeActivity {
         var end:End?
         var total:Int?
         var detail:TaskBreakdown?
+        var sessionID:String?=nil
     }
     private var rows=[String:Update]()
     private var enabled=Set<Agent>()
@@ -17,7 +86,11 @@ final class CodeActivity {
     private var stream:FSEventStreamRef?
     private var revision=0
     private var expiry:Timer?
+    private var homeDir=fm.homeDirectoryForCurrentUser
+    private var trackedClaudeSessions=Set<String>()
+    private(set) var claudeSessions=[ClaudeProcessSession]()
     var changed:(([ResultEvent])->Void)?
+    var sessionsChanged:(([ClaudeProcessSession])->Void)?
     var jobs:[Job] {rows.values.compactMap{$0.end==nil ? $0.job:nil}.sorted{$0.start<$1.start}}
     func tokens(_ job:Job)->Int? {rows[job.id]?.total}
     func detail(_ job:Job)->TaskBreakdown? {rows[job.id]?.detail}
@@ -62,19 +135,63 @@ final class CodeActivity {
         }
     }
 
-    func watch(_ native:Set<Agent>) {
-        let agents=native.intersection([.claude,.gemini])
-        guard agents != enabled else {return}
+    func applyClaudeSessions(_ live:[ClaudeProcessSession],now:Date=Date()) {
+        let aliveIDs=Set(live.map(\.sessionID))
+        trackedClaudeSessions.formUnion(aliveIDs)
+        let sessionsUpdated=live != claudeSessions
+        claudeSessions=live
+        // Only retire a stuck Claude Code turn if its owning PID was observed
+        // alive via ~/.claude/sessions/<pid>.json and has since exited.
+        var retired=false
+        for (key,var row) in rows where row.end==nil && row.job.isClaudeCode {
+            guard let sid=row.sessionID,trackedClaudeSessions.contains(sid),!aliveIDs.contains(sid),
+                  now.timeIntervalSince(row.at)>=15 else {continue}
+            row.end = .stop
+            row.at=now
+            row.job.questionID=nil
+            rows[key]=row
+            retired=true
+        }
+        trackedClaudeSessions.formIntersection(aliveIDs.union(Set(rows.values.compactMap{$0.end==nil ? $0.sessionID:nil})))
+        if retired {
+            scheduleExpiry()
+            changed?([])
+        }
+        if sessionsUpdated {sessionsChanged?(live)}
+    }
+
+    func refreshClaudeSessions() {
+        guard enabled.contains(.claude) else {return}
+        let generation=revision,dir=homeDir
+        queue.async { [weak self] in
+            let live=ClaudeSessionTracker.scan(home:dir)
+            DispatchQueue.main.async {
+                guard let self,self.revision==generation else {return}
+                self.applyClaudeSessions(live)
+            }
+        }
+    }
+
+    func watch(_ native:Set<Agent>,home:URL=fm.homeDirectoryForCurrentUser) {
+        let agents=native.intersection([.claude,.antigravity,.gemini])
+        guard agents != enabled || home != homeDir else {return}
         stop()
+        homeDir=home
         rows=rows.filter{agents.contains($0.value.job.agent)}
         scheduleExpiry()
         guard !agents.isEmpty else {return}
         let generation=revision
-        let reader=CodeActivityReader(home:fm.homeDirectoryForCurrentUser,agents:agents,since:Date())
+        let reader=CodeActivityReader(home:home,agents:agents,since:Date())
         reader.emit={ [weak self] batch in
             DispatchQueue.main.async {
                 guard let self,self.revision==generation else {return}
                 self.apply(batch,now:Date())
+            }
+        }
+        reader.claudeSessionsEmit={ [weak self] live in
+            DispatchQueue.main.async {
+                guard let self,self.revision==generation else {return}
+                self.applyClaudeSessions(live)
             }
         }
         var context=FSEventStreamContext(version:0,info:Unmanaged.passUnretained(reader).toOpaque(),
@@ -91,12 +208,20 @@ final class CodeActivity {
             autoreleasepool {reader.process(list,now:Date())}
         },&context,reader.folders as CFArray,FSEventStreamEventId(kFSEventStreamEventIdSinceNow),0.8,flags) else {return}
         FSEventStreamSetDispatchQueue(stream,queue)
-        if FSEventStreamStart(stream) {self.stream=stream;enabled=agents}
+        if FSEventStreamStart(stream) {
+            self.stream=stream;enabled=agents
+            if agents.contains(.claude) {refreshClaudeSessions()}
+        }
         else {FSEventStreamInvalidate(stream);FSEventStreamRelease(stream)}
     }
     func stop() {
         revision+=1
         enabled.removeAll()
+        trackedClaudeSessions.removeAll()
+        if !claudeSessions.isEmpty {
+            claudeSessions.removeAll()
+            sessionsChanged?([])
+        }
         expiry?.invalidate();expiry=nil
         if let stream {
             FSEventStreamStop(stream);FSEventStreamInvalidate(stream);FSEventStreamRelease(stream)
@@ -109,20 +234,30 @@ final class CodeActivity {
 final class CodeActivityReader {
     typealias Update=CodeActivity.Update
     let folders:[String]
-    private let gravity:String,since:Date
+    private let home:URL,gravityRoots:[String],geminiTmp:String,claudeSessionsDir:String,since:Date
     private var files=[String:Cursor]()
     private var statuses=[String:DatabaseTurns.GravityStatus]()
     var emit:(([Update])->Void)?
+    var claudeSessionsEmit:(([ClaudeProcessSession])->Void)?
     init(home:URL,agents:Set<Agent>,since:Date) {
+        self.home=home
         self.since=since
-        gravity=home.appendingPathComponent(".gemini/antigravity").path
+        gravityRoots=[
+            home.appendingPathComponent(".gemini/antigravity").path,
+            home.appendingPathComponent(".gemini/antigravity-ide").path
+        ]
+        geminiTmp=home.appendingPathComponent(".gemini/tmp").path
+        claudeSessionsDir=home.appendingPathComponent(".claude/sessions").path
         var roots=[String]()
         if agents.contains(.claude) {
-            for folder in [".claude/projects",".claude/transcripts","Library/Application Support/Claude/local-agent-mode-sessions","Library/Application Support/Claude/claude-code-sessions"] {
+            for folder in [".claude/projects",".claude/transcripts",".claude/sessions",
+                           "Library/Application Support/Claude/local-agent-mode-sessions",
+                           "Library/Application Support/Claude/claude-code-sessions"] {
                 roots.append(home.appendingPathComponent(folder).path)
             }
         }
-        if agents.contains(.gemini) {roots.append(gravity)}
+        if agents.contains(.antigravity) {roots.append(contentsOf:gravityRoots)}
+        if agents.contains(.gemini) {roots.append(geminiTmp)}
         folders=roots
     }
     private final class Cursor {
@@ -138,21 +273,29 @@ final class CodeActivityReader {
     // Trailing partial records are retried on the next file update.
     func process(_ updates:[String],now:Date) {
         let cutoff=max(since,now.addingTimeInterval(-90))
-        var paths=Set<String>(),batch=[String:Update](),catalogChanged=false
-        let catalog=gravity+"/conversation_summaries.db"
+        var paths=Set<String>(),batch=[String:Update](),changedCatalogs=Set<String>(),sessionsChanged=false
         for path in Set(updates) {
+            if path==claudeSessionsDir || path.hasPrefix(claudeSessionsDir+"/") {
+                sessionsChanged=true
+                continue
+            }
             guard let folder=folders.first(where:{path.hasPrefix($0+"/")}) else {continue}
-            if folder==gravity {
+            if gravityRoots.contains(folder) {
+                let catalog=folder+"/conversation_summaries.db"
                 if [catalog,catalog+"-wal",catalog+"-journal"].contains(path) {
-                    catalogChanged=true
+                    changedCatalogs.insert(folder)
                 } else {
-                    let p=path.dropFirst(gravity.count+1).split(separator:"/")
+                    let p=path.dropFirst(folder.count+1).split(separator:"/")
                     guard p.count==5,p[0]=="brain",UUID(uuidString:String(p[1])) != nil,
                           p[2]==".system_generated",p[3]=="logs",
                           p[4]=="transcript.jsonl" || p[4]=="transcript_full.jsonl",
-                          let file=transcript(String(p[1])) else {continue}
+                          let file=transcript(String(p[1]),in:folder) else {continue}
                     paths.insert(file)
                 }
+            } else if folder==geminiTmp {
+                let url=URL(fileURLWithPath:path)
+                guard TokenIndex.geminiFile(url) else {continue}
+                paths.insert(path)
             } else {
                 let p=path.dropFirst(folder.count+1).split(separator:"/")
                 guard path.hasSuffix(".jsonl"),p.count<=14,!p.contains("subagents"),
@@ -164,11 +307,12 @@ final class CodeActivityReader {
         }
         // SQLite can report the same commit on both the database and WAL.
         // A transcript can also arrive first, with no companion WAL event.
-        if catalogChanged || paths.contains(where:{$0.hasPrefix(gravity+"/")}) {
+        for gRoot in gravityRoots where changedCatalogs.contains(gRoot) || paths.contains(where:{$0.hasPrefix(gRoot+"/")}) {
+            let catalog=gRoot+"/conversation_summaries.db"
             for row in DatabaseTurns.gravity(URL(fileURLWithPath:catalog),since:cutoff,now:now) {
                 guard row.start>since || statuses[row.session] != nil else {continue}
                 statuses[row.session]=row
-                if catalogChanged,let file=transcript(row.session) {paths.insert(file)}
+                if changedCatalogs.contains(gRoot),let file=transcript(row.session,in:gRoot) {paths.insert(file)}
             }
         }
         for path in paths {
@@ -185,8 +329,18 @@ final class CodeActivityReader {
                 let size=UInt64(st.st_size),key="\(inode)-\(birth.timeIntervalSince1970)"
                 var cursor=files[path].flatMap{$0.key==key && $0.offset<=size ? $0:nil} ?? Cursor(key)
                 let before=cursor.current
-                let session=path.hasPrefix(gravity+"/") ? file.pathComponents.dropLast(3).last:nil
-                if size>cursor.offset {
+                let session=gravityRoots.contains(where:{path.hasPrefix($0+"/")}) ? file.pathComponents.dropLast(3).last:nil
+                let isGeminiCLI=path.hasPrefix(geminiTmp+"/")
+                if isGeminiCLI && file.pathExtension=="json" {
+                    let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:false)
+                    if size<=4*1024*1024,let blob=try? handle.read(upToCount:Int(size)),
+                       let obj=dict(blob),let msgs=obj["messages"] as? [JSON] {
+                        for row in msgs.suffix(64) {
+                            geminiCLI(row,cursor,stem:file.deletingPathExtension().lastPathComponent,now:now)
+                        }
+                    }
+                    cursor.offset=size
+                } else if size>cursor.offset {
                     let cap:UInt64=1024*1024
                     let start=max(cursor.offset,size>cap ? size-cap:0)
                     let clipped=start>cursor.offset
@@ -199,7 +353,8 @@ final class CodeActivityReader {
                         guard line.count<=512*1024,let row=dict(Data(line)) else {continue}
                         let previous=cursor.current
                         if let session {planet(row,cursor,session:session,now:now)}
-                        else {code(row,cursor,now:now)}
+                        else if isGeminiCLI {geminiCLI(row,cursor,stem:file.deletingPathExtension().lastPathComponent,now:now)}
+                        else {code(row,cursor,sessionID:file.deletingPathExtension().lastPathComponent,now:now)}
                         if let previous,previous.at>since,cursor.current?.job.id != previous.job.id {
                             var done=previous
                             if done.end==nil {done.end = .stop;done.at=cursor.current?.job.start ?? now}
@@ -225,14 +380,15 @@ final class CodeActivityReader {
             for path in files.keys.sorted(by:{files[$0]!.seen>files[$1]!.seen}).dropFirst(16) {files[path]=nil}
         }
         statuses=statuses.filter{now.timeIntervalSince($0.value.at)<7200}
+        if sessionsChanged {claudeSessionsEmit?(ClaudeSessionTracker.scan(home:home))}
         if !batch.isEmpty {emit?(batch.values.sorted{$0.at<$1.at})}
     }
-    private func transcript(_ id:String)->String? {
-        let logs=gravity+"/brain/"+id+"/.system_generated/logs/"
+    private func transcript(_ id:String,in root:String)->String? {
+        let logs=root+"/brain/"+id+"/.system_generated/logs/"
         for name in ["transcript.jsonl","transcript_full.jsonl"] where fm.fileExists(atPath:logs+name) {return logs+name}
         return nil
     }
-    private func code(_ row:JSON,_ cursor:Cursor,now:Date) {
+    private func code(_ row:JSON,_ cursor:Cursor,sessionID:String,now:Date) {
         guard row["isSidechain"] as? Bool != true,row["isMeta"] as? Bool != true,
               row["isCompactSummary"] as? Bool != true,let kind=row["type"] as? String,
               let at=unix(row["timestamp"]),at.timeIntervalSince1970>946684800,at.timeIntervalSince(now)<=2 else {return}
@@ -258,7 +414,7 @@ final class CodeActivityReader {
             guard cursor.current?.job.id != key else {return}
             cursor.claude=ClaudeLog(start:at)
             cursor.children.removeAll()
-            cursor.current=Update(job:Job(id:key,agent:.claude,title:"",start:at),at:at)
+            cursor.current=Update(job:Job(id:key,agent:.claude,title:"",start:at),at:at,sessionID:sessionID)
             return
         }
         guard var value=cursor.current,at>=value.job.start else {return}
@@ -297,13 +453,34 @@ final class CodeActivityReader {
         cursor.current=value
     }
 
+    private func geminiCLI(_ row:JSON,_ cursor:Cursor,stem:String,now:Date) {
+        guard let at=unix(row["timestamp"] ?? row["created_at"]),at.timeIntervalSince1970>946684800,
+              at.timeIntervalSince(now)<=2 else {return}
+        let kind=row["type"] as? String
+        if kind=="user" {
+            let key="gcli:\(stem):\(at.timeIntervalSince1970)"
+            if cursor.current?.job.id==key {return}
+            cursor.current=Update(job:Job(id:key,agent:.gemini,title:"",start:at),at:at)
+            return
+        }
+        guard kind=="gemini" || (row["model"] as? String)?.lowercased().hasPrefix("gemini-")==true,
+              row["tokens"] != nil || row["usageMetadata"] != nil,
+              let sample=TokenIndex.GeminiSample(row,at:at,headless:false) else {return}
+        var value=cursor.current ?? Update(job:Job(id:"gcli:\(stem):\(at.timeIntervalSince1970)",agent:.gemini,title:"",start:at),at:at)
+        guard at>=value.job.start else {return}
+        value.total=(value.total ?? 0)+sample.total
+        value.at=max(value.at,at)
+        value.end = .done
+        cursor.current=value
+    }
+
     private func planet(_ row:JSON,_ cursor:Cursor,session:String,now:Date) {
         guard let kind=row["type"] as? String,let step=row["step_index"] as? Int,step>=0,
               let at=unix(row["created_at"]),at.timeIntervalSince(now)<=2 else {return}
         if kind=="USER_INPUT" {
             let key="ag:\(session):\(step)"
             if cursor.current?.job.id==key {return}
-            cursor.current=Update(job:Job(id:key,agent:.gemini,title:"",start:at),at:at)
+            cursor.current=Update(job:Job(id:key,agent:.antigravity,title:"",start:at),at:at)
             cursor.steps.removeAll();cursor.children.removeAll()
             return
         }
@@ -312,7 +489,7 @@ final class CodeActivityReader {
         switch kind {
         case "PLANNER_RESPONSE":
             guard row["source"] as? String=="MODEL" || row["source"]==nil else {return}
-            if let model=row["model"] as? String,model.lowercased().hasPrefix("gemini-"),
+            if let model=row["model"] as? String,!model.isEmpty,
                let sample=Self.gravityEvent(row,step:step,at:at) {
                 cursor.steps[step]=sample
                 value.total=cursor.steps.values.reduce(0){$0+$1.total}
@@ -343,12 +520,13 @@ final class CodeActivityReader {
     }
 
     static func gravityEvent(_ row:JSON,step:Int,at:Date)->ProviderEvent? {
-        func count(_ key:String)->Int? {
-            guard let value=row[key] as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(),
+        func count(_ key:String,optional:Bool=false)->Int? {
+            guard let raw=row[key],!(raw is NSNull) else {return optional ? 0:nil}
+            guard let value=raw as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(),
                   let n=value as? Int,(0...1_000_000_000).contains(n) else {return nil}
             return n
         }
-        guard let input=count("input_tokens"),let output=count("output_tokens"),let hit=count("cache_read_tokens"),
+        guard let input=count("input_tokens"),let output=count("output_tokens"),let hit=count("cache_read_tokens",optional:true),
               input+output+hit>0 else {return nil}
         return ProviderEvent(id:String(step),date:at,total:input+output+hit,input:input+hit,output:output,hit:hit,miss:input)
     }

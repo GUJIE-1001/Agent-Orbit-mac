@@ -4,8 +4,14 @@ import AppKit
 // inspector. The regular app keeps navigation and service selection on the left.
 extension IslandView {
     var menuWorkspace:Bool {controller.presentation.mode == .menu}
-    var workBody:NSRect {wide ? r(202,77,w-228,h-103):r(19,61,w-38,h-127)}
-    var speedRect:NSRect {wide ? r(w-242,19,214,36):r(w-232,8,121,37)}
+    var orbWorkspace:Bool {controller.presentation.mode == .orb && !orbMini}
+    var menuCompact:Bool {controller.presentation.menuCompact}
+    var workBody:NSRect {wide ? r(196,84,w-210,h-98):r(19,61,w-38,h-127)}
+    var speedRect:NSRect {
+        if wide {return r(w-228,38,214,32)}
+        if menuCompact {return r(w-206,12,126,28)}
+        return r(w-232,8,121,37)
+    }
     private var nav:[(Page,String,String)] {
         [(.desk,"square.grid.2x2",tr("概览","Overview")),(.tasks,"text.bubble",tr("任务","Tasks")),(.tokens,"chart.xyaxis.line","Token")]
     }
@@ -19,10 +25,109 @@ extension IslandView {
     private var menuCapacity:Int {max(1,Int((workBody.height-139)/52))}
     private var rowCapacity:Int {wide ? max(1,Int((h-377)/34)):menuCapacity}
     private var pickerCapacity:Int {max(1,Int((workBody.width-57)/37))}
-    func resetWorkspaceScroll() {listOffset=0;pickerOffset=0;wheelTravel=0}
+    func resetWorkspaceScroll() {
+        listOffset=0;pickerOffset=0;connectionOffset=0
+        wheelTravel=0;menuPullTravel=0;menuGestureLocked=false;menuStartedAtBottom=true
+    }
     func workspaceScroll(_ event:NSEvent) {
+        let fingerDown:CGFloat=event.isDirectionInvertedFromDevice ? event.scrollingDeltaY : -event.scrollingDeltaY
+        if menuWorkspace && (menuCompact || page == .desk) {
+            guard event.momentumPhase.isEmpty else {return}
+            let p=controller.presentation
+            if event.phase == .ended || event.phase == .cancelled {
+                if menuCompact && p.menuPullExtra>0 {
+                    if p.menuPullExtra>=40 {p.setMenuExpanded(true)}
+                    else {p.setMenuPull(0)}
+                }
+                menuGestureLocked=false
+                menuPullTravel=0
+                wheelTravel=0
+                menuStartedAtBottom=(listOffset==0)
+                return
+            }
+            if event.phase == .began {
+                menuGestureLocked=false
+                menuPullTravel=0
+                wheelTravel=0
+                menuStartedAtBottom=(listOffset==0)
+            }
+            if menuGestureLocked {
+                let cooldown:TimeInterval=event.hasPreciseScrollingDeltas ? 0.55:0.42
+                if event.timestamp-menuMorphTime>cooldown && event.phase.isEmpty {
+                    menuGestureLocked=false
+                    menuStartedAtBottom=(listOffset==0)
+                } else {
+                    return
+                }
+            }
+            if menuCompact {
+                if event.timestamp-wheelTime>0.35 && event.phase.isEmpty {menuPullTravel=0}
+                wheelTime=event.timestamp
+                guard fingerDown != 0 else {return}
+                if fingerDown>0 {
+                    // Fingers DOWN: continuous stretch pull, then glide open to Stage 2 locked at newest (listOffset = 0).
+                    menuPullTravel=max(0,menuPullTravel)+fingerDown
+                    if event.hasPreciseScrollingDeltas {
+                        p.setMenuPull(menuPullTravel*0.85)
+                        if menuPullTravel>=48 {
+                            menuPullTravel=0;menuGestureLocked=true;menuMorphTime=event.timestamp
+                            p.setMenuExpanded(true)
+                        }
+                    } else {
+                        menuPullTravel=0;menuGestureLocked=true;menuMorphTime=event.timestamp
+                        p.setMenuExpanded(true)
+                    }
+                } else {
+                    // Fingers UP on Stage 1: retract pull or glide back up into Menu Bar.
+                    if p.menuPullExtra>0 {
+                        menuPullTravel=max(0,menuPullTravel+fingerDown)
+                        p.setMenuPull(menuPullTravel*0.85)
+                        return
+                    }
+                    menuPullTravel=min(0,menuPullTravel)+fingerDown
+                    if !event.hasPreciseScrollingDeltas || menuPullTravel <= -26 {
+                        menuPullTravel=0;menuGestureLocked=true;menuMorphTime=event.timestamp
+                        controller.show(.mini)
+                    }
+                }
+                return
+            }
+            // Stage 2 Overview (Dot-style bottom-newest):
+            // First glance is ALWAYS newest at bottom (listOffset = 0).
+            // Fingers DOWN pulls hidden older services down from the top.
+            // Fingers UP scrolls back to newest and stops at 0; a fresh upward swipe folds smoothly to Stage 1.
+            if event.timestamp-wheelTime>0.35 {
+                wheelTravel=0
+                if event.phase.isEmpty {menuStartedAtBottom=(listOffset==0)}
+            }
+            wheelTime=event.timestamp
+            guard fingerDown != 0 else {return}
+            if fingerDown>0 {
+                menuStartedAtBottom=false
+                wheelTravel+=fingerDown
+                if event.hasPreciseScrollingDeltas && wheelTravel<24 {return}
+                stepList(true,by:1)
+                wheelTravel=0
+            } else if listOffset>0 {
+                wheelTravel+=fingerDown
+                if event.hasPreciseScrollingDeltas && wheelTravel > -24 {return}
+                stepList(true,by:-1)
+                wheelTravel=0
+                if listOffset==0 {
+                    // Stop cleanly at newest on this swipe; require a fresh upward swipe to fold to Stage 1.
+                    menuGestureLocked=true;menuMorphTime=event.timestamp
+                }
+            } else if menuStartedAtBottom {
+                wheelTravel+=fingerDown
+                if !event.hasPreciseScrollingDeltas || wheelTravel <= -30 {
+                    wheelTravel=0;menuGestureLocked=true;menuMorphTime=event.timestamp
+                    p.setMenuExpanded(false)
+                }
+            }
+            return
+        }
         let p=convert(event.locationInWindow,from:nil)
-        let list=wide || (menuWorkspace && page == .desk)
+        let list=wide
         if wide && p.x>174 {return}
         if !wide && page == .tasks {return}
         let delta=abs(event.scrollingDeltaY)>abs(event.scrollingDeltaX) ? event.scrollingDeltaY:event.scrollingDeltaX
@@ -62,18 +167,37 @@ extension IslandView {
     func speedBadge() {
         let box=speedRect
         let source=page == .tokens ? chartChoice:page == .desk && !wide && !menuWorkspace ? inspected:nil
-        guard let live=controller.liveText(source) else {return}
-        let cap=live.hasSuffix("min") ? tr("消耗 · 60s","Used · 60s"):tr("输出 · 10s","Output · 10s")
-        if wide {
-            fill(box,wash,16)
-            label(cap,r(box.minX+6,box.minY,77,box.height),10.5,.medium,sub,.center)
-            rateLabel(live,r(box.maxX-125,box.minY,112,box.height),12,.right)
-        } else {
-            label(cap,r(box.minX,box.minY+1,box.width,15),9.5,.medium,muted,.center)
-            rateLabel(live,r(box.minX,box.minY+14,box.width,21),12)
+        if let live=controller.liveText(source) {
+            let cap=live.hasSuffix("min") ? tr("消耗 · 60s","Used · 60s"):tr("输出 · 10s","Output · 10s")
+            if wide {
+                fill(box,isLightTheme ? pillActive:wash,16,rule)
+                fill(r(box.minX+12,box.midY-3,6,6),healthy,3)
+                label(cap,r(box.minX+22,box.minY,74,box.height),10.5,.medium,sub,.left)
+                rateLabel(live,r(box.maxX-116,box.minY,104,box.height),12,.right)
+            } else if menuCompact {
+                fill(box,wash,14)
+                fill(r(box.minX+9,box.midY-2.5,5,5),healthy,2.5)
+                rateLabel(live,r(box.minX+18,box.minY,box.width-26,box.height),11.5,.right)
+            } else {
+                label(cap,r(box.minX,box.minY+1,box.width,15),9.5,.medium,muted,.center)
+                rateLabel(live,r(box.minX,box.minY+14,box.width,21),12)
+            }
+            return
+        }
+        // In wide Window mode, display a refined Mac Memory status pill (Agri Farm top-bar pill style)
+        // when idle so the header stays visually balanced and useful.
+        if wide,let m=controller.memory {
+            let pill=r(box.maxX-148,box.minY,148,box.height)
+            fill(pill,isLightTheme ? pillActive:wash,16,rule)
+            let dot=m.pressure==4 ? danger:m.pressure==2 ? gold:healthy
+            symbol("memorychip",r(pill.minX+11,pill.minY,16,pill.height),dot,11.5,.medium)
+            let info=controller.detail ? m.details:m.value
+            label(info,r(pill.minX+30,pill.minY,pill.width-40,pill.height),11,.medium,sub,.right,true)
+            tap(pill){[unowned self] in controller.toggleMemory()}
         }
     }
     func drawWorkspace() {
+        if menuCompact {menuCompactCard();return}
         if wide {sidebar()} else {compactNavigation()}
         switch page {
         case .desk:
@@ -104,17 +228,24 @@ extension IslandView {
     private func compactNavigation() {
         orbitShortcut(r(19,14,25,25))
         let title=page == .tasks ? tr("任务","Tasks"):page == .tokens ? "Token":tr("服务","Agents")
-        label(menuWorkspace ? "Orbit":title,r(50,9,speedRect.minX-50,34),15,.semibold)
+        let titleW=label(menuWorkspace ? "Orbit":title,r(50,9,speedRect.minX-50,34),15,.semibold)
+        if menuWorkspace && page == .desk {
+            let fold=r(54+titleW,13,26,26)
+            fill(fold,wash,13,rule)
+            symbol("chevron.up",fold,sub,10.5,.semibold)
+            tap(fold){[unowned self] in controller.presentation.setMenuExpanded(false)}
+        }
         toolbarButton("plus",addBox){[unowned self] in controller.providerSettings()}
         toolbarButton("gearshape",r(w-80,11,32,30)){[unowned self] in controller.show(.preferences)}
         toolbarButton("xmark",r(w-47,11,30,30)){[unowned self] in controller.show(.mini)}
         fill(r(18,52,w-36,0.7),rule)
-        let bar=r(15,h-56,w-30,42),sw=(bar.width-8)/3
-        fill(bar,rgb(0x040B12,0.18),21,rule)
+        let bar=r(14,h-54,w-28,40),sw=(bar.width-8)/3
+        let barRadius=OrbitGlass.concentricRadius(outer:glassRadius,inset:14)
+        fill(bar,pillBg,barRadius,rule)
         for (i,(dest,icon,name)) in nav.enumerated() {
-            let item=r(bar.minX+4+CGFloat(i)*sw,bar.minY+4,sw,34)
+            let item=r(bar.minX+4+CGFloat(i)*sw,bar.minY+4,sw,32)
             let active=page==dest
-            if active {fill(item,rgb(0xFFFFFF,0.16),17,rule)}
+            if active {fill(item,pillActive,max(8,barRadius-4),isLightTheme ? rule:nil)}
             let ink=active ? mint:sub
             let x=item.midX-(Language.english && i==0 ? 39:29)
             symbol(icon,r(x,item.minY,17,34),ink,12)
@@ -126,17 +257,24 @@ extension IslandView {
         }
     }
     private func sidebar() {
-        fill(r(8,38,166,h-46),rgb(0x050C15,0.15),18,rule)
-        orbitMark(r(24,56,27,27))
-        label("Agent Orbit",r(58,51,108,36),15,.semibold)
+        // Laws of UX aligned grid: 14pt outer frame, 14pt gutter to workBody, exact top (38) & bottom (h-14) match.
+        let sideBox=r(14,38,168,h-52)
+        pane(sideBox,radius:OrbitGlass.concentricRadius(outer:glassRadius,inset:12))
+        orbitMark(r(28,53,26,26))
+        label("Agent Orbit",r(60,48,112,34),15,.semibold)
         for (i,(dest,icon,name)) in nav.enumerated() {
-            let box=r(16,100+CGFloat(i)*38,150,34)
+            let box=r(22,100+CGFloat(i)*38,152,34)
             let selected=page==dest && !rankingOpen
-            if selected {fill(box,rgb(0xFFFFFF,0.15),11,rule)}
-            symbol(icon,r(25,box.minY,20,34),selected ? mint:sub,13)
-            label(name,r(55,box.minY,100,34),13,.medium,selected ? text:sub)
+            if selected {
+                segmentedPill(box,active:true,radius:10)
+                fill(r(box.minX+3,box.midY-8,3,16),mint,1.5)
+            }
+            symbol(icon,r(33,box.minY,20,34),selected ? mint:sub,13)
+            label(name,r(60,box.minY,92,34),13,selected ? .semibold:.medium,selected ? text:sub)
             if dest == .tasks && controller.runningCount>0 {
-                label(String(controller.runningCount),r(126,box.minY,30,34),11,.semibold,mint,.center,true)
+                let badge=r(142,box.midY-9,22,18)
+                fill(badge,healthy.withAlphaComponent(isLightTheme ? 0.14:0.18),9)
+                label(String(controller.runningCount),badge,10.5,.semibold,healthy,.center,true)
             }
             tap(box){[unowned self] in
                 hideRankings()
@@ -144,27 +282,30 @@ extension IslandView {
                 else {if dest == .desk {deskChoice=nil};controller.show(dest);revealChoice()}
             }
         }
-        let rank=r(16,214,150,34)
-        if rankingOpen {fill(rank,wash,11,rule)}
-        symbol("trophy",r(25,214,20,34),rankingOpen ? gold:sub,13)
-        label(tr("排行榜","Rankings"),r(55,214,100,34),13,.semibold,rankingOpen ? text:sub)
+        let rank=r(22,214,152,34)
+        if rankingOpen {
+            segmentedPill(rank,active:true,radius:10)
+            fill(r(rank.minX+3,rank.midY-8,3,16),gold,1.5)
+        }
+        symbol("trophy",r(33,214,20,34),rankingOpen ? gold:sub,13)
+        label(tr("排行榜","Rankings"),r(60,214,96,34),13,rankingOpen ? .semibold:.medium,rankingOpen ? text:sub)
         tap(rank){[unowned self] in
             guard !rankingOpen else {return}
             rankingOpen=true
             if page != .desk {controller.show(.desk)}
             else {controller.configureTimers();controller.redraw()}
         }
-        fill(r(24,254,134,0.7),rule)
+        fill(r(28,255,140,0.7),rule)
         let items=controller.services.cards
-        label(tr("我的服务","Services"),r(27,260,86,24),11,.semibold,muted)
-        scrollers(items.count,list:true,at:.init(x:108,y:259))
+        label(tr("我的服务","Services"),r(31,261,86,24),11,.semibold,muted)
+        scrollers(items.count,list:true,at:.init(x:114,y:260))
         let selected=page == .tokens ? chartChoice:page == .desk && !rankingOpen ? inspected:nil
         for (i,card) in items.dropFirst(listOffset).prefix(rowCapacity).enumerated() {
-            let box=r(16,286+CGFloat(i)*34,150,31)
-            if card==selected {fill(box,wash,10)}
-            edgeIcon(card,in:r(27,box.midY-8,16,16))
-            label(card.name,r(54,box.minY,91,box.height),12,.medium,card==selected ? text:sub)
-            if controller.presentation.edgeCards.contains(card) {fill(r(150,box.midY-2.5,5,5),mint,2.5)}
+            let box=r(22,287+CGFloat(i)*34,152,31)
+            if card==selected {fill(box,isLightTheme ? cardWell:wash,10,rule)}
+            edgeIcon(card,in:r(32,box.midY-8,16,16))
+            label(card.name,r(58,box.minY,92,box.height),12,card==selected ? .semibold:.medium,card==selected ? text:sub)
+            if controller.presentation.edgeCards.contains(card) {fill(r(156,box.midY-2.5,5,5),healthy,2.5)}
             tap(box){[unowned self] in
                 hideRankings()
                 if page == .tokens {choose(card)}
@@ -173,24 +314,28 @@ extension IslandView {
         }
         for i in 0...1 {
             let box=i==0 ? addBox:addBox.offsetBy(dx:0,dy:37)
-            symbol(i==0 ? "plus":"gearshape",r(24,box.minY,20,34),sub,13)
-            label(i==0 ? addTitle:tr("设置","Settings"),r(53,box.minY,111,34),12,.medium,sub)
+            symbol(i==0 ? "plus":"gearshape",r(30,box.minY,20,34),sub,13)
+            label(i==0 ? addTitle:tr("设置","Settings"),r(58,box.minY,111,34),12,.medium,sub)
             tap(box){[unowned self] in if i==0 {controller.providerSettings()} else {controller.show(.preferences)}}
         }
         let title=rankingOpen ? tr("模型排行榜","Model rankings"):nav.first{$0.0==page}!.2
-        label(title,r(202,16,221,41),24,.semibold)
+        crispLabel(title,r(196,38,280,32),23,.semibold)
     }
     func scrollers(_ count:Int,list:Bool,at origin:NSPoint) {
         let limit=max(0,count-(list ? rowCapacity:pickerCapacity))
         if list {listOffset=min(limit,listOffset)} else {pickerOffset=min(limit,pickerOffset)}
         guard limit>0 else {return}
         let offset=list ? listOffset:pickerOffset
+        let reversed=list && menuWorkspace && page == .desk
         for i in 0...1 {
             let box=r(origin.x+CGFloat(i)*26,origin.y,25,26)
-            let enabled=i==0 ? offset>0:offset<limit
+            let enabled=reversed ? (i==0 ? offset<limit : offset>0) : (i==0 ? offset>0 : offset<limit)
             let icon=list ? (i==0 ? "chevron.up":"chevron.down"):(i==0 ? "chevron.left":"chevron.right")
             symbol(icon,box,enabled ? sub:rule,10,.semibold)
-            if enabled {tap(box){[unowned self] in stepList(list,by:i==0 ? -1:1)}}
+            if enabled {
+                let delta=reversed ? (i==0 ? 1 : -1) : (i==0 ? -1 : 1)
+                tap(box){[unowned self] in stepList(list,by:delta)}
+            }
         }
     }
     func picker(_ y:CGFloat) {

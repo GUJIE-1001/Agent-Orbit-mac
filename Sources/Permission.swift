@@ -26,7 +26,7 @@ enum PermissionControl {
             if ["yes, proceed","是，继续","是，繼續","yes, allow","是的，继续","是，继续执行"].contains(v) {return .proceed}
             if v.hasPrefix("no, and tell codex") || v.hasPrefix("否，并告诉") || v.hasPrefix("否，並告訴") {return .decline}
             if ["approval options","审批选项","核准選項"].contains(v) {return .option}
-        case .gemini:
+        case .gemini,.antigravity:
             if ["allow this action","允许此操作","允許這項操作","confirm this action","确认此操作",
                 "確認這項操作","confirm form submit","确认提交表单","確認提交表單"].contains(v) {return .action}
             if ["continue","submit","confirm","继续","繼續","提交","确认","確認"].contains(v) {return .confirm}
@@ -36,6 +36,14 @@ enum PermissionControl {
                 "allow for session","允许本次会话","本次会话允许","此会话中允许"].contains(v) {return .specific}
         }
         return nil
+    }
+
+    var isApprove:Bool {[.allow,.specific,.proceed,.confirm].contains(self)}
+    var isDeny:Bool {[.deny,.cancel,.decline].contains(self)}
+
+    static func isAlwaysAllow(_ label:String)->Bool {
+        let v=label.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+        return v.contains("always") || v.contains("始终") || v.contains("一律") || v.contains("30 day") || v.contains("30 天")
     }
 
     static func matches(_ keys:Set<Self>)->Bool {
@@ -53,7 +61,17 @@ struct PermissionRequest:Equatable {
     let control:AXUIElement
     let link:URL?
     let title:String
+    let allowControl:AXUIElement?
+    let denyControl:AXUIElement?
     var label:String {title.isEmpty || defaults.bool(forKey:"private") ? agent.rawValue:title}
+    var canActInPlace:Bool {allowControl != nil || denyControl != nil}
+
+    init(agent:Agent,pid:pid_t,window:AXUIElement,control:AXUIElement,link:URL?,title:String,
+         allowControl:AXUIElement?=nil,denyControl:AXUIElement?=nil) {
+        self.agent=agent;self.pid=pid;self.window=window;self.control=control
+        self.link=link;self.title=title
+        self.allowControl=allowControl;self.denyControl=denyControl
+    }
 
     static func ==(a:Self,b:Self)->Bool {
         a.agent==b.agent && a.pid==b.pid && CFEqual(a.window,b.window) &&
@@ -77,8 +95,29 @@ struct PermissionRequest:Equatable {
         return URL(string:"codex://threads/"+id.uuidString.lowercased())
     }
 
+    // Explicit user-clicked in-place decision. Re-validates process identity,
+    // window ownership and live control label before pressing the AX control.
+    func decide(_ approve:Bool,completion:@escaping(Bool)->Void) {
+        guard let target=approve ? allowControl:denyControl,
+              let app=NSRunningApplication(processIdentifier:pid),
+              agent.matches(bundleIdentifier:app.bundleIdentifier,name:app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent),
+              AXIsProcessTrusted() else {
+            DispatchQueue.main.async {completion(false)}
+            return
+        }
+        PermissionObserver.queue.async {
+            guard PermissionScan.isLiveControl(target,expectedApprove:approve,in:window,agent:agent) else {
+                DispatchQueue.main.async {completion(false)}
+                return
+            }
+            let ok=AXUIElementPerformAction(target,kAXPressAction as CFString) == .success
+            DispatchQueue.main.async {completion(ok)}
+        }
+    }
+
     func reveal() {
-        guard let app=NSRunningApplication(processIdentifier:pid),app.bundleIdentifier==agent.bundle,
+        guard let app=NSRunningApplication(processIdentifier:pid),
+              agent.matches(bundleIdentifier:app.bundleIdentifier,name:app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent),
               AXIsProcessTrusted() else {return}
         let target=app.bundleURL,route=self.link
         PermissionObserver.queue.async {
@@ -147,10 +186,7 @@ enum Attention:Equatable {
         case .permission(let request):request.reveal()
         case .question(let job,_):
             if job.isGravity {
-                if let app=NSWorkspace.shared.runningApplications.first(where:{
-                    !$0.isTerminated && $0.activationPolicy == .regular &&
-                    ($0.localizedName=="Antigravity" || $0.bundleURL?.deletingPathExtension().lastPathComponent=="Antigravity")
-                }) {app.activate(options:[])}
+                Agent.antigravity.openApp()
                 return
             }
             if job.isClaudeCode {job.agent.openApp();return}
@@ -168,14 +204,29 @@ enum PermissionScan {
     private static let containers:Set<String>=[kAXWindowRole,kAXSheetRole,kAXGroupRole,kAXScrollAreaRole,
         kAXSplitGroupRole,kAXListRole,kAXRowRole,"AXWebArea","AXDialog","AXRadioGroup","AXTabGroup"]
     private static let attributes=[kAXEnabledAttribute,kAXDescriptionAttribute,kAXTitleAttribute,kAXHelpAttribute] as CFArray
-    private static func label(_ node:AXUIElement,_ agent:Agent)->PermissionControl? {
+    private static func labelWithText(_ node:AXUIElement,_ agent:Agent)->(PermissionControl,String)? {
         var values:CFArray?
         guard AXUIElementCopyMultipleAttributeValues(node,attributes,[],&values) == .success,
               let list=values as? [Any],list.first as? Bool != false else {return nil}
         for case let text as String in list.dropFirst() {
-            if let key=PermissionControl.match(text,for:agent) {return key}
+            if let key=PermissionControl.match(text,for:agent) {return (key,text)}
         }
         return nil
+    }
+    private static func label(_ node:AXUIElement,_ agent:Agent)->PermissionControl? {
+        labelWithText(node,agent)?.0
+    }
+    static func isLiveControl(_ control:AXUIElement,expectedApprove:Bool,in expectedWindow:AXUIElement,agent:Agent)->Bool {
+        guard controls.contains(Access.text(control,kAXRoleAttribute)),
+              let (key,_)=labelWithText(control,agent),
+              expectedApprove ? key.isApprove:key.isDeny else {return false}
+        guard let window=Access.attr(control,kAXWindowAttribute) else {return false}
+        if CFEqual(window,expectedWindow) {return true}
+        guard CFGetTypeID(window)==AXUIElementGetTypeID() else {return false}
+        let sheet=unsafeBitCast(window,to:AXUIElement.self)
+        guard Access.text(sheet,kAXRoleAttribute)==kAXSheetRole,
+              let parent=Access.attr(sheet,kAXParentAttribute) else {return false}
+        return CFEqual(parent,expectedWindow)
     }
     static func isLive(_ request:PermissionRequest)->Bool {
         let control=request.control
@@ -197,6 +248,21 @@ enum PermissionScan {
     private struct Scope {
         var keys=Set<PermissionControl>()
         var anchor:AXUIElement?
+        var allowControl:AXUIElement?,allowScore=0
+        var denyControl:AXUIElement?,denyScore=0
+        mutating func record(_ node:AXUIElement,_ key:PermissionControl,_ raw:String) {
+            if key.isApprove {
+                let score:Int
+                if key == .specific && !PermissionControl.isAlwaysAllow(raw) {score=4}
+                else if key == .allow || key == .proceed {score=3}
+                else if key == .confirm {score=2}
+                else {score=1}
+                if score>allowScore {allowControl=node;allowScore=score}
+            } else if key.isDeny {
+                let score = key == .deny ? 3 : key == .decline ? 2 : 1
+                if score>denyScore {denyControl=node;denyScore=score}
+            }
+        }
     }
     static func read(_ agent:Agent,_ pid:pid_t,_ jobs:[Job],prior:[PermissionRequest]=[])->[PermissionRequest]? {
         let root=Access.app(pid)
@@ -211,20 +277,24 @@ enum PermissionScan {
                 count+=1
                 let role=Access.text(node,kAXRoleAttribute)
                 if controls.contains(role) || role=="AXHeading" {
-                    guard let key=label(node,agent),role != "AXHeading" || key == .action else {continue}
+                    guard let (key,rawText)=labelWithText(node,agent),role != "AXHeading" || key == .action else {continue}
                     // Accept sibling controls and a few layers of wrapping,
                     // never a pair taken from separate windows or distant cards.
                     for parent in parents.suffix(3).reversed() {
                         var scope=scopes[parent] ?? Scope()
                         scope.keys.insert(key)
-                        if role != "AXHeading" {scope.anchor=node}
+                        if role != "AXHeading" {
+                            scope.anchor=node
+                            scope.record(node,key,rawText)
+                        }
                         scopes[parent]=scope
                         guard let anchor=scope.anchor,PermissionControl.matches(scope.keys) else {continue}
                         let name=title.isEmpty ? Access.text(window,kAXTitleAttribute):title
                         let link=PermissionRequest.destination(agent,document:document,title:name,jobs:jobs)
-                        let caption=[agent.rawValue,"ChatGPT","Gemini","Claude"].contains(name) ? "":
+                        let caption=[agent.rawValue,"ChatGPT","Gemini","Antigravity","Claude"].contains(name) ? "":
                             String(name.prefix(90)).replacingOccurrences(of:"\n",with:" ")
-                        prompts.append(PermissionRequest(agent:agent,pid:pid,window:window,control:anchor,link:link,title:caption))
+                        prompts.append(PermissionRequest(agent:agent,pid:pid,window:window,control:anchor,link:link,
+                                                         title:caption,allowControl:scope.allowControl,denyControl:scope.denyControl))
                         break
                     }
                     if prompts.last.map({CFEqual($0.window,window)})==true {break}

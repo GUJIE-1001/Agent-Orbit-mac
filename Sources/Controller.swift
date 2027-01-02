@@ -8,21 +8,36 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var alertPanel:TopPanel?
     private var companion:(TopPanel,IslandView)?
     var nativeConnection:Agent?
+    private var layoutDepth=0
+    func resetMenuListOffset() {canvas.listOffset=0}
     private func companionRail() {
-        guard presentation.mode == .edge,page.dashboard,page != .providers,let screen=presentation.screen else {
+        let edgeVisible=presentation.mode == .edge && page.expanded && page != .providers
+        let orbVisible=presentation.mode == .orb && page.expanded
+        guard (edgeVisible || orbVisible),let screen=presentation.screen else {
             if let (host,view)=companion {host.withdraw(view);companion=nil}
             return
         }
         let (host,view)=companion ?? (TopPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false),IslandView(self,rail:true))
         if companion == nil {host.prepare(view);companion=(host,view)}
-        let rect=presentation.frame(for:.mini,size:presentation.edgeSize,screen:screen)
-        if host.frame != rect || view.bounds.size != rect.size {host.display(view,page:.mini,at:rect,testing:testing)}
-        view.setAccessibilityLabel(DisplayMode.edge.title+" · "+presentation.edgeCards.map(\.name).joined(separator:" · "))
+        let size=orbVisible ? presentation.orbSize:presentation.edgeSize
+        let rect=presentation.frame(for:.mini,size:size,screen:screen)
+        if host.frame != rect || view.bounds.size != rect.size || !host.isVisible {
+            host.display(view,page:.mini,at:rect,testing:testing)
+        }
+        let label=orbVisible
+            ? DisplayMode.orb.title+" · "+(presentation.orbActiveCard?.name ?? "Orbit")
+            : DisplayMode.edge.title+" · "+presentation.edgeCards.map(\.name).joined(separator:" · ")
+        view.setAccessibilityLabel(label)
         view.glass.install(in:view)
         view.needsDisplay=true
     }
     private var standalone:Bool {presentation.mode == .window}
-    private var canShowAlert:Bool {page == .mini || (standalone && page.expanded && notice==nil)}
+    private var standaloneHidden:Bool {
+        standalone && (NSApp.isHidden || presentation.main?.isMiniaturized == true || presentation.main?.isVisible != true)
+    }
+    private var canShowAlert:Bool {page == .mini || (standalone && (page.expanded || standaloneHidden) && notice==nil)}
+    private var unreadWhileMinimized=0
+    private var bannerHovered=false
     private let tokenQueue=DispatchQueue(label:"local.island.tokens",qos:.utility)
     let output=OutputMonitor()
     let codeActivity=CodeActivity()
@@ -49,7 +64,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var detecting=false
     private var lastDetection=Date.distantPast
     private(set) var providerFocus:ProviderID?
-    private let index=TokenIndex()
+    private lazy var index=TokenIndex(archive:testing ? nil:TokenIndex.defaultArchiveURL)
     private var indexing=false
     private var pendingScan=false
     private lazy var accountDue:Date=testing ? .distantFuture:.distantPast
@@ -69,8 +84,12 @@ final class Controller:NSObject,NSApplicationDelegate {
     private(set) var claudePlan:String?
     func membership(_ a:Agent)->String? {
         if a == .claude,let claudePlan {return claudePlan}
-        if a == .gemini,showingGravity,let tag=gravity?.googleTag,tag==data.gemini?.googleTag,
-           gravity?.valid==true,let plan=data.gemini?.plan {return plan}
+        if a == .antigravity {
+            if let plan=data.antigravity?.plan {return plan}
+            if let tag=data.antigravity?.googleTag,tag==data.gemini?.googleTag,
+               data.antigravity?.valid==true,let plan=data.gemini?.plan {return plan}
+            return nil
+        }
         return overviewQuota(a)?.plan
     }
     private var back:Page = .desk
@@ -79,67 +98,160 @@ final class Controller:NSObject,NSApplicationDelegate {
     let visible=VisibleStatus()
     let sync=UsageSync()
     private var nativeGemini:Quota?
-    private(set) var showingGravity=false
-    private(set) var gravity:Quota?
     private(set) var gravityBusy=false
     private(set) var gravityError:AntigravityUsage.Failure?
     private var gravityAttempt=Date.distantPast
     func overviewQuota(_ agent:Agent)->Quota? {
         if agent == .claude,let claudePlan,let cached=data.claude?.plan,cached != claudePlan {return nil}
-        return agent == .gemini && showingGravity ? gravity:data.quota(agent)
-    }
-    func selectGravity(_ active:Bool) {
-        showingGravity=active
-        if active {refreshGravity()} else {syncPlanIfNeeded()}
-        redraw()
+        return data.quota(agent)
     }
     private func refreshGravity(manual:Bool=false) {
-        guard !testing,!gravityBusy,showingGravity,page == .desk,
+        let relevant=manual || services.native.contains(.antigravity) || foreground == .antigravity || exposed == .antigravity
+        guard !testing,!gravityBusy,relevant,
               manual || -gravityAttempt.timeIntervalSinceNow>=180 else {return}
         let tag=data.gemini?.googleTag
         gravityAttempt=Date()
         gravityBusy=true
-        redraw()
+        if page == .desk || page == .mini {redraw()}
         DispatchQueue.global(qos:.utility).async { [weak self] in
             let result=AntigravityUsage.read(matching:tag)
             DispatchQueue.main.async {
                 guard let self else {return}
                 self.gravityBusy=false
+                let old=self.data
                 switch result {
-                case let .success(q):self.gravity=q;self.gravityError=nil
-                case let .failure(problem):self.gravity=nil;self.gravityError=problem
+                case let .success(q):
+                    self.data.antigravity=q
+                    if !self.testing {AntigravityUsage.cache(q)}
+                    self.gravityError=nil
+                    if !self.services.connectedAntigravity {
+                        self.services.connectedAntigravity=true
+                        self.updateServices()
+                    }
+                    self.checkQuota(old)
+                case let .failure(problem):
+                    if manual || problem == .signIn || problem == .missing {self.data.antigravity=nil}
+                    self.gravityError=problem
                 }
-                if self.showingGravity && self.page == .desk {
-                    if tag != self.data.gemini?.googleTag {self.refreshGravity(manual:true)}
-                    self.redraw()
+                if tag != self.data.gemini?.googleTag,self.data.antigravity != nil {
+                    self.refreshGravity(manual:true)
                 }
+                if self.page.dashboard || self.page == .mini {self.redraw()}
             }
         }
     }
+    private var rawForeground:Agent?
+    private var rawExposed:Agent?
     private var foreground:Agent?
     private var exposed:Agent?
+    private(set) var geminiInAntigravity:Bool?
+    private func latestAntigravityActivity()->Date? {
+        var latest=recent.first(where:{$0.job.agent == .antigravity})?.at
+        if let d=services.inventory.nativeActivity[.antigravity] {latest=max(latest ?? .distantPast,d)}
+        if !testing {
+            let db=home+"/.gemini/antigravity/conversation_summaries.db"
+            for path in [db,db+"-wal"] {
+                if let mtime=(try? fm.attributesOfItem(atPath:path))?[.modificationDate] as? Date {
+                    latest=max(latest ?? .distantPast,mtime)
+                }
+            }
+        }
+        return latest
+    }
+    var activeGeminiAgent:Agent {
+        if let inAG=geminiInAntigravity {return inAG ? .antigravity:.gemini}
+        if jobs.contains(where:{$0.agent == .antigravity}) || output.rate(.antigravity) != nil {return .antigravity}
+        if jobs.contains(where:{$0.agent == .gemini}) || output.rate(.gemini) != nil {return .gemini}
+        if let agAt=latestAntigravityActivity(),-agAt.timeIntervalSinceNow<900 {
+            let gemAt=recent.first(where:{$0.job.agent == .gemini})?.at ?? .distantPast
+            if agAt>=gemAt {return .antigravity}
+        }
+        return .gemini
+    }
+    var hasHostedAntigravity:Bool {
+        geminiInAntigravity==true || services.native.contains(.antigravity) || data.antigravity != nil
+    }
+    private func resolveAgent(_ agent:Agent?)->Agent? {
+        agent == .gemini ? activeGeminiAgent:agent
+    }
+    func applyGeminiMode(_ mode:Bool?) {
+        let changed=geminiInAntigravity != mode
+        geminiInAntigravity=mode
+        if mode==true {
+            if !services.connectedAntigravity {
+                services.connectedAntigravity=true
+                updateServices()
+            }
+            refreshGravity()
+        }
+        let nextFront=resolveAgent(rawForeground)
+        let nextExposed=resolveAgent(rawExposed)
+        let focusChanged=nextFront != foreground || nextExposed != exposed
+        foreground=nextFront
+        exposed=nextExposed
+        presentation.syncGeminiHost(active:activeGeminiAgent,hasAntigravity:hasHostedAntigravity,rawFront:rawForeground)
+        guard changed || focusChanged else {return}
+        if rawForeground == .gemini {services.activated(.native(activeGeminiAgent))}
+        refreshServiceOrder()
+        idleNotch?.setCards(presentation.edgeCards)
+        syncAttention()
+        if page == .mini {resetFocus()}
+        redraw()
+    }
+    var visibleAgent:Agent? {exposed}
+    var pointerInEdgeSurface:Bool {
+        guard presentation.mode == .edge,page == .mini,window.isVisible else {return false}
+        let screenPoint=NSEvent.mouseLocation
+        guard window.frame.contains(screenPoint) else {return false}
+        let local=canvas.convert(window.convertPoint(fromScreen:screenPoint),from:nil)
+        return canvas.edgeContains(local)
+    }
+    var pointerInOrbSurface:Bool {
+        guard presentation.mode == .orb,page == .mini,window.isVisible else {return false}
+        let screenPoint=NSEvent.mouseLocation
+        guard window.frame.contains(screenPoint) else {return false}
+        let local=canvas.convert(window.convertPoint(fromScreen:screenPoint),from:nil)
+        return canvas.orbContains(local)
+    }
+    func refreshMemory() {
+        memory=MemorySample.read()
+    }
     private var suspended=false
     private var activeDashboard:Bool {page.dashboard && !suspended && !canvas.rankingOpen}
+    private var needsMemory:Bool {
+        !suspended && (activeDashboard || (presentation.mode == .edge && presentation.expanded) || (presentation.mode == .orb && presentation.orbRingVisible))
+    }
     func updateVisibility() {
         let idle=standalone && (NSApp.isHidden || presentation.main?.isMiniaturized==true)
+        if !idle && unreadWhileMinimized>0 {
+            unreadWhileMinimized=0
+            syncDockBadge()
+        }
         guard idle != suspended else {return}
         suspended=idle
         if idle {canvas.rankings.pause()}
         watchOutput()
         configureTimers()
+        syncDockBadge()
         if !idle && page.dashboard {
             if activeDashboard {loadTokens()}
             redraw()
+        }
+    }
+    func applicationDidBecomeActive(_ notification:Notification) {
+        if standalone && !standaloneHidden && unreadWhileMinimized>0 {
+            unreadWhileMinimized=0
+            syncDockBadge()
         }
     }
     func applicationDidHide(_ notification:Notification) {updateVisibility()}
     func applicationDidUnhide(_ notification:Notification) {updateVisibility()}
     private var compactVisible=false
     private var idleNotch:IdleNotch?
-    private var showPanel:Bool {page != .mini || presentation.mode == .edge || (presentation.mode == .notch && compactVisible)}
+    private var showPanel:Bool {page != .mini || presentation.mode == .edge || presentation.mode == .orb || (presentation.mode == .notch && compactVisible)}
     private var secondary=[Job]()
     private var outside:Any?
-    private var mainTimer:Timer?,deskTimer:Timer?,probeTimer:Timer?,bannerTimer:Timer?
+    private var mainTimer:Timer?,deskTimer:Timer?,probeTimer:Timer?,bannerTimer:Timer?,codexResetTimer:Timer?
     private var tick=0
     private var probePeriod:Double=0
     private var lastAccess=false
@@ -149,7 +261,9 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var permissions=[Agent:[PermissionRequest]]()
     private var waiting=[Attention]()
     private var acknowledged=[Attention]()
+    private(set) var interactivePrompts=[InteractivePrompt]()
     var pendingRequest:Attention? {waiting.first}
+    var pendingInteractive:InteractivePrompt? {interactivePrompts.first}
     #if VERIFY
     private let testing=true
     #else
@@ -158,7 +272,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var foregroundID:String?
     private var previousSync=Date.distantPast
     private var dispatched=[String:Date]()
-    private var lastAuto:Date = .distantPast
+    private var codexPolicy=CodexRefreshPolicy()
     private(set) var top:CGFloat=38, cutout:CGFloat=221
     private(set) var page=Page.mini
     private(set) var notice:Notice?
@@ -205,9 +319,10 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.presentation.update()
             guard self.showPanel,!self.suspended else {return}
             if self.page.dashboard {self.canvas.updateRate();self.companion?.1.updateRate()}
-            else if self.page == .mini && (self.presentation.mode == .notch || self.presentation.mode == .edge) {
+            else if self.page == .mini && (self.presentation.mode == .notch || self.presentation.mode == .edge || self.presentation.mode == .orb) {
                 if self.presentation.mode == .edge && self.canvas.bounds.size != self.presentation.edgeSize {self.layout()}
-                else if self.canvas.edgeMini && self.presentation.expanded {self.canvas.updateRate()}
+                else if self.presentation.mode == .orb && self.canvas.bounds.size != self.presentation.orbSize {self.layout()}
+                else if (self.canvas.edgeMini && self.presentation.expanded) || (self.canvas.orbMini && self.presentation.orbRingVisible) {self.canvas.updateRate()}
                 else {self.canvas.needsDisplay=true}
             }
         }
@@ -222,6 +337,12 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.providerTurn(turn,source:.hook)
             return true
         }
+        taskPort.interactivePrompt={ [weak self] prompt in
+            self?.receiveInteractivePrompt(prompt) ?? false
+        }
+        taskPort.interactiveCancelled={ [weak self] id in
+            self?.cancelInteractivePrompt(id)
+        }
         providers.used={ [weak self] id,at in self?.services.used(.provider(id),at:at) }
         providers.sourcesChanged={ [weak self] in self?.configureProviderTasks() }
         providers.changed={ [weak self] in
@@ -231,19 +352,34 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.redraw()
         }
         providers.low={ [weak self] id,limit in self?.push(.providerLow(id,limit)) }
+        codeActivity.sessionsChanged={ [weak self] live in
+            guard let self else {return}
+            self.presentation.syncClaudeSessions(active:!live.isEmpty)
+            let moved=self.refreshServiceOrder()
+            self.idleNotch?.setCards(self.presentation.edgeCards)
+            if self.presentation.mode == .menu {self.presentation.update()}
+            if moved || (self.presentation.mode == .edge && self.page == .mini) {self.redraw()}
+        }
         codeActivity.changed={ [weak self] ended in
             guard let self else {return}
             self.handle(ended)
             self.recent=self.codeActivity.merged(self.recent)
+            if self.geminiInAntigravity==nil {
+                self.foreground=self.resolveAgent(self.rawForeground)
+                self.exposed=self.resolveAgent(self.rawExposed)
+                self.presentation.syncGeminiHost(active:self.activeGeminiAgent,hasAntigravity:self.hasHostedAntigravity,rawFront:self.rawForeground)
+            }
             self.updateJobs(true)
         }
         monitor.history={ [weak self] previous in self?.seed(previous) }
         monitor.changedRollouts={ [weak self] paths in self?.output.modified(paths) }
         monitor.callback={ [weak self] snap,events in self?.receive(snap,events) }
-        monitor.liveDone={ [weak self] _ in
+        monitor.liveDone={ [weak self] ok in
             guard let self=self else {return}
             self.loading=false
-            if self.page == .desk {self.redraw()}
+            self.codexPolicy.markCompleted(success:ok)
+            self.scheduleCodexResetTimer()
+            if self.page == .desk || self.page == .mini {self.redraw()}
         }
         visible.result={ [weak self] list,out in
             guard let self=self else {return}
@@ -254,11 +390,15 @@ final class Controller:NSObject,NSApplicationDelegate {
             self.configureTimers()
         }
         data.gemini=GeminiUsage.cached()
+        if !testing {data.antigravity=AntigravityUsage.cached()}
         visible.membership={ [weak self] value in
             guard let self,value != self.claudePlan else {return}
             self.claudePlan=value
             self.recordClaude()
             if self.page == .desk {self.redraw()}
+        }
+        visible.geminiMode={ [weak self] mode in
+            self?.applyGeminiMode(mode)
         }
         if !testing {
             if defaults.object(forKey:"geminiWeeklyBasis") != nil {defaults.removeObject(forKey:"geminiWeeklyBasis")}
@@ -301,7 +441,7 @@ final class Controller:NSObject,NSApplicationDelegate {
                 self.services.connectedGemini=false
                 self.updateServices()
                 self.data.gemini?.googleTag=nil
-                self.gravity?.googleTag=nil
+                self.data.antigravity?.googleTag=nil
             } else if err == .offline && reason == .manual && self.hasUsageWindow && self.visible.enabled {
                 self.nativeRefresh()
             }
@@ -335,9 +475,15 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         windows.changed={ [weak self] agent in
             guard let self=self else {return}
-            self.exposed=agent
+            self.rawExposed=agent
+            self.exposed=self.resolveAgent(agent)
+            if agent == .gemini && !self.testing {self.visible.readGeminiMode()}
             self.syncAttention()
-            if self.page == .mini {self.resetFocus()}
+            if self.page == .mini {
+                self.resetFocus()
+                if self.presentation.mode == .orb || self.presentation.mode == .edge {self.layout()}
+            }
+            self.presentation.update()
             self.configureTimers()
         }
         providers.start()
@@ -354,14 +500,15 @@ final class Controller:NSObject,NSApplicationDelegate {
                       NSWorkspace.didHideApplicationNotification,NSWorkspace.didUnhideApplicationNotification] {
             nc.addObserver(self,selector:#selector(clientWindowsChanged(_:)),name:event,object:nil)
         }
-        nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.didWakeNotification,object:nil)
+        nc.addObserver(self,selector:#selector(environmentChanged(_:)),name:NSWorkspace.didWakeNotification,object:nil)
         nc.addObserver(self,selector:#selector(pauseHover),name:NSWorkspace.screensDidSleepNotification,object:nil)
-        nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.screensDidWakeNotification,object:nil)
+        nc.addObserver(self,selector:#selector(environmentChanged(_:)),name:NSWorkspace.screensDidWakeNotification,object:nil)
         nc.addObserver(self,selector:#selector(resetHover),name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
-        nc.addObserver(self,selector:#selector(environmentChanged),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
-        NotificationCenter.default.addObserver(self,selector:#selector(environmentChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        nc.addObserver(self,selector:#selector(environmentChanged(_:)),name:NSWorkspace.activeSpaceDidChangeNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(environmentChanged(_:)),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         sync.checkConnection()
-        show(standalone ? .desk:.mini)
+        visible.readGeminiMode()
+        show(standalone ? .desk:.mini,activate:standalone)
         monitor.refresh()
         // Opt-in once during installation. A normal idle launch only pings
         // the local host and makes no usage query.
@@ -378,10 +525,13 @@ final class Controller:NSObject,NSApplicationDelegate {
             }
             self.presentation.update()
             if !self.sync.connected || self.hasUsageWindow {self.visible.readGemini()}
+            self.visible.readGeminiMode()
+            self.codeActivity.refreshClaudeSessions()
+            self.refreshGravity()
+            self.checkCodexRefresh()
             if self.activeDashboard {self.loadTokens()}
             if self.activeDashboard && self.page == .desk {
                 self.visible.readClaudePlan()
-                if self.showingGravity {self.refreshGravity()}
             }
             if self.activeDashboard && self.page == .tokens {self.loadAccount()}
             self.configureTimers()
@@ -413,13 +563,16 @@ final class Controller:NSObject,NSApplicationDelegate {
         if let notice,stale(notice) {dismissBanner()}
         if !removed.isEmpty {updateJobs()}
         if !testing {
-            if modes.isEmpty {taskPort.stop()} else {taskPort.start()}
+            taskPort.start()
             completion.watch(modes)
             clientWindows.watch(modes)
         }
     }
     private func seedProvider(_ turns:[ProviderTurn],source:ProviderTask.Source) {
         if source == .kimiWork {providers.recordWork(turns)}
+        for turn in turns where turn.contextUsed != nil && turn.contextLimit != nil {
+            output.seedContext(turn)
+        }
         guard let id=turns.first?.provider,let since=observingSince[id],
               journal.seed(Array(turns.sorted{$0.at>$1.at}.prefix(32)),source:source,before:since) else {return}
         providers.taskSources.insert(id)
@@ -498,6 +651,7 @@ final class Controller:NSObject,NSApplicationDelegate {
                 self.services.inventory=inventory
                 self.providers.discover(inventory.providers)
                 self.updateServices()
+                if inventory.native.contains(.antigravity) {self.refreshGravity()}
                 if self.page == .mini {self.resetFocus()}
                 if self.page.dashboard {self.redraw()}
             }
@@ -506,7 +660,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private func watchOutput() {
         guard !testing else {return}
         if !suspended && (page == .banner || page == .preferences) {return}
-        let visible=(!suspended && page.dashboard) || (page == .mini && (presentation.mode == .menu || presentation.mode == .edge || compactVisible))
+        let visible=(!suspended && page.dashboard) || (page == .mini && (presentation.mode == .menu || presentation.mode == .edge || presentation.mode == .orb || compactVisible))
         output.watch(visible ? services.native:[],providers:visible ? Set(providers.enabled):[])
     }
     @discardableResult
@@ -525,7 +679,33 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         return services.refresh(providers,running:presentation.running,working:working)
     }
+    @discardableResult
+    private func registerDiscovered(_ card:ServiceCard)->Bool {
+        switch card {
+        case .native(let a):
+            guard !services.inventory.native.contains(a) else {return false}
+            services.inventory.native.insert(a)
+            updateServices()
+            if !testing {
+                detectServices(force:true)
+                loadTokens(full:true)
+                if a == .antigravity {refreshGravity()}
+            }
+            return true
+        case .provider(let id):
+            guard !services.inventory.providers.contains(id) else {return false}
+            services.inventory.providers.insert(id)
+            providers.discover([id])
+            updateServices()
+            if !testing {
+                detectServices(force:true)
+                providers.refreshLocal(id)
+            }
+            return true
+        }
+    }
     private func updateServices() {
+        presentation.syncGeminiHost(active:activeGeminiAgent,hasAntigravity:hasHostedAntigravity,rawFront:rawForeground)
         refreshServiceOrder()
         if !testing {codeActivity.watch(services.native)}
         watchOutput()
@@ -534,28 +714,48 @@ final class Controller:NSObject,NSApplicationDelegate {
         if let id=providers.chartFilter,!services.cards.contains(.provider(id)) {providers.chartFilter=nil}
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
-        show(.desk);return true
+        show(.desk,activate:true);return true
     }
     @objc private func clientWindowsChanged(_ event:Notification) {
         guard let app=event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {return}
         let exit=event.name==NSWorkspace.didTerminateApplicationNotification
         let launch=event.name==NSWorkspace.didLaunchApplicationNotification
         if launch || exit {
-            let card=ServiceInventory.match(app.bundleIdentifier,app.localizedName)
+            let card=ServiceInventory.match(app.bundleIdentifier,app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent)
             let previous=presentation.running
-            if exit || (card != nil && app.activationPolicy == .regular) {
+            if exit || card != nil {
                 presentation.refreshApps(excluding:exit ? app.processIdentifier:nil)
+            }
+            if launch,let card {
+                if app.activationPolicy == .regular {
+                    _=registerDiscovered(card)
+                } else {
+                    // Electron/Chromium apps often emit didLaunch before settling into .regular.
+                    let pid=app.processIdentifier
+                    DispatchQueue.main.asyncAfter(deadline:.now()+1.0) { [weak self] in
+                        guard let self,let live=NSRunningApplication(processIdentifier:pid),
+                              !live.isTerminated,live.activationPolicy == .regular else {return}
+                        self.presentation.refreshApps()
+                        _=self.registerDiscovered(card)
+                        if self.refreshServiceOrder() || self.presentation.mode == .edge || self.presentation.mode == .orb {
+                            self.redraw()
+                        }
+                    }
+                }
+                detectServices(force:true)
             }
             if previous != presentation.running {
                 let changed=refreshServiceOrder()
                 idleNotch?.setCards(presentation.edgeCards)
-                if (page.dashboard && changed) || (presentation.mode == .edge && (page == .mini || page.dashboard)) {redraw()}
+                if presentation.mode == .menu {presentation.update()}
+                if (page.dashboard && changed) || ((presentation.mode == .edge || presentation.mode == .orb) && (page == .mini || page.dashboard)) {redraw()}
             }
-            // An exit changes priority, not the installed inventory. Never
-            // walk session folders just because an unrelated app quit.
-            if launch && card != nil && app.activationPolicy == .regular {detectServices(force:true)}
         }
-        guard Agent.find(app.bundleIdentifier) != nil else {return}
+        guard let agent=Agent.find(app) else {return}
+        if agent == .gemini {
+            if exit {applyGeminiMode(nil)}
+            else {visible.readGeminiMode()}
+        }
         windows.refresh(accessibility:visible.enabled)
         refreshPermissionClients()
     }
@@ -565,14 +765,26 @@ final class Controller:NSObject,NSApplicationDelegate {
         let changed=foregroundID != nil && foregroundID != id
         let lastApp=foreground
         foregroundID=id
-        foreground=Agent.find(id)
-        if !testing,let app,!app.isTerminated,app.activationPolicy == .regular,
-           let card=ServiceInventory.match(id,app.localizedName) {
-            presentation.activated(card)
-            services.activated(card)
-            if refreshServiceOrder() && page.dashboard && standalone {redraw()}
-            idleNotch?.setCards(presentation.edgeCards)
-            if presentation.mode == .edge && page == .mini {redraw()}
+        rawForeground=Agent.find(app)
+        foreground=resolveAgent(rawForeground)
+        if !testing {
+            let appName=app?.localizedName ?? app?.bundleURL?.deletingPathExtension().lastPathComponent
+            if let app,!app.isTerminated,app.activationPolicy == .regular,
+               let rawCard=ServiceInventory.match(id,appName) {
+                let card = rawCard == .native(.gemini) ? ServiceCard.native(activeGeminiAgent):rawCard
+                presentation.activated(card)
+                presentation.syncGeminiHost(active:activeGeminiAgent,hasAntigravity:hasHostedAntigravity,rawFront:rawForeground)
+                let added=registerDiscovered(card)
+                services.activated(card)
+                let reordered=refreshServiceOrder()
+                if (added || reordered) && page.dashboard && standalone {redraw()}
+                idleNotch?.setCards(presentation.edgeCards)
+                if (presentation.mode == .edge || presentation.mode == .orb) && page == .mini {layout()}
+            } else {
+                presentation.deactivated()
+                if (presentation.mode == .edge || presentation.mode == .orb) && page == .mini {layout()}
+            }
+            if presentation.mode == .menu {presentation.update()}
         }
         if !testing {providers.refreshVisible()}
         if changed && page.expanded && !standalone {show(.mini)}
@@ -581,7 +793,11 @@ final class Controller:NSObject,NSApplicationDelegate {
             windows.refresh(accessibility:visible.enabled)
             refreshPermissionClients()
             if lastApp == .claude && foreground != .claude {visible.probe(.claude,hasCodex:true)}
-            if foreground == .gemini || lastApp == .gemini {visible.readGemini()}
+            if rawForeground == .gemini || lastApp == .gemini || lastApp == .antigravity {
+                visible.readGemini()
+                visible.readGeminiMode()
+            }
+            if foreground == .antigravity {refreshGravity()}
             if foreground == .claude {
                 visible.readClaudePlan()
                 visible.probe(.claude,hasCodex:true)
@@ -617,11 +833,15 @@ final class Controller:NSObject,NSApplicationDelegate {
         pauseHover()
         layout()
     }
-    @objc private func environmentChanged() {
+    @objc private func environmentChanged(_ notification:Notification?=nil) {
         pauseHover()
         activeChanged()
-        if standalone && page.expanded {layout()}
-        else if page != .banner {show(.mini)} else {layout()}
+        if standalone {
+            // Never activate or yank the standalone window when the user enters another app's fullscreen Space.
+            if notification?.name != NSWorkspace.activeSpaceDidChangeNotification && page.expanded {
+                layout(activateWindow:false)
+            }
+        } else if page != .banner {show(.mini)} else {layout()}
         if -previousSync.timeIntervalSinceNow > 8 {monitor.refresh()}
     }
     private func timer(_ interval:TimeInterval,_ tolerance:TimeInterval,_ call:@escaping()->Void)->Timer {
@@ -634,23 +854,31 @@ final class Controller:NSObject,NSApplicationDelegate {
         if testing {return}
         let liveClocks=page == .tasks && runningCount>0
         let notch=presentation.mode == .notch
+        let active=activeDashboard || needsMemory
         let interval:TimeInterval=liveClocks ? 1:notch ? 3:6
-        if !activeDashboard || deskTimer?.timeInterval != interval {
+        if !active || deskTimer?.timeInterval != interval {
             deskTimer?.invalidate();deskTimer=nil
         }
-        if activeDashboard && deskTimer==nil {
+        if active && deskTimer==nil {
             deskTimer=timer(interval,0.12){[weak self] in
                 guard let self else {return}
                 self.tick+=1
                 if self.page == .tasks {self.canvas.updateClocks()}
                 if interval==1 && self.tick%3 != 0 {return}
-                if self.presentation.mode == .notch {
+                if self.needsMemory {
                     let before=self.memory
                     self.memory=MemorySample.read()
                     let now=self.memory
-                    if (self.detail && before?.details != now?.details) || before?.value != now?.value || before?.pressure != now?.pressure {self.canvas.updateMemory()}
+                    if (self.detail && before?.details != now?.details) || before?.value != now?.value || before?.pressure != now?.pressure {
+                        if self.presentation.mode == .notch {self.canvas.updateMemory()}
+                        else if self.canvas.orbMini && self.presentation.orbRingVisible {self.canvas.updateRate()}
+                        else {
+                            self.canvas.needsDisplay=true
+                            if let orb=self.companion?.1,orb.orbMini {orb.updateRate()}
+                        }
+                    }
                 }
-                if !self.jobs.isEmpty {self.loadTokens(full:false)}
+                if self.activeDashboard && !self.jobs.isEmpty {self.loadTokens(full:false)}
             }
         }
         let enabled=visible.enabled
@@ -661,15 +889,17 @@ final class Controller:NSObject,NSApplicationDelegate {
             refreshPermissionClients()
             if enabled {
                 visible.readGemini()
+                visible.readGeminiMode()
                 visible.probe(.claude,hasCodex:true)
-            } else {hasUsageWindow=false;visible.clear()}
+            } else {hasUsageWindow=false;geminiInAntigravity=nil;visible.clear()}
         }
         let frontVisible=foreground != nil && foreground == exposed
+        let geminiVisible=rawForeground == .gemini || rawExposed == .gemini
         let period:Double
         if !enabled {period=0}
-        else if (frontVisible && foreground == .claude) || visible.active {period=1.5}
+        else if (frontVisible && foreground == .claude) || visible.active || geminiVisible {period=1.5}
         else if (frontVisible && foreground == .openAI && !data.jobs.contains(where:{$0.agent == .openAI})) ||
-                (!sync.connected && ((frontVisible && foreground == .gemini) || (activeDashboard && page == .desk))) {period=3}
+                (!sync.connected && (activeDashboard && page == .desk)) {period=3}
         else {period=0}
         if period == probePeriod {return}
         probePeriod=period
@@ -680,7 +910,10 @@ final class Controller:NSObject,NSApplicationDelegate {
             guard let self=self else {return}
             if self.visible.enabled != self.lastAccess {self.configureTimers();return}
             guard self.lastAccess else {return}
-            if !self.sync.connected && (self.foreground == .gemini || (self.activeDashboard && self.page == .desk)) {
+            if self.rawForeground == .gemini || self.rawExposed == .gemini {
+                self.visible.readGeminiMode()
+            }
+            if !self.sync.connected && (self.rawForeground == .gemini || (self.activeDashboard && self.page == .desk)) {
                 self.visible.readGemini()
             }
             if self.visible.active || self.foreground == .claude || self.foreground == .openAI {
@@ -694,7 +927,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var returnMode:DisplayMode?
     var preferredDisplay:DisplayMode {returnMode ?? presentation.mode}
     func openWorkspace() {
-        guard !standalone else {show(.desk);return}
+        guard !standalone else {show(.desk,activate:true);return}
         returnMode=presentation.mode
         transition(to:.window)
     }
@@ -716,17 +949,25 @@ final class Controller:NSObject,NSApplicationDelegate {
         canvas.resetWorkspaceScroll()
         canvas.deskChoice=nil
         presentation.configure(mode)
-        show(collapsed || mode == .menu || mode == .edge ? .mini:.desk)
+        let target:Page=collapsed || mode == .menu || mode == .edge || mode == .orb ? .mini:.desk
+        show(target,activate:mode == .window && target.expanded)
     }
-    func show(_ next:Page) {
+    func show(_ next:Page,activate:Bool=false) {
         if next == .mini,standalone,let previous=returnMode {
             returnMode=nil
             transition(to:previous,collapsed:true)
             return
         }
         let old=page
-        if next != .mini || old != .mini {presentation.resetEdge()}
-        if presentation.mode == .edge && next.dashboard && next != .providers {presentation.pinRail()}
+        if next != .mini || old != .mini {
+            if presentation.mode == .orb {presentation.selectOrb(nil)}
+            else {presentation.resetEdge()}
+        }
+        if presentation.mode == .menu {
+            if next == .mini {presentation.resetMenuStage()}
+            else if next == .tasks || next == .tokens {presentation.ensureMenuExpanded()}
+        }
+        if presentation.mode == .edge && next.expanded && next != .providers {presentation.pinRail()}
         if next != .desk || presentation.mode != .window {canvas.hideRankings()}
         if next == .mini {stopStandaloneAlert()}
         if old == .banner && next != .banner {
@@ -752,7 +993,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             resetFocus(relayout:false)
         }
         if next.dashboard && !old.dashboard {
-            if presentation.mode == .notch {memory=MemorySample.read()}
+            memory=MemorySample.read()
             if !testing {
                 sync.checkConnection()
                 visible.readGemini()
@@ -763,19 +1004,24 @@ final class Controller:NSObject,NSApplicationDelegate {
         if !page.expanded,let old=outside {NSEvent.removeMonitor(old);outside=nil}
         if !testing && !standalone && page.expanded && outside==nil {
             outside=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] _ in
-                guard let self,!self.window.frame.contains(NSEvent.mouseLocation) else {return}
+                let pt=NSEvent.mouseLocation
+                guard let self,!self.window.frame.contains(pt),
+                      !(self.companion?.0.frame.contains(pt) ?? false) else {return}
                 self.show(.mini)
             }
         }
-        layout()
+        layout(activateWindow:activate || (standalone && next.expanded && NSApp.isActive))
         configureTimers()
         if next == .desk && !testing && !canvas.rankingOpen {
             visible.readClaudePlan()
-            if showingGravity {refreshGravity()} else {syncPlanIfNeeded()}
+            refreshGravity()
+            syncPlanIfNeeded()
         }
         if canShowAlert && !queued.isEmpty {advance()}
     }
-    func layout() {
+    func layout(activateWindow:Bool=false) {
+        guard layoutDepth==0 else {return}
+        layoutDepth+=1; defer {layoutDepth-=1}
         watchOutput()
         companionRail()
         if presentation.mode != .notch {
@@ -784,25 +1030,26 @@ final class Controller:NSObject,NSApplicationDelegate {
             presentation.update()
             if !showPanel {
                 presentation.dismissWindow(canvas)
-                window.withdraw(canvas)
+                window.withdraw(canvas,menuClose:!testing && presentation.mode == .menu)
                 return
             }
             guard let screen=presentation.screen else {return}
             let size:NSSize
             switch page {
-            case .mini:size=presentation.edgeSize
-            case .preferences:size=NSSize(width:488,height:top+(presentation.mode == .menu ? 312:250))
-            case .banner:size=NSSize(width:464,height:top+79)
+            case .mini:size=presentation.mode == .orb ? presentation.orbSize:presentation.edgeSize
+            case .preferences:size=NSSize(width:528,height:top+(presentation.mode == .menu ? 402:342))
+            case .banner:size=NSSize(width:notice?.hasInlineActions == true ? 484:464,height:top+79)
             case .providers:size=NSSize(width:min(810,screen.visibleFrame.width-12),height:top+396)
             default:
                 let area=screen.visibleFrame
                 if standalone {size=NSSize(width:min(936,area.width-16),height:min(612,area.height-20))}
                 else if presentation.mode == .edge {size=NSSize(width:min(406,area.width-12),height:min(594,area.height-14))}
+                else if presentation.mode == .orb {size=NSSize(width:min(392,area.width-12),height:min(556,area.height-14))}
                 else {size=NSSize(width:min(364,area.width-12),height:presentation.menuHeight)}
             }
             if standalone && page.expanded {
                 if window.isVisible {window.withdraw(canvas)}
-                presentation.display(canvas,size:size)
+                presentation.display(canvas,size:size,activate:activateWindow)
             } else {
                 let rect=presentation.frame(for:page,size:size,screen:screen)
                 window.display(canvas,page:page,at:rect,testing:testing)
@@ -839,8 +1086,8 @@ final class Controller:NSObject,NSApplicationDelegate {
         case .desk,.tasks,.tokens,.providers:
             width=min(s.frame.width-12,max(796,cutout+560))
             height=top+(page == .providers ? 396:310)
-        case .preferences:width=max(488,cutout+210);height=top+250
-        case .banner:width=max(464,cutout+202);height=top+79
+        case .preferences:width=max(528,cutout+210);height=top+342
+        case .banner:width=max(notice?.hasInlineActions == true ? 484:464,cutout+202);height=top+79
         }
         let desired=NSRect(x:(center-width/2).rounded(),y:anchor-height,width:width,height:height)
         window.display(canvas,page:page,at:desired,testing:testing,fromOrbit:fromOrbit)
@@ -849,8 +1096,10 @@ final class Controller:NSObject,NSApplicationDelegate {
     func redraw() {
         presentation.update()
         if let alertPanel,alertPanel.isVisible {alertView.needsDisplay=true}
-        if (presentation.mode == .edge && page == .mini && canvas.bounds.size != presentation.edgeSize) ||
-           (presentation.mode == .menu && page == .desk && canvas.h != presentation.menuHeight) {
+        if !window.animatingMenu &&
+           ((presentation.mode == .edge && page == .mini && canvas.bounds.size != presentation.edgeSize) ||
+            (presentation.mode == .orb && page == .mini && canvas.bounds.size != presentation.orbSize) ||
+            (presentation.mode == .menu && page == .desk && canvas.h != presentation.menuHeight)) {
             layout();return
         }
         guard showPanel,!suspended,!window.closing else {return}
@@ -865,6 +1114,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         switch page {
         case .mini:
             if presentation.mode == .edge {text=DisplayMode.edge.title+" · "+presentation.edgeCards.map(\.name).joined(separator:" · ")}
+            else if presentation.mode == .orb {text=DisplayMode.orb.title+" · "+(presentation.orbActiveCard?.name ?? "Orbit")}
             else if let request=pendingRequest {text=request.name+" · "+request.headline}
             else if let task=pendingTurn {text=task.name+" · "+task.status}
             else if let id=providerFocus {text=id.name+" "+(providers.readings[id]?.quotaWindows.first?.remaining ?? "—")}
@@ -872,6 +1122,9 @@ final class Controller:NSObject,NSApplicationDelegate {
         case .banner where notice?.attention != nil:
             guard let item=notice?.attention else {return}
             text=item.name+" · "+item.headline+" · "+item.caption
+        case .banner where notice?.interactive != nil:
+            guard let item=notice?.interactive else {return}
+            text=item.displayName+" · "+item.headline+" · "+item.caption
         case .providers:text=tr("服务与用量","Connections")+" · "+providers.selected.name
         case .banner:
             if let item=notice?.task {text=item.name+" · "+item.status+(item.tokens.map{" · "+exact($0)+" tokens"} ?? "")}
@@ -884,9 +1137,8 @@ final class Controller:NSObject,NSApplicationDelegate {
             text=shown.map { item in
                 if case .provider(let id)=item {return id.name+" "+(providers.readings[id]?.quotaWindows.first?.remaining ?? "—")}
                 guard case .native(let a)=item else {return ""}
-                if a == .gemini && showingGravity {
-                    let limits=gravity?.limits(a).map{$0.label+" \($0.left)%"} ?? []
-                    return ["Antigravity",membership(a),gravityError?.message ?? limits.joined(separator:", ")].compactMap{$0}.joined(separator:" ")
+                if a == .antigravity,let err=gravityError,data.antigravity==nil {
+                    return [a.rawValue,membership(a),err.message].compactMap{$0}.joined(separator:" ")
                 }
                 return a.rawValue+" "+(membership(a) ?? "")+" "+data.overview(a)
             }.joined(separator:", ")
@@ -895,11 +1147,26 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     func toggle(){show(page == .mini ? .desk:.mini)}
     func closeSettings(){show(back)}
-    func toggleMemory(){detail.toggle();canvas.updateMemory()}
+    func toggleMemory(){
+        detail.toggle()
+        if presentation.mode == .notch {canvas.updateMemory()}
+        else {canvas.needsDisplay=true}
+    }
     func chooseLanguage(_ english:Bool) {
         Language.english=english
         presentation.buildMenu()
         if !testing {defaults.set(english ? "en":"zh",forKey:"language")}
+        redraw()
+    }
+    func chooseTheme(_ theme:OrbitTheme) {
+        guard OrbitTheme.current != theme else {return}
+        OrbitTheme.save(theme)
+        let appearance=NSAppearance(named:theme.isLight ? .aqua:.darkAqua)
+        window.appearance=appearance
+        presentation.main?.appearance=appearance
+        companion?.0.appearance=appearance
+        alertPanel?.appearance=appearance
+        layout()
         redraw()
     }
     func selectSpan(_ s:TokenSpan){span=s;loadAccount();redraw()}
@@ -917,6 +1184,13 @@ final class Controller:NSObject,NSApplicationDelegate {
         if let id {providers.selected=id}
         providers.message=nil
         show(.providers)
+        if let id,let idx=ProviderID.allCases.firstIndex(of:id) {
+            let row=Agent.allCases.count+idx
+            if row<canvas.connectionOffset || row>=canvas.connectionOffset+13 {
+                canvas.connectionOffset=max(0,row-12)
+                canvas.needsDisplay=true
+            }
+        }
     }
     func usage(_ span:TokenSpan,filtered:Bool=false,daily:Bool=false)->TokenSeries {
         book.series(span,agent:filtered ? filter:nil,providers:providers.history,selected:filtered ? providers.chartFilter:nil,
@@ -927,14 +1201,13 @@ final class Controller:NSObject,NSApplicationDelegate {
         let apps=NSWorkspace.shared.runningApplications.filter{$0.activationPolicy == .regular && !$0.isTerminated}
         let names:[String]
         switch card {
-        case .native(.openAI):names=["Codex","ChatGPT"]
-        case .native(.gemini):names=showingGravity ? ["Antigravity","Gemini"]:["Gemini","Antigravity"]
-        case .native(.claude):names=["Claude","Claude Code"]
+        case .native(.antigravity):names=["Antigravity","Gemini"]
+        case .native(let a):names=a.appNames
         case .provider(let id):names=id.appNames
         }
         let match=names.lazy.compactMap{ name in apps.first{$0.localizedName==name || $0.bundleURL?.deletingPathExtension().lastPathComponent==name} }.first
         if let match,match.activate(options:[]) {if !standalone {show(.mini)};return}
-        if case .native(let a)=card,NSWorkspace.shared.urlForApplication(withBundleIdentifier:a.bundle) != nil {
+        if case .native(let a)=card {
             if !standalone {show(.mini)}
             a.openApp();return
         }
@@ -1000,7 +1273,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if !testing {a.openApp()}
     }
     func checkUltra() {
-        guard !testing,!showingGravity,let q=data.gemini,q.plan?.hasPrefix("Ultra")==true,let week=q.second else {return}
+        guard !testing,let q=data.gemini,q.plan?.hasPrefix("Ultra")==true,let week=q.second else {return}
         show(.mini)
         visible.checkGooglePlan { [weak self] plan in
             guard let self, var current=self.data.gemini,current.second?.reset==week.reset,
@@ -1019,7 +1292,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         sync.manual()
     }
     func refresh(_ a:Agent) {
-        if a == .gemini && showingGravity {refreshGravity(manual:true);return}
+        if a == .antigravity {refreshGravity(manual:true);return}
         guard !testing else {return}
         if a == .openAI {book.account=nil;accountDue = .distantPast;reload();return}
         monitor.refresh()
@@ -1052,6 +1325,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     func readEdgeUsage() {
         guard !testing else {return}
         loadTokens(full:!indexed)
+        if presentation.edgeCards.contains(.native(.antigravity)) {refreshGravity()}
         for case .provider(let id) in presentation.edgeCards {providers.refresh(id)}
     }
     private func loadTokens(full:Bool=true) {
@@ -1081,7 +1355,8 @@ final class Controller:NSObject,NSApplicationDelegate {
                 }
                 let unchangedHistory=self.indexed && self.page == .tokens && self.span != .today &&
                     self.book.account?.latest != nil && self.book.incomplete==merged.incomplete &&
-                    self.book.hours[.gemini]==merged.hours[.gemini] && self.book.hours[.claude]==merged.hours[.claude]
+                    self.book.hours[.gemini]==merged.hours[.gemini] && self.book.hours[.antigravity]==merged.hours[.antigravity] &&
+                    self.book.hours[.claude]==merged.hours[.claude]
                 let changed = !unchangedHistory && (!self.indexed || self.book != merged)
                 self.book=merged
                 if changed {
@@ -1103,21 +1378,46 @@ final class Controller:NSObject,NSApplicationDelegate {
     func reload() {
         guard !loading && !testing else {return}
         loading=true
-        lastAuto=Date()
+        codexPolicy.markStarted(for:data.codex)
         monitor.refresh()
         monitor.requestLive()
         if page == .desk {redraw()}
+    }
+    private func checkCodexRefresh(first:Bool=false) {
+        guard !testing,!loading,services.native.contains(.openAI) || data.codex != nil || first else {return}
+        let active=jobs.contains{$0.agent == .openAI} || output.rate(.openAI) != nil
+        let burn=output.perMinute(.native(.openAI))
+        let visible=foreground == .openAI || exposed == .openAI || (activeDashboard && page == .desk)
+        if codexPolicy.shouldRefresh(quota:data.codex,first:first,active:active,burnPerMin:burn,foregroundOrDesk:visible) {
+            reload()
+        }
+        scheduleCodexResetTimer()
+    }
+    private func scheduleCodexResetTimer() {
+        guard !testing else {return}
+        codexResetTimer?.invalidate()
+        codexResetTimer=nil
+        guard let due=codexPolicy.nextResetTrigger(for:data.codex) else {return}
+        let fire=max(due,Date().addingTimeInterval(2))
+        let t=Timer(fire:fire,interval:0,repeats:false) { [weak self] _ in
+            self?.checkCodexRefresh()
+        }
+        t.tolerance=5
+        RunLoop.main.add(t,forMode:.common)
+        codexResetTimer=t
     }
     private func updateJobs(_ paint:Bool=true,reorder:Bool=true) {
         let moved=reorder && page.dashboard && refreshServiceOrder()
         syncAttention()
         if page == .tasks || (page == .mini && foreground == .openAI) {configureTimers()}
         if page == .mini {resetFocus()}
+        if presentation.mode == .menu {presentation.update()}
         if paint || moved {redraw()}
     }
     private func receive(_ incoming:Snapshot,_ events:[ResultEvent]) {
         var state=incoming
         state.gemini=data.gemini
+        state.antigravity=data.antigravity
         let previous=data
         data=state
         let now=Date()
@@ -1136,12 +1436,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             if activeDashboard && (state.jobs != previous.jobs || !events.isEmpty) {loadTokens()}
             handle(events)
             if !first || (state.codex.map{abs($0.date.timeIntervalSinceNow)<300} ?? false) {checkQuota(previous)}
-            let old = -(state.codex?.date ?? .distantPast).timeIntervalSinceNow > 900
-            let reset = (state.codex?.primary ?? state.codex?.week)?.fresh == false
-            if !loading && -lastAuto.timeIntervalSinceNow > 1800 &&
-                ((first && (old || reset)) || (reset && (foreground == .openAI || page == .desk))) {
-                reload()
-            }
+            checkCodexRefresh(first:first)
         }
         // A log timestamp change must not redraw an unrelated 2x panel.
         let needsPaint:Bool
@@ -1214,7 +1509,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         guard !testing else {return}
         let enabled=visible.enabled
         for agent in Agent.allCases {
-            let client=enabled ? NSRunningApplication.runningApplications(withBundleIdentifier:agent.bundle).first:nil
+            let client=enabled ? agent.runningApps().first:nil
             if permissionObservers[agent]?.pid==client?.processIdentifier {continue}
             permissionObservers[agent]=nil
             permissions[agent]=nil
@@ -1260,11 +1555,110 @@ final class Controller:NSObject,NSApplicationDelegate {
         guard waiting.contains(item) else {return}
         acknowledged.append(item)
         syncAttention()
+        syncDockBadge()
         if !testing {item.reveal()}
+    }
+
+    func decidePermission(_ request:PermissionRequest,approve:Bool) {
+        let item=Attention.permission(request)
+        if waiting.contains(item) {acknowledged.append(item)}
+        syncAttention()
+        if case .attention(let current)=notice,current==item {dismissBanner()}
+        syncDockBadge()
+        guard !testing else {return}
+        request.decide(approve) { ok in
+            if !ok {request.reveal()}
+        }
+    }
+
+    @discardableResult
+    func receiveInteractivePrompt(_ prompt:InteractivePrompt)->Bool {
+        guard interactivePrompts.count<8,!interactivePrompts.contains(where:{$0.id==prompt.id}) else {return false}
+        interactivePrompts.insert(prompt,at:0)
+        queued.insert(.interactive(prompt),at:0)
+        if let current=notice,!current.urgent {
+            queued.append(current)
+            advance()
+        } else if canShowAlert {
+            advance()
+        } else {
+            resetFocus();redraw()
+        }
+        syncDockBadge()
+        return true
+    }
+
+    func cancelInteractivePrompt(_ id:String) {
+        interactivePrompts.removeAll{$0.id==id}
+        queued.removeAll{$0.interactive?.id==id}
+        if notice?.interactive?.id==id {dismissBanner()}
+        else {resetFocus();redraw()}
+        syncDockBadge()
+    }
+
+    func resolveInteractive(_ prompt:InteractivePrompt,decision:InteractivePrompt.Decision) {
+        interactivePrompts.removeAll{$0.id==prompt.id}
+        queued.removeAll{$0.interactive?.id==prompt.id}
+        taskPort.resolveInteractive(prompt.id,decision:decision)
+        if notice?.interactive?.id==prompt.id {dismissBanner()}
+        else {resetFocus();redraw()}
+        syncDockBadge()
+    }
+
+    func replyToInteractive(_ prompt:InteractivePrompt) {
+        guard !testing else {resolveInteractive(prompt,decision:.reply("OK"));return}
+        pauseBannerAutoDismiss(true)
+        let alert=NSAlert()
+        alert.messageText=prompt.displayName+" · "+prompt.headline
+        alert.informativeText=prompt.caption
+        let field=NSTextField(frame:NSRect(x:0,y:0,width:320,height:24))
+        field.placeholderString=tr("输入回答后按回车发送…","Type your reply…")
+        alert.accessoryView=field
+        alert.addButton(withTitle:tr("发送","Send"))
+        alert.addButton(withTitle:tr("取消","Cancel"))
+        alert.window.initialFirstResponder=field
+        NSApp.activate(ignoringOtherApps:true)
+        let response=alert.runModal()
+        if response == .alertFirstButtonReturn {
+            let answer=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            if !answer.isEmpty {resolveInteractive(prompt,decision:.reply(answer));return}
+        }
+        pauseBannerAutoDismiss(false)
+    }
+
+    func showInteractivePrompt() {
+        guard let prompt=pendingInteractive else {return}
+        queued.removeAll{$0.interactive?.id==prompt.id}
+        display(.interactive(prompt))
+    }
+
+    func pauseBannerAutoDismiss(_ paused:Bool) {
+        bannerHovered=paused
+        guard !testing,let current=notice else {return}
+        bannerTimer?.invalidate()
+        bannerTimer=nil
+        guard !paused else {return}
+        let delay:TimeInterval=current.urgent ? 12:2.5
+        bannerTimer=Timer.scheduledTimer(withTimeInterval:delay,repeats:false){[weak self] _ in self?.dismissBanner()}
+    }
+
+    func syncDockBadge() {
+        guard !testing else {return}
+        guard standalone else {
+            if NSApp.dockTile.badgeLabel != nil {NSApp.dockTile.badgeLabel=nil}
+            return
+        }
+        let urgentCount=waiting.count+interactivePrompts.count+(pendingTurn != nil ? 1:0)
+        let count=urgentCount+(standaloneHidden ? unreadWhileMinimized:0)
+        NSApp.dockTile.badgeLabel=count>0 ? String(count):nil
     }
 
     private func push(_ message:Notice) {
         if queued.count<8 {queued.append(message)}
+        if standaloneHidden {
+            unreadWhileMinimized=min(99,unreadWhileMinimized+1)
+            syncDockBadge()
+        }
         if canShowAlert {advance()}
     }
     private func advance() {
@@ -1273,27 +1667,36 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private func display(_ message:Notice) {
         notice=message
-        if standalone && page.expanded,let screen=presentation.screen {
+        bannerHovered=false
+        let bannerWidth:CGFloat=message.hasInlineActions ? 484:464
+        if standalone && (page.expanded || standaloneHidden),let screen=presentation.screen {
             if alertPanel==nil {
                 let panel=TopPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
                 panel.prepare(alertView);alertPanel=panel
             }
-            let frame=presentation.frame(for:.banner,size:NSSize(width:464,height:alertView.top+79),screen:screen)
+            let frame=presentation.frame(for:.banner,size:NSSize(width:bannerWidth,height:alertView.top+79),screen:screen)
             alertPanel?.display(alertView,page:.banner,at:frame,testing:testing)
+            if !testing && standaloneHidden && message.urgent {
+                NSApp.requestUserAttention(.informationalRequest)
+            }
+            syncDockBadge()
         } else {show(.banner)}
         if !testing {
             bannerTimer?.invalidate()
-            bannerTimer=Timer.scheduledTimer(withTimeInterval:message.urgent ? 10:6,repeats:false){[weak self] _ in self?.dismissBanner()}
+            let timeout:TimeInterval=message.urgent ? 30:6
+            bannerTimer=Timer.scheduledTimer(withTimeInterval:timeout,repeats:false){[weak self] _ in self?.dismissBanner()}
         }
     }
     private func stopStandaloneAlert() {
         guard let panel=alertPanel else {return}
         bannerTimer?.invalidate();bannerTimer=nil
+        bannerHovered=false
         panel.withdraw(alertView)
         alertPanel=nil;notice=nil
+        syncDockBadge()
     }
     func dismissBanner() {
         if alertPanel != nil {stopStandaloneAlert();advance()}
-        else {show(.mini)}
+        else {show(.mini);syncDockBadge()}
     }
 }

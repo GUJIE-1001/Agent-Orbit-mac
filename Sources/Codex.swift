@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import SQLite3
 import Darwin
 
@@ -92,7 +92,10 @@ final class CodexReader {
     private(set) var events: [ResultEvent] = []
     private(set) var historySeed=[ResultEvent]()
     var current: [Job] {Array(running.values)}
-    let base = home + "/.codex/"
+    let base: String
+    init(base: String = home + "/.codex/") {
+        self.base = base.hasSuffix("/") ? base : base + "/"
+    }
     private var sessions: String { base + "sessions/" }
     private func database(_ name:String,_ fallback:String) -> String {
         if fm.fileExists(atPath:base+fallback) {return base+fallback}
@@ -109,7 +112,12 @@ final class CodexReader {
               SELECT id,rollout_path,name,updated_at,originator FROM threads
               WHERE archived=0 AND (thread_source IN ('user','chatgpt_handoff') OR (thread_source IS NULL AND source IN ('vscode','cli')))
               ORDER BY updated_at DESC LIMIT 48
-              """) else {available=false; return latest}
+              """) else {
+            available=false
+            scanRecentRollouts()
+            ready=true
+            return latest
+        }
         defer {sqlite3_finalize(list)}
         guard let turn=h.statement("""
             SELECT turn_id,status,started_at,completed_at FROM thread_turns
@@ -177,6 +185,48 @@ final class CodexReader {
         ready=true
         return latest
     }
+    // CLI / IDE-only Codex users may write rollouts without Codex Desktop SQLite.
+    // Scan only the newest 3 rollout files in descending YYYY/MM/DD order.
+    private func scanRecentRollouts() {
+        var found=[String]()
+        var watchDirs=[sessions]
+        func subdirs(_ dir:String)->[String] {
+            ((try? fm.contentsOfDirectory(atPath:dir)) ?? []).filter{!$0.hasPrefix(".")}.sorted(by:>)
+        }
+        for year in subdirs(sessions).prefix(2) {
+            let yDir=sessions+year
+            var isDir:ObjCBool=false
+            guard fm.fileExists(atPath:yDir,isDirectory:&isDir) else {continue}
+            if !isDir.boolValue {
+                if year.hasPrefix("rollout-"),year.hasSuffix(".jsonl") {found.append(yDir)}
+                continue
+            }
+            for month in subdirs(yDir).prefix(2) {
+                let mDir=yDir+"/"+month
+                for day in subdirs(mDir).prefix(3) {
+                    let dDir=mDir+"/"+day
+                    if watchDirs.count<2 {watchDirs.append(dDir)}
+                    let files=((try? fm.contentsOfDirectory(atPath:dDir)) ?? [])
+                        .filter{$0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl")}.sorted(by:>)
+                    for name in files {
+                        found.append(dDir+"/"+name)
+                        if found.count>=3 {break}
+                    }
+                    if found.count>=3 {break}
+                }
+                if found.count>=3 {break}
+            }
+            if found.count>=3 {break}
+        }
+        watches.append(contentsOf:watchDirs)
+        var keep=Set<String>()
+        for (i,file) in found.prefix(3).enumerated() {
+            keep.insert(file)
+            if i==0 {watches.append(file)}
+            if let q=readLimit(file),latest == nil || q.date > latest!.date {latest=q}
+        }
+        lastRead=lastRead.filter{keep.contains($0.key)}
+    }
     private func readLimit(_ file:String) -> Quota? {
         guard let handle = FileHandle(forReadingAtPath:file) else {return nil}
         defer {try? handle.close()}
@@ -199,7 +249,7 @@ final class CodexReader {
                       newline-begin < 16000, let rec=dict(block.subdata(in:begin..<newline)),
                       rec["type"] as? String=="event_msg", let p=rec["payload"] as? JSON,
                       p["type"] as? String=="token_count",let raw=p["rate_limits"] as? JSON,
-                      let date=unix(rec["timestamp"]),let q=Quota.parse(raw,date:date) else {continue}
+                      let date=unix(rec["timestamp"]),let q=Quota.parse(raw,date:date,allowUnscopedCodex:true) else {continue}
                 return q
             }
             if lower==size-limit {break}
@@ -209,24 +259,141 @@ final class CodexReader {
     }
 }
 
+struct CodexRefreshPolicy {
+    private(set) var lastRefresh: Date = .distantPast
+    private(set) var failures = 0
+    private var resetAttempts = [Int: Int]()
+
+    static func resetBoundaries(of quota: Quota?) -> [Date] {
+        [quota?.primary?.reset, quota?.week?.reset].compactMap { $0 }.sorted()
+    }
+
+    // Schedule a lightweight wake-up 30s after the earliest active reset (and one
+    // fallback retry at +90s if the window still hasn't rolled over).
+    func nextResetTrigger(for quota: Quota?, now: Date = Date()) -> Date? {
+        guard let quota else { return nil }
+        for reset in Self.resetBoundaries(of: quota) where quota.date < reset {
+            let key = Int(reset.timeIntervalSince1970)
+            let attempts = resetAttempts[key] ?? 0
+            if attempts >= 2 { continue }
+            let delay: TimeInterval = attempts == 0 ? 30 : 90
+            let due = reset.addingTimeInterval(delay)
+            if due > now { return due }
+            if now.timeIntervalSince(reset) < 3600 { return now }
+        }
+        return nil
+    }
+
+    func adaptiveCooldown(active: Bool, burnPerMin: Int?, foregroundOrDesk: Bool, nearReset: Bool) -> TimeInterval {
+        let base: TimeInterval
+        if active || (burnPerMin ?? 0) >= 20_000 || nearReset { base = 180 }
+        else if foregroundOrDesk { base = 600 }
+        else { base = 1800 }
+        guard failures > 0 else { return base }
+        let backoff = min(1800.0, 60.0 * pow(3.0, Double(min(failures - 1, 4))))
+        return max(base, backoff)
+    }
+
+    func shouldRefresh(quota: Quota?, first: Bool, active: Bool, burnPerMin: Int?,
+                       foregroundOrDesk: Bool, now: Date = Date()) -> Bool {
+        if let due = nextResetTrigger(for: quota, now: now), due <= now {
+            let minGap: TimeInterval = failures > 0 ? min(300, 30 * pow(2, Double(min(failures, 4)))) : 25
+            return now.timeIntervalSince(lastRefresh) >= minGap
+        }
+        let nearReset = Self.resetBoundaries(of: quota).contains {
+            let left = $0.timeIntervalSince(now)
+            return left > 0 && left <= 900
+        }
+        let cooldown = adaptiveCooldown(active: active, burnPerMin: burnPerMin,
+                                        foregroundOrDesk: foregroundOrDesk, nearReset: nearReset)
+        guard now.timeIntervalSince(lastRefresh) >= cooldown else { return false }
+        let age = quota.map { now.timeIntervalSince($0.date) } ?? .infinity
+        let expired = quota.map { ($0.primary ?? $0.week)?.fresh == false } ?? true
+        if first && (age > 900 || expired) { return true }
+        if expired && (foregroundOrDesk || active) { return true }
+        if active && age >= cooldown { return true }
+        if foregroundOrDesk && age >= cooldown { return true }
+        return false
+    }
+
+    mutating func markStarted(for quota: Quota?, now: Date = Date()) {
+        lastRefresh = now
+        if let quota {
+            for reset in Self.resetBoundaries(of: quota) where quota.date < reset && now >= reset.addingTimeInterval(25) {
+                let key = Int(reset.timeIntervalSince1970)
+                resetAttempts[key, default: 0] += 1
+            }
+        }
+        if resetAttempts.count > 16 {
+            let cutoff = Int(now.timeIntervalSince1970) - 86400
+            resetAttempts = resetAttempts.filter { $0.key >= cutoff }
+        }
+    }
+
+    mutating func markCompleted(success: Bool) {
+        failures = success ? 0 : min(failures + 1, 6)
+    }
+}
+
 enum LiveQuery {
     static let queue=DispatchQueue(label:"local.island.codex-rpc",qos:.utility)
-    // Use the signed-in desktop client's own read-only RPC. No API keys or auth files.
+    // Use the signed-in desktop or CLI client's own read-only RPC. No API keys or auth files.
     static func run() -> Quota? {
         guard let result=read("account/rateLimits/read") else {return nil}
         let map=result["rateLimitsByLimitId"] as? JSON
         guard let raw=(map?["codex"] ?? result["rateLimits"]) as? JSON else {return nil}
-        return Quota.parse(raw,date:Date(),live:true)
+        return Quota.parse(raw,date:Date(),live:true,allowUnscopedCodex:true)
     }
     static func usage() -> JSON? {read("account/usage/read")}
 
+    static func binaryPath(home:String=home,
+                           appRoots:[String]=["/Applications",home+"/Applications"],
+                           workspaceURLs:[URL]?=nil) -> String? {
+        var candidates=[String]()
+        let bundles=workspaceURLs ?? [
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.openAI.bundle),
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.openai.chat")
+        ].compactMap{$0}
+        for app in bundles {
+            candidates.append(app.appendingPathComponent("Contents/Resources/codex").path)
+            candidates.append(app.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex").path)
+        }
+        for root in appRoots {
+            candidates.append(root+"/Codex.app/Contents/Resources/codex")
+            candidates.append(root+"/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
+        }
+        let dirs=["/opt/homebrew/bin","/usr/local/bin","/opt/local/bin",
+                  home+"/.local/bin",home+"/.bun/bin",home+"/.npm-global/bin",home+"/.npm/bin",
+                  home+"/.volta/bin",home+"/.local/share/pnpm",home+"/.local/share/mise/shims",home+"/.asdf/shims"]
+        for dir in dirs {candidates.append(dir+"/codex")}
+        for (sub,tail) in [(".nvm/versions/node","bin/codex"),
+                           (".local/share/fnm/node-versions","installation/bin/codex"),
+                           ("Library/Application Support/fnm/node-versions","installation/bin/codex")] {
+            let folder=home+"/"+sub
+            if let versions=(try? fm.contentsOfDirectory(atPath:folder))?
+                .filter({$0.hasPrefix("v")})
+                .sorted(by:{$0.localizedStandardCompare($1) == .orderedDescending}) {
+                for v in versions.prefix(16) {candidates.append(folder+"/"+v+"/"+tail)}
+            }
+        }
+        var seen=Set<String>()
+        for path in candidates where seen.insert(path).inserted {
+            if fm.isExecutableFile(atPath:path) {return path}
+        }
+        return nil
+    }
+
     private static func read(_ method:String) -> JSON? {
-        let path = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
-        guard fm.isExecutableFile(atPath:path) else {return nil}
+        guard let path=binaryPath() else {return nil}
         let p=Process(), input=Pipe(), output=Pipe()
         p.executableURL=URL(fileURLWithPath:path)
         p.arguments=["app-server","--stdio"]
         p.currentDirectoryURL=fm.homeDirectoryForCurrentUser
+        let parent=URL(fileURLWithPath:path).deletingLastPathComponent().path
+        let envPath=[parent,"/opt/homebrew/bin","/usr/local/bin",home+"/.local/bin",home+"/.bun/bin",
+                     home+"/.volta/bin","/usr/bin","/bin","/usr/sbin","/sbin"].joined(separator:":")
+        p.environment=["HOME":home,"PATH":envPath,"LANG":"en_US.UTF-8","NO_COLOR":"1",
+                       "NO_UPDATE_NOTIFIER":"1","DO_NOT_TRACK":"1"]
         p.qualityOfService = .utility
         p.standardInput=input; p.standardOutput=output; p.standardError=FileHandle.nullDevice
         do {try p.run()} catch {return nil}

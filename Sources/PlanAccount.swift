@@ -9,7 +9,7 @@ enum PlanLane:String,Codable {
     static func choices(_ id:ProviderID)->[Self] {
         switch id {
         case .kimi:return [.china,.global,.moonshotCN,.moonshotGlobal]
-        case .minimax,.glm,.tencent:return [.china,.global]
+        case .minimax,.glm,.tencent,.workbuddy:return [.china,.global]
         default:return [.china]
         }
     }
@@ -34,7 +34,7 @@ struct PlanCredential:Codable {
             return item
         }
         // Existing untagged keys stay pinned to their original host.
-        guard id != .tencent,let key=String(data:data,encoding:.utf8),DeepSeek.validKey(key)
+        guard id != .tencent && id != .workbuddy,let key=String(data:data,encoding:.utf8),DeepSeek.validKey(key)
         else {throw ProviderFailure.unauthorized}
         return Self(lane:.original,key:key)
     }
@@ -50,7 +50,7 @@ enum PlanAccount {
         let global=item?.lane.international == true
         func existing()throws->ProviderReading {try PlanFetch.load(id,key:key,now:now,get:get,cli:cli)}
         guard let item else {
-            if id == .deepseek {throw ProviderFailure.missingKey}
+            if id == .deepseek || id == .workbuddy {throw ProviderFailure.missingKey}
             return try existing()
         }
         guard item.lane == .original || PlanLane.choices(id).contains(item.lane) else {throw ProviderFailure.unauthorized}
@@ -106,7 +106,7 @@ enum PlanAccount {
             var value=try combined(quota,wallet,currency:currency,now:now)
             value.billedTotal=cumulative
             return value
-        case .tencent:
+        case .tencent,.workbuddy:
             return try workBuddy(get(.workBuddy(global,now),key),now:now)
         default:throw ProviderFailure.unsupported
         }

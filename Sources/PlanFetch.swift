@@ -86,8 +86,8 @@ enum PlanFetch {
                 return try parse(id,cli("tccli",hy),now:now)
             }
             return try parse(id,raw,now:now)
-        case .deepseek,.baidu:
-            // Separate DeepSeek API adapter and opt-in Baidu page reader.
+        case .deepseek,.baidu,.hermes,.openclaw,.opencode,.cursor,.copilot,.workbuddy:
+            // Separate DeepSeek / WorkBuddy API adapters, opt-in Baidu page reader, and local-only tools.
             throw ProviderFailure.unsupported
         }
     }
@@ -254,7 +254,7 @@ enum PlanFetch {
                 result.windows = [w]
             }
             result.aggregate = tencentAggregate(data,now:now)
-        case .deepseek,.baidu: throw ProviderFailure.unsupported
+        case .deepseek,.baidu,.hermes,.openclaw,.opencode,.cursor,.copilot,.workbuddy: throw ProviderFailure.unsupported
         }
         guard !result.windows.isEmpty else { throw ProviderFailure.invalidResponse }
         result.windows.sort { ($0.minutes,$0.unit=="MCP" ? 1:0) < ($1.minutes,$1.unit=="MCP" ? 1:0) }

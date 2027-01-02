@@ -22,6 +22,7 @@ enum ServiceCard:Hashable {
 final class ServiceList {
     var inventory=ServiceInventory()
     var connectedGemini=false
+    var connectedAntigravity=false
     private var last=[String:Date]()
     private var focus=[ServiceCard:Date]()
     private(set) var cards=[ServiceCard]()
@@ -51,6 +52,7 @@ final class ServiceList {
     func refresh(_ hub:ProviderHub,running:Set<ServiceCard>,working:[ServiceCard:Date])->Bool {
         var native=inventory.native
         if connectedGemini {native.insert(.gemini)}
+        if connectedAntigravity {native.insert(.antigravity)}
         let owned=Agent.allCases.filter{native.contains($0)}.map(ServiceCard.native)
             + ProviderID.allCases.filter{id in
                 !hub.hidden.contains(id) && (inventory.providers.contains(id) || hub.hasData(id))

@@ -126,23 +126,24 @@ struct TokenTests {
         func step(_ i:Int,_ input:Int,_ model:String="gemini-test")->String {
             #"{"step_index":\#(i),"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"\#(t)","model":"\#(model)","input_tokens":\#(input),"cache_read_tokens":30,"output_tokens":5}"#+"\n"
         }
-        let rows=step(0,1)+step(0,5)+step(1,7)+step(2,30,"claude-test")+step(3,-1)
+        let rows=step(0,1)+step(0,5)+step(1,7)+step(2,30,"")+step(3,-1)
         for f in [main,full,chunk] {try Data(rows.utf8).write(to:f)}
-        try Data(step(0,5).utf8).write(to:two.appendingPathComponent("transcript_full.jsonl"))
+        try Data(step(0,5,"claude-sonnet-4-6").utf8).write(to:two.appendingPathComponent("transcript_full.jsonl"))
         let a=second.read()
-        check(a.gravitySteps==3 && a.gravityTokens==122 && a.series(.today,now:now).count(.gemini)==172,
-              "Antigravity counts each Gemini conversation/step once, includes cache and preserves CLI")
+        check(a.gravitySteps==3 && a.gravityTokens==122 && a.series(.today,now:now).count(.antigravity)==122 &&
+              a.series(.today,now:now).count(.gemini)==50,
+              "Antigravity counts both Gemini and non-Gemini models independently from Gemini CLI and rejects empty model")
         let sameDay=a.series(.today,now:now)
-        check(a.gravityToday(sameDay)==122 && sameDay.count(.gemini)==172 && b.gravityToday(today)==nil,
-              "Antigravity today excludes CLI and unavailable logs stay blank")
+        check(a.gravityToday(sameDay)==122 && sameDay.count(.antigravity)==122 && sameDay.count(.gemini)==50 && b.gravityToday(today)==nil,
+              "Antigravity today excludes Gemini CLI and unavailable logs stay blank")
         let tomorrow=cal.date(byAdding:.day,value:1,to:now)!
         check(a.gravityToday(a.series(.today,now:tomorrow))==0,"Antigravity today resets at local midnight without re-indexing")
         var cross=a
         cross.chat.hours[Int(midnight.timeIntervalSince1970)]=2_580_000
         cross.gravityHours[Int(cal.dateInterval(of:.hour,for:midnight.addingTimeInterval(-2))!.start.timeIntervalSince1970)]=100
         let combinedDay=cross.series(.today,now:now)
-        check(cross.gravityToday(combinedDay)==122 && combinedDay.count(.gemini)==2_580_172 &&
-              combinedDay.count(nil)==sameDay.count(nil)!+2_580_000,"overview isolates today without double counting chat, CLI or yesterday")
+        check(cross.gravityToday(combinedDay)==122 && combinedDay.count(.antigravity)==122 && combinedDay.count(.gemini)==2_580_050 &&
+              combinedDay.count(nil)==sameDay.count(nil)!+2_580_000,"overview isolates Antigravity and Gemini without double counting chat, CLI or yesterday")
         for (month,day,length) in [(3,8,23),(11,1,25)] {
             let time=zoned.date(from:DateComponents(year:2026,month:month,day:day,hour:12))!
             let series=a.series(.today,now:time,calendar:zoned)
@@ -188,18 +189,21 @@ struct TokenTests {
         invalid.week=nil
         check(!record(nil) && !record(invalid) && !record(reading(90,0,.distantPast)),
               "missing, expired and five-hour readings do not add chat usage")
-        let ag=Job(id:"ag:separate",agent:.gemini,title:"",start:new.job.start)
+        let ag=Job(id:"ag:separate",agent:.antigravity,title:"",start:new.job.start)
         let separate=ResultEvent(job:ag,end:.done,at:new.at)
         check(record(reading(2),[old,new,new,separate,later]),"first weekly share attributed to matching chats")
-        var merged=TokenBook(hours:[.gemini:[Int(cal.dateInterval(of:.hour,for:current)!.start.timeIntervalSince1970):119]],turns:[ag.id:119])
+        var merged=TokenBook(hours:[.antigravity:[Int(cal.dateInterval(of:.hour,for:current)!.start.timeIntervalSince1970):119]],turns:[ag.id:119])
         merged.chat=ledger.totals()
         check(merged.tokens(for:ag)==119 && merged.tokens(for:new.job)==2_580_000 && merged.tokens(for:later.job)==nil,
               "same-time chat and Antigravity tasks keep distinct amounts")
         for span in TokenSpan.allCases {
-            let chart=merged.series(span,agent:.gemini,now:current)
-            let expected=(span == .today ? 2_580_000:5_160_000)+119
-            check(chart.count(.gemini)==expected && chart.count(nil)==expected && chart.values.reduce(0,+)==expected,
-                  "combined Gemini total, sidebar and chart agree for \(span)")
+            let gemChart=merged.series(span,agent:.gemini,now:current)
+            let agChart=merged.series(span,agent:.antigravity,now:current)
+            let expectedGem=span == .today ? 2_580_000:5_160_000
+            check(gemChart.count(.gemini)==expectedGem && gemChart.values.reduce(0,+)==expectedGem &&
+                  agChart.count(.antigravity)==119 && agChart.values.reduce(0,+)==119 &&
+                  gemChart.count(nil)==expectedGem+119,
+                  "separate Gemini and Antigravity charts and combined total agree for \(span)")
         }
         let stored=try PropertyListEncoder().encode(ledger)
         ledger=try PropertyListDecoder().decode(GeminiLedger.self,from:stored)
@@ -256,6 +260,7 @@ struct TokenTests {
               && unsplit.count(nil)==separated.count(nil) && unsplit.cache==separated.cache
               && separated.providers[.deepseek]?.cache.rate==90 && separated.providers[.deepseek]?.tokens==120,
               "Claude Code DeepSeek calls switch source without changing totals or cache measurements")
+        try checkDeletedSessionRetention(root.appendingPathComponent("retention"),at:midnight,stamp:t,check:check)
         if CommandLine.arguments.contains("--local") {
             let helper=URL(fileURLWithPath:fm.currentDirectoryPath+"/Sources/Archive.cjs")
             let local=TokenIndex(cache:cache,helper:helper)
@@ -347,6 +352,55 @@ struct TokenTests {
         let withChat=book.series(.today,agent:.gemini,now:at)
         check(withChat.count(.gemini)==272 && withChat.nativeInput==nil && withChat.nativeOutput==nil,
               "incomplete breakdowns are not presented as whole totals")
+    }
+
+    private static func checkDeletedSessionRetention(_ root:URL,at:Date,stamp:String,check:(Bool,String)->Void) throws {
+        func write(_ rel:String,_ lines:[String]) throws -> URL {
+            let url=root.appendingPathComponent(rel)
+            try fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try Data((lines.joined(separator:"\n")+"\n").utf8).write(to:url)
+            return url
+        }
+        let cache=root.appendingPathComponent("cache.plist")
+        let archive=root.appendingPathComponent("archive.plist")
+        let codexLine = #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":80,"output_tokens":20,"cached_input_tokens":50},"last_token_usage":{"input_tokens":80,"output_tokens":20,"cached_input_tokens":50}}}}"#
+        let claudeLine = #"{"type":"assistant","timestamp":"\#(stamp)","message":{"id":"ret-msg-1","usage":{"input_tokens":15,"output_tokens":25,"cache_read_input_tokens":60}}}"#
+        let agConv=UUID().uuidString
+        let agLine = #"{"step_index":0,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"\#(stamp)","model":"gemini-test","input_tokens":10,"cache_read_tokens":30,"output_tokens":10}"#
+        let codexFile=try write(".codex/sessions/2026/12/rollout-retain.jsonl",[codexLine])
+        let claudeFile=try write(".claude/projects/demo/retain.jsonl",[claudeLine])
+        let agDir=root.appendingPathComponent(".gemini/antigravity/brain/\(agConv)/.system_generated/logs")
+        let agFile=try write(".gemini/antigravity/brain/\(agConv)/.system_generated/logs/transcript.jsonl",[agLine])
+        let idx1=TokenIndex(root:root,cache:cache,archive:archive)
+        let before=idx1.read()
+        check(before.series(.today,now:at).count(.openAI)==100 && before.series(.today,now:at).count(.claude)==100 &&
+              before.series(.today,now:at).count(.antigravity)==50,"archive baseline indexed cleanly")
+        // Delete all three source files; archived totals must survive both in-memory and after cold restart!
+        try fm.removeItem(at:codexFile)
+        try fm.removeItem(at:claudeFile)
+        try fm.removeItem(at:agDir)
+        let afterDelete=idx1.read()
+        check(afterDelete.series(.today,now:at).count(.openAI)==100 &&
+              afterDelete.series(.today,now:at).count(.claude)==100 &&
+              afterDelete.series(.today,now:at).count(.antigravity)==50 &&
+              afterDelete.gravityTokens==50,
+              "deleted Codex, Claude and Antigravity sessions retain historical totals in archive")
+        let idx2=TokenIndex(root:root,cache:cache,archive:archive)
+        let restarted=idx2.read()
+        check(restarted.series(.today,now:at).count(.openAI)==100 &&
+              restarted.series(.today,now:at).count(.claude)==100 &&
+              restarted.series(.today,now:at).count(.antigravity)==50,
+              "deleted-session archive survives cold restart")
+        // Restore Codex to archived_sessions (same logical sessionKey) & copy Claude message to a new file: zero double-counting!
+        _=try write(".codex/archived_sessions/rollout-retain.jsonl",[codexLine])
+        _=try write(".claude/projects/demo/other-copy.jsonl",[claudeLine])
+        _=try write(".gemini/antigravity/brain/\(agConv)/.system_generated/logs/transcript_full.jsonl",[agLine])
+        let restored=idx2.read()
+        check(restored.series(.today,now:at).count(.openAI)==100 &&
+              restored.series(.today,now:at).count(.claude)==100 &&
+              restored.series(.today,now:at).count(.antigravity)==50,
+              "restored, relocated or mirrored sessions replace archive without double counting")
+        _ = agFile
     }
 }
 private func checkHeatmap(_ zone:Calendar,_ now:Date,_ profile:TokenBook,_ check:(Bool,String)->Void) throws {
@@ -460,13 +514,14 @@ private func checkOutputRate(_ home:URL,check:(Bool,String)->Void) throws {
     let full=try write(ag+"transcript_full.jsonl",[step])
     let stats=try write(".gemini/tmp/demo/chats/session-other.jsonl",[["timestamp":stamp(-1),"stats":["output":999]]])
     window.update(stream.read([chat,gravity,full,stats],now:now),now:now)
-    check(window.rate(.native(.gemini))==3 && window.rate()==25,
-          "Gemini and Antigravity count distinct measured outputs, excluding terminal summaries and mirrored steps")
+    check(window.rate(.native(.gemini))==2 && window.rate(.native(.antigravity))==1 && window.rate()==25,
+          "Gemini and Antigravity count distinct measured outputs independently, excluding terminal summaries and mirrored steps")
     var fresh=OutputWindow(since:now)
     fresh.update(stream.read([chat],now:now),now:now)
     check(fresh.rate()==nil,"reopening a live view never imports previously recorded output")
     window.update([],now:date(8.5))
-    check(window.rate(.native(.claude))==nil && window.rate(.native(.openAI))==3 && window.rate(.native(.gemini))==nil,
+    check(window.rate(.native(.claude))==nil && window.rate(.native(.openAI))==3 &&
+          window.rate(.native(.gemini))==nil && window.rate(.native(.antigravity))==nil,
           "rate expires per sample and per client independently")
     window.update([],now:date(10))
     check(window.rate()==nil && window.deadline==nil,"no frozen last rate and no scheduled updates while idle")
@@ -518,4 +573,77 @@ private func checkOutputRate(_ home:URL,check:(Bool,String)->Void) throws {
     check(monitor.rate()==nil && monitor.perMinute(.provider(.grok))==4500,"total-only provider gets tok/min, never output")
     check(monitor.context(.provider(.grok))?.free==6144,"context capacity is independent of subscription and burn")
     monitor.stop()
+
+    // Phase 2 timed per-request tok/s verification (Codex, Claude, Antigravity, Gemini CLI)
+    let timedStream=OutputTail(home:home,agents:Set(Agent.allCases),deep:true,since:now.addingTimeInterval(-10))
+    var timedWindow=OutputWindow(since:now.addingTimeInterval(-10))
+    let timedCodex=try write(".codex/sessions/rollout-timed.jsonl",[
+        ["timestamp":stamp(-4.0),"type":"event_msg","payload":["type":"task_started","turn_id":"t1"]],
+        codex(-2.0,300,last:300)
+    ])
+    let timedMarks=timedStream.read([timedCodex],now:now)
+    timedWindow.update(timedMarks,now:now)
+    check(abs((timedWindow.rate(.native(.openAI)) ?? 0)-150)<0.5,
+          "timed Codex generation uses real request duration (300 tok / 2s = 150 tok/s) instead of fixed 10s window")
+    let timedClaude=try write(".claude/projects/demo/timed.jsonl",[
+        ["type":"user","timestamp":stamp(-5.0),"message":["content":"hi"]],
+        claude(-3.0,"tm1","claude-sonnet-4",200),
+        claude(-1.0,"tm1","claude-sonnet-4",400)
+    ])
+    timedWindow.update(timedStream.read([timedClaude],now:now),now:now)
+    check(abs((timedWindow.rate(.native(.claude)) ?? 0)-100)<0.5,
+          "timed Claude streaming computes true tok/s across user start and streamed chunks (400 tok / 4s = 100 tok/s)")
+    let timedGem=try write(".gemini/tmp/demo/chats/session-timed.json",[[
+        "messages":[
+            ["type":"user","timestamp":stamp(-4.0)],
+            ["type":"gemini","id":"g1","timestamp":stamp(-1.5),"tokens":["input":100,"output":250]]
+        ]
+    ]])
+    timedWindow.update(timedStream.read([timedGem],now:now),now:now)
+    check(abs((timedWindow.rate(.native(.gemini)) ?? 0)-100)<0.5,
+          "timed Gemini CLI generation measures real user-to-reply tok/s (250 tok / 2.5s = 100 tok/s)")
+    var spikeWindow=OutputWindow(since:now.addingTimeInterval(-10))
+    spikeWindow.update([Mark(source:.native(.openAI),id:"skew",at:date(-1),count:10_000,duration:0.2)],now:now)
+    check(spikeWindow.rate(.native(.openAI))==1000,
+          "implausible clock-skew tok/s spikes (>2500 tok/s) safely fall back to rolling window")
+
+    // Antigravity long-thinking step (created_at 17s before flush mtime) + context across native clients
+    let agCtxDir=".gemini/antigravity/brain/"+UUID().uuidString+"/.system_generated/logs/"
+    let longStep:JSON=["step_index":10,"type":"PLANNER_RESPONSE","source":"MODEL","model":"gemini-4-neon-xhigh",
+                       "created_at":stamp(-17.0),"input_tokens":4000,"cache_read_tokens":136_000,"output_tokens":1700]
+    let agLong=try write(agCtxDir+"transcript.jsonl",[
+        ["step_index":9,"type":"GENERIC","status":"DONE","created_at":stamp(-17.0)],
+        longStep
+    ])
+    let agStream=OutputTail(home:home,agents:Set(Agent.allCases),deep:true,since:now.addingTimeInterval(-20))
+    let agMarks=agStream.read([agLong],now:now)
+    var agWindow=OutputWindow(since:now.addingTimeInterval(-20))
+    agWindow.update(agMarks,now:now)
+    check(abs((agWindow.rate(.native(.antigravity)) ?? 0)-100)<12 &&
+          agMarks.first?.contextUsed==141_700 && agMarks.first?.capacity==1_048_576,
+          "Antigravity long-thinking steps compute real tok/s from created_at to flush mtime and expose 1M context window")
+
+    // Claude Code, Gemini CLI & Antigravity context seeding via latestContexts (zero fake tok/s)
+    let claudeCtx=try write(".claude/projects/ctx/session.jsonl",[
+        ["type":"assistant","timestamp":stamp(-300),"message":["id":"ctx-c","model":"claude-opus-4-6",
+            "usage":["input_tokens":40_000,"cache_read_input_tokens":60_000,"output_tokens":500]]]
+    ])
+    let gemCtx=try write(".gemini/tmp/ctx/chats/session-ctx.json",[[
+        "messages":[["timestamp":stamp(-240),"type":"gemini","model":"gemini-2.5-pro","id":"ctx-g",
+                     "tokens":["input":200_000,"output":4000]]]
+    ]])
+    _=claudeCtx; _=gemCtx
+    let seedStream=OutputTail(home:home,agents:Set(Agent.allCases),deep:false,since:now)
+    let seeded=seedStream.latestContexts(now:now)
+    check(seeded.allSatisfy{$0.contextOnly && $0.count==0},
+          "latestContexts seeds contextOnly marks with zero fabricated output rate")
+    let seededBySource=Dictionary(seeded.map{($0.source,$0)},uniquingKeysWith:{$0.at>$1.at ? $0:$1})
+    check(seededBySource[.native(.antigravity)]?.capacity==1_048_576 &&
+          seededBySource[.native(.claude)]?.capacity==200_000 &&
+          seededBySource[.native(.claude)]?.contextUsed==100_500 &&
+          seededBySource[.native(.gemini)]?.capacity==1_048_576 &&
+          ModelContextWindow.limit(for:"claude-sonnet-4-6[1m]")==1_000_000 &&
+          ModelContextWindow.limit(for:"claude-opus-4-6",used:250_000)==1_000_000 &&
+          ModelContextWindow.limit(for:"unknown-custom-model")==nil,
+          "Antigravity, Claude Code, and Gemini CLI seed accurate model context limits while unknown models stay nil")
 }

@@ -26,7 +26,7 @@ enum CodeActivityTests {
             sqlite3_close(db)
             return file
         }
-        let activity=CodeActivity(),reader=CodeActivityReader(home:home,agents:[.claude,.gemini],since:since)
+        let activity=CodeActivity(),reader=CodeActivityReader(home:home,agents:[.claude,.antigravity],since:since)
         var finished=[ResultEvent]()
         activity.changed={finished+=$0}
         reader.emit={activity.apply($0,now:now)}
@@ -70,7 +70,7 @@ enum CodeActivityTests {
             INSERT INTO conversation_summaries VALUES('\(session)','CASCADE_RUN_STATUS_RUNNING',1,'\(iso.string(from:input))','\(iso.string(from:input.addingTimeInterval(1)))',NULL);
             """)
         reader.process([base.path,mirror.path],now:now)
-        precondition(activity.jobs.count==1 && activity.jobs[0].isGravity && activity.tokens(activity.jobs[0])==28)
+        precondition(activity.jobs.count==1 && activity.jobs[0].agent == .antigravity && activity.jobs[0].isGravity && activity.tokens(activity.jobs[0])==28)
         _=fixture(root+"conversation_summaries.db","UPDATE conversation_summaries SET status='CASCADE_RUN_STATUS_IDLE',not_fully_idle=0")
         reader.process([catalog.path+"-wal",base.path],now:now)
         precondition(finished.count==2 && activity.jobs.isEmpty && activity.detail(finished[1].job)?.hit==5)
@@ -94,7 +94,7 @@ enum CodeActivityTests {
                         [begin,spawn,spawn.replacingOccurrences(of:"call_id\":\"c",with:"call_id\":\"other"),counts])
         precondition(TaskProjection.group([(parent,58),(branch,58)],job:tagged,total:116)?.children==1)
         print("PASS matching parent and child ledgers count the same file once and reject partial totals")
-        let buddy=ProviderTurnReader(home:home,enabled:[.tencent],since:since)
+        let buddy=ProviderTurnReader(home:home,enabled:[.tencent,.workbuddy],since:since)
         var changes=[ProviderTurn]()
         buddy.emit={changes.append($0)}
         let start = #"{"type":"message","role":"user","id":"u","sessionId":"s","timestamp":\#(ms)}"#
@@ -115,9 +115,38 @@ enum CodeActivityTests {
         precondition(changes.last?.detail?.input==20 && changes.last?.detail?.hit==9)
         precondition(changes.last?.contextUsed==100 && changes.last?.contextLimit==500)
         let journal=ProviderJournal()
-        journal.configure([.tencent:.local])
+        journal.configure([.workbuddy:.local])
         for change in changes {_=journal.apply(change,source:.log,now:now)}
         precondition(journal.recent.count==1 && journal.recent[0].name=="WorkBuddy")
+
+        // Phase 2: Claude Code PID session awareness + ghost turn retirement + Gemini CLI live tracking
+        let sid="claude-pid-session-1"
+        let pidData=Data(#"{"pid":42424,"sessionId":"\#(sid)","startedAt":\#(ms),"entrypoint":"claude-vscode"}trailing_garbage"#.utf8)
+        let parsedPid=ClaudeSessionTracker.parse(pidData,filenamePID:42424)
+        precondition(parsedPid?.pid==42424 && parsedPid?.sessionID==sid && parsedPid?.entrypoint=="claude-vscode")
+        _=save(".claude/sessions/42424.json",[#"{"pid":42424,"sessionId":"\#(sid)","startedAt":\#(ms),"entrypoint":"cli"}"#])
+        _=save(".claude/sessions/99999.json",[#"{"pid":99999,"sessionId":"dead-sid","startedAt":\#(ms)}"#])
+        let liveSessions=ClaudeSessionTracker.scan(home:home) { pid,_ in pid==42424 }
+        precondition(liveSessions.count==1 && liveSessions[0].sessionID==sid)
+        let ccLive=save(".claude/projects/a/\(sid).jsonl",[user,ask])
+        let ccAct=CodeActivity(),ccReader=CodeActivityReader(home:home,agents:[.claude,.gemini],since:since)
+        ccReader.emit={ccAct.apply($0,now:now)}
+        ccReader.process([ccLive.path],now:now)
+        precondition(ccAct.jobs.count==1 && ccAct.jobs[0].isClaudeCode)
+        ccAct.applyClaudeSessions(liveSessions,now:now)
+        precondition(ccAct.jobs.count==1)
+        // Once the tracked PID exits and >= 15s passes, the stuck turn is cleanly retired.
+        ccAct.applyClaudeSessions([],now:now.addingTimeInterval(20))
+        precondition(ccAct.jobs.isEmpty)
+        let gFile=save(".gemini/tmp/proj/chats/session-live.jsonl",[
+            #"{"type":"user","timestamp":\#(ms)}"#
+        ])
+        ccReader.process([gFile.path],now:now)
+        precondition(ccAct.jobs.count==1 && ccAct.jobs[0].isGeminiCLI)
+        append(gFile,[#"{"type":"gemini","timestamp":\#(ms+2000),"tokens":{"input":40,"output":20,"total":60}}"#])
+        ccReader.process([gFile.path],now:now)
+        precondition(ccAct.jobs.isEmpty)
+        print("PASS Claude Code PID session tracking, dead-PID ghost retirement and Gemini CLI live turns")
         let other=save(".codebuddy/projects/test/s.jsonl",[start,bot,end.replacingOccurrences(of:"end_turn",with:"cancelled")])
         buddy.process([other.path],now:now)
         precondition(changes.last?.state == .cancelled)

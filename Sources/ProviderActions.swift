@@ -42,9 +42,11 @@ extension Controller {
         prompt.messageText=id.source
         prompt.informativeText = id == .deepseek ? tr("密钥存入本机钥匙串，仅用于向 DeepSeek 查询余额。","The key is stored in this Mac’s Keychain and used only to check your DeepSeek balance.") : tr("密钥存入本机钥匙串，仅用于查询该服务的额度和用量。停用后仍会保留，可在此删除。","Orbit saves this key in your Mac’s Keychain to check only this service’s quota and usage. It stays there until you delete it here, even if you disable the service.")
         field.placeholderString=id == .deepseek ? "DeepSeek API Key":tr("套餐或 API Key","Plan or API key")
-        if id == .tencent {
+        if id == .workbuddy || id == .tencent {
             prompt.messageText="WorkBuddy"
-            prompt.informativeText=tr("仅使用你获准用于个人积分查询的 WorkBuddy 访问令牌，保存在本机钥匙串。删除后恢复 tccli 读取。","Use only a WorkBuddy access token authorized for your personal credits. Saved to Keychain. Remove it to use tccli again.")
+            prompt.informativeText = id == .workbuddy
+                ? tr("仅使用你获准用于个人积分查询的 WorkBuddy 访问令牌，保存在本机钥匙串。","Use only a WorkBuddy access token authorized for your personal credits. Saved in this Mac’s Keychain.")
+                : tr("仅使用你获准用于个人积分查询的 WorkBuddy 访问令牌，保存在本机钥匙串。删除后恢复 tccli 读取。","Use only a WorkBuddy access token authorized for your personal credits. Saved to Keychain. Remove it to use tccli again.")
             field.placeholderString="WorkBuddy Access Token"
         }
         let choices=PlanLane.choices(id)

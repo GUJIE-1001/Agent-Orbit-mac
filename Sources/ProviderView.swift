@@ -48,41 +48,46 @@ extension ProviderHub {
             case .qwen:return tr("登录百炼 bl，优先查询 Token Plan。Token 来自本机 Qwen Code。","Sign in to bl. Token Plan takes priority. Tokens come from local Qwen Code.")
             case .glm:return tr("智谱或 Z.ai 套餐与余额，国内另查今昨 Token。","BigModel / Z.ai plan and balance. China also reports token usage for two days.")
             case .doubao:return tr("登录 arkcli。仅 Agent Plan 提供近 7 天的 Token 明细。","Sign in to arkcli. Only Agent Plan shows token details for the last 7 days.")
-            case .tencent:return tr("TokenHub 用 tccli，WorkBuddy 可添加个人访问令牌。","TokenHub via tccli or a WorkBuddy personal access token.")
+            case .tencent:return tr("TokenHub 用 tccli，CodeBuddy 自动读取本机会话。","TokenHub via tccli; CodeBuddy reads local sessions automatically.")
             case .baidu:return tr("在百度千帆控制台的用量页点击星轨 Chrome 扩展。","Click the Chrome extension on the Qianfan usage page.")
+            case .hermes:return tr("读取 ~/.hermes/state.db 本机会话与多模型 Token 统计。","Reads local ~/.hermes/state.db sessions and multi-model token counts.")
+            case .openclaw:return tr("读取 ~/.openclaw 会话日志的实时 Token 与任务状态。","Reads local ~/.openclaw session JSONL tokens and task activity.")
+            case .opencode:return tr("读取 OpenCode 本地数据库与历史消息的 Token 和生成耗时。","Reads OpenCode SQLite and legacy message tokens with request timing.")
+            case .cursor:return tr("只读统计本机 Cursor Agent 会话记录，不读取登录凭据。","Read-only local Cursor Agent transcripts. Never accesses auth tokens.")
+            case .copilot:return tr("只读统计 ~/.copilot/session-state 本机 Copilot 会话用量。","Read-only local ~/.copilot/session-state usage and cache logs.")
+            case .workbuddy:return tr("添加个人访问令牌查询 WorkBuddy 积分，并自动同步 ~/.workbuddy 会话用量。","Add a personal access token for WorkBuddy credits, or sync local ~/.workbuddy sessions.")
             }
         }
     }
 }
 
 extension IslandView {
-    func providerLogo(_ id:ProviderID,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat) {
-        let name=id.rawValue,rect=r(x,y,size,size)
-        if icons[name]==nil,let u=Bundle.main.url(forResource:name,withExtension:"png") {icons[name]=NSImage(contentsOf:u)}
-        if let im=icons[name] {
+    func providerLogo(_ id:ProviderID,_ x:CGFloat,_ y:CGFloat,_ size:CGFloat,darkSurface:Bool=false) {
+        let rect=r(x,y,size,size)
+        if let im=OrbitGlyph.bundledIcon(named:id.rawValue,darkInk:!darkSurface && isLightTheme) {
             im.draw(in:rect,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:[.interpolation:NSImageInterpolation.high.rawValue])
-        } else {label(String(id.name.prefix(1)),rect,size*0.68,.semibold,text,.center)}
+        } else {label(String(id.name.prefix(1)),rect,size*0.68,.semibold,darkSurface ? .white:text,.center)}
     }
     func miniProvider(_ id:ProviderID) {
         let limit=controller.providers.readings[id]?.quotaWindows.sorted{($0.minutes==300 ? 0:$0.minutes)<($1.minutes==300 ? 0:$1.minutes)}.first
-        providerLogo(id,19,top/2-9,18)
+        providerLogo(id,19,top/2-9,18,darkSurface:true)
         let left=limit?.remaining ?? controller.balance(.provider(id)) ?? "—"
-        label(left,r(39,0,wing-39,top),left.count>6 ? 10:12.5,.semibold,(limit?.left ?? 100)<=10 ? gold:text,.center,true)
+        label(left,r(39,0,wing-39,top),left.count>6 ? 10:12.5,.semibold,(limit?.left ?? 100)<=10 ? rgb(0xFFCA7D):.white,.center,true)
         let target=r(w-wing+4,0,wing-21,top)
         tap(bounds){[unowned self] in controller.show(.desk)}
         if let item=controller.pendingTurn,item.provider==id {
             let permission=item.state == .permission
-            symbol(permission ? "lock.shield":"questionmark.circle",r(target.midX-31,0,18,top),gold,14)
-            label(permission ? tr("授权","Review"):tr("回答","Reply"),r(target.midX-12,0,47,top),11.5,.semibold,gold,.center)
+            symbol(permission ? "lock.shield":"questionmark.circle",r(target.midX-31,0,18,top),rgb(0xFFCA7D),14)
+            label(permission ? tr("授权","Review"):tr("回答","Reply"),r(target.midX-12,0,47,top),11.5,.semibold,rgb(0xFFCA7D),.center)
             tap(target){[unowned self] in controller.openTask(item)}
         } else if let speed=controller.liveText(.provider(id)) {
-            rateLabel(speed,target,11)
+            rateLabel(speed,target,11,darkSurface:true)
             tap(target){[unowned self] in controller.show(.tasks)}
         } else if let reset=limit?.reset {
-            label(shortRemaining(reset),target,12,.medium,sub,.center,true)
+            label(shortRemaining(reset),target,12,.medium,rgb(0xE9EFFB,0.92),.center,true)
         } else if controller.journal.active.contains(where:{$0.provider==id}) {
             runningOrbit(r(target.midX-11,top/2-11,22,22))
-        } else {label(tr("概览","Overview"),target,12,.medium,sub,.center)}
+        } else {label(tr("概览","Overview"),target,12,.medium,rgb(0xE9EFFB,0.88),.center)}
     }
     func providerCard(_ id:ProviderID,_ x:CGFloat,_ y:CGFloat,_ width:CGFloat,_ today:TokenSeries) {
         let hub=controller.providers
@@ -162,11 +167,21 @@ extension IslandView {
     }
     func connectionPanel() {
         let hub=controller.providers,id=hub.selected,mode=hub.modes[id],x:CGFloat=226,end=w-50,width=end-x,y=top+15
-        label(tr("服务与用量","Connections"),r(48,y,150,22),15,.semibold)
+        label(tr("服务与用量","Connections"),r(48,y,110,22),15,.semibold)
         let cards=Agent.allCases.map(ServiceCard.native)+ProviderID.allCases.map(ServiceCard.provider)
         let selection=controller.nativeConnection.map(ServiceCard.native) ?? .provider(id)
-        for (i,card) in cards.enumerated() {
-            let b=r(39,y+28+CGFloat(i)*27.7,149,26)
+        let capacity=13,maxOffset=max(0,cards.count-capacity)
+        let offset=max(0,min(maxOffset,connectionOffset))
+        if offset != connectionOffset {connectionOffset=offset}
+        if maxOffset>0 {
+            let up=r(156,y+1,16,20),down=r(173,y+1,16,20)
+            symbol("chevron.up",up,offset>0 ? sub:muted.withAlphaComponent(0.35),10,.semibold)
+            symbol("chevron.down",down,offset<maxOffset ? sub:muted.withAlphaComponent(0.35),10,.semibold)
+            if offset>0 {tap(up){[unowned self] in connectionOffset=max(0,connectionOffset-3);needsDisplay=true}}
+            if offset<maxOffset {tap(down){[unowned self] in connectionOffset=min(maxOffset,connectionOffset+3);needsDisplay=true}}
+        }
+        for (i,card) in cards.dropFirst(offset).prefix(capacity).enumerated() {
+            let b=r(39,y+28+CGFloat(i)*26.2,149,24.5)
             if card==selection {fill(b,wash,8,rule)}
             edgeIcon(card,in:r(50,b.midY-8,16,16))
             label(card.name,r(74,b.minY,94,26),12.5,card==selection ? .semibold:.medium,card==selection ? text:sub)
@@ -191,7 +206,8 @@ extension IslandView {
             let notes:String
             switch a {
             case .openAI:notes=tr("共用账户额度，读取本机 Codex 会话。","Shared allowance and local Codex sessions.")
-            case .gemini:notes=tr("通过 Chrome 同步会员额度，合并本机 CLI 和 Antigravity。","Chrome syncs quotas. Includes local CLI and Antigravity usage.")
+            case .gemini:notes=tr("通过 Chrome 同步会员额度，并读取本机 Gemini CLI 用量。","Chrome syncs quotas. Includes local Gemini CLI usage.")
+            case .antigravity:notes=tr("读取 Antigravity 独立额度与本机任务、Token 记录。","Reads independent Antigravity quotas, tasks and tokens.")
             case .claude:notes=tr("读取 Claude 桌面额度和本机 Claude Code 会话。","Desktop quotas and local Claude Code sessions.")
             }
             label(notes,r(x,y+45,width,22),12,.medium,sub)

@@ -303,6 +303,11 @@ private extension PlanFetchTests {
             ["Status":3,"CycleCapacitySizePrecise":50,"PackageEndTime":"2026-10-10 10:35:00"],["Status":1]]
         let wb=try! PlanAccount.workBuddy(["data":["Accounts":packages]],now:now)
         precondition(wb.balance==nil && wb.windows==[ProviderWindow(minutes:0,usedPercent:63.5,used:63.5,total:100,unit:"Credits")])
+        let wbStandalone=try! PlanAccount.load(.workbuddy,local,now:now,get:{ endpoint,_ in
+            guard case .workBuddy(false,_)=endpoint else {preconditionFailure()}
+            return ["data":["Accounts":packages]]
+        },cli:noCLI)
+        precondition(wbStandalone.plan=="WorkBuddy" && wbStandalone.windows==wb.windows)
         precondition((try? PlanAccount.workBuddy(["Accounts":packages+[["Status":0]]],now:now))==nil)
         precondition((try? PlanAccount.workBuddy(["Accounts":packages,"TotalCount":111],now:now))==nil)
         precondition((try? PlanAccount.workBuddy(["Accounts":[]],now:now))==nil)

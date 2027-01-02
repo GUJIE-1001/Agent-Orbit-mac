@@ -24,9 +24,9 @@ extension Controller {
         memory=MemorySample.read()
         let q=Quota(primary:WindowLimit(left:84,reset:now.addingTimeInterval(5200),minutes:300),
                     week:WindowLimit(left:76,reset:now.addingTimeInterval(150000),minutes:10080),date:now)
-        data.codex=q;data.gemini=q;data.claude=q
+        data.codex=q;data.gemini=q;data.antigravity=q;data.claude=q
         for i in 0..<33 {
-            let item=Job(id:"sample-\(i)",agent:Agent.allCases[i%3],title:"Performance check \(i)",start:now.addingTimeInterval(-Double(i+1)*60))
+            let item=Job(id:"sample-\(i)",agent:Agent.allCases[i%Agent.allCases.count],title:"Performance check \(i)",start:now.addingTimeInterval(-Double(i+1)*60))
             if i==0 {data.jobs=[item]} else {recent.append(ResultEvent(job:item,end:.done,at:now))}
             book.turns[item.id]=1234567
         }
@@ -112,7 +112,7 @@ extension Controller {
                 paint()
             }
             later(16.6) {
-                precondition(self.canvas.edgeCells.isEmpty && self.canvas.bounds.size==NSSize(width:58,height:108))
+                precondition(self.canvas.edgeCells.isEmpty && self.canvas.bounds.size==NSSize(width:64,height:132))
                 sample("back to compact")
             }
             later(21.6) {
@@ -121,6 +121,76 @@ extension Controller {
                 exit(0)
             }
             return
+        }
+        if args.contains("--stress") {
+            let cards=Agent.allCases.map(ServiceCard.native)+ProviderID.allCases.prefix(6).map(ServiceCard.provider)
+            window.alphaValue=0
+            presentation.previewApps(cards)
+            func paint() {
+                autoreleasepool {
+                    self.canvas.updateLayer()
+                    self.window.displayIfNeeded()
+                    self.presentation.main?.displayIfNeeded()
+                }
+            }
+            func settle() {
+                RunLoop.main.run(until:Date().addingTimeInterval(0.08))
+            }
+            sample("stress start")
+            // 1) Floating Orb stress: 20 idle -> ring -> hover detail -> dashboard -> idle cycles
+            switchDisplay(.orb)
+            for i in 0..<20 {
+                autoreleasepool {
+                    self.presentation.hoverOrb(true)
+                    self.presentation.selectOrb(cards[i%cards.count])
+                    paint()
+                    self.show(.desk);paint()
+                    self.show(.mini)
+                    self.presentation.selectOrb(nil)
+                    self.presentation.hoverOrb(false)
+                    paint()
+                }
+            }
+            settle();sample("20 orb cycles")
+            // 2) Menu Bar 2-stage stress: 20 compact -> expanded -> tasks -> tokens -> closed cycles
+            switchDisplay(.menu)
+            for _ in 0..<20 {
+                autoreleasepool {
+                    self.show(.desk);paint()
+                    self.presentation.setMenuExpanded(true);paint()
+                    self.show(.tasks);paint()
+                    self.show(.tokens);paint()
+                    self.show(.mini)
+                }
+            }
+            precondition(self.canvas.layer?.contents==nil && self.canvas.glass.count==0)
+            settle();sample("20 menu 2-stage cycles")
+            // 3) Edge Dock stress: 20 active -> rail -> detail -> overview -> collapsed cycles
+            switchDisplay(.edge)
+            for i in 0..<20 {
+                autoreleasepool {
+                    self.presentation.toggleList();paint()
+                    self.presentation.selectEdge(cards[i%cards.count]);paint()
+                    self.show(.desk);paint()
+                    self.show(.mini);paint()
+                }
+            }
+            settle();sample("20 edge cycles")
+            // 4) Window mode rapid switch & release
+            switchDisplay(.window)
+            presentation.main?.alphaValue=0
+            presentation.main?.ignoresMouseEvents=true
+            let pages:[Page]=[.desk,.tasks,.tokens]
+            for i in 0..<15 {
+                autoreleasepool {
+                    self.show(pages[i%3]);paint()
+                }
+            }
+            self.show(.mini)
+            precondition(self.canvas.layer?.contents==nil && self.canvas.glass.count==0)
+            settle();sample("15 window switches + release")
+            self.window.orderOut(nil)
+            exit(0)
         }
         if args.contains("--orbit") {
             let notch=IdleNotch(camera:NSRect(x:center,y:490,width:221,height:38)){}

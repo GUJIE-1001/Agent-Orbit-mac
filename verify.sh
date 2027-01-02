@@ -16,7 +16,7 @@ if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
     /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png
 fi
 /bin/cp -X build/Orbit.png "$app/Resources/"
-for f in Assets/{openai-white,claude,gemini,grok,deepseek,kimi,minimax,qwen,doubao,glm,tencent,baidu}.png; do
+for f in Assets/{openai-white,claude,gemini,antigravity,grok,deepseek,kimi,minimax,qwen,doubao,glm,tencent,baidu,hermes,openclaw,opencode,cursor,copilot,workbuddy}.png; do
     /usr/bin/sips -Z 96 "$f" --out "$app/Resources/$(basename "$f")" >/dev/null
 done
 suite=PanelTests

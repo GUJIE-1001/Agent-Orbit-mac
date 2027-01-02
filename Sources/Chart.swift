@@ -25,6 +25,7 @@ struct HeatGrid {
         let slot=offset+i
         return r(area.minX+CGFloat(slot/rows)*step+gap/2,area.minY+CGFloat(slot%rows)*step+gap/2,step-gap,step-gap)
     }
+    func column(for i:Int)->Int {(offset+i)/rows}
     func index(_ p:CGPoint)->Int? {
         guard area.contains(p) else {return nil}
         let column=Int((p.x-area.minX)/step),row=Int((p.y-area.minY)/step)
@@ -32,18 +33,143 @@ struct HeatGrid {
     }
 }
 
+// 3D Isometric Voxel Tower Grid for Skyline mode (inspired by oblique architectural token skylines).
+// Supports 7-row weekly calendar cities (>28 days), 2-row compact blocks, and single-row skylines.
+struct SkylineGrid {
+    let area:NSRect
+    let rows:Int,columns:Int,offset:Int,weekly:Bool
+    let origin:CGPoint
+    let ux:CGFloat,uy:CGFloat // column step (sweeping down-right)
+    let vx:CGFloat,vy:CGFloat // row step (projecting toward front-left viewer)
+    let maxHeight:CGFloat
+    let peak:Int
+    private let values:[Int]
+
+    init(_ series:TokenSeries,in box:NSRect) {
+        area=box
+        values=series.values
+        peak=max(1,series.values.max() ?? 1)
+        let n=max(1,series.values.count)
+        weekly=series.unit == .day && n>28
+        if weekly {
+            rows=7
+            offset=(Calendar.current.component(.weekday,from:series.dates[0])+5)%7
+            columns=max(1,(n+offset+rows-1)/rows)
+        } else if n>12 {
+            rows=2;offset=0;columns=(n+1)/2
+        } else {
+            rows=1;offset=0;columns=n
+        }
+        // Oblique isometric camera basis matching an elevated front-3/4 architectural perspective.
+        let labelBand:CGFloat=20
+        let usableW=max(40,box.width-14)
+        let usableH=max(40,box.height-labelBand-8)
+        let towerFraction:CGFloat=weekly ? 0.44:0.56
+        let baseHBudget=max(24,usableH*(1-towerFraction))
+        // Relative basis ratios: col vector (1, 0.145), row depth vector (-0.82 * depthRatio, 0.48 * depthRatio)
+        let depthRatio:CGFloat=weekly ? 1.12:rows==2 ? 1.4:0.9
+        let normW=CGFloat(columns)+CGFloat(rows)*0.82*depthRatio+0.6
+        let normBaseH=CGFloat(columns)*0.145+CGFloat(rows)*0.48*depthRatio+0.6
+        let unit=min(usableW/max(1,normW),baseHBudget/max(0.5,normBaseH),weekly ? 16:42)
+        ux=unit
+        uy=unit*0.145
+        vx = -unit*0.82*depthRatio
+        vy=unit*0.48*depthRatio
+        let baseW=CGFloat(columns)*ux+CGFloat(rows)*abs(vx)
+        let baseH=CGFloat(columns)*uy+CGFloat(rows)*vy
+        maxHeight=max(18,usableH-baseH-6)
+        // Center horizontally and sit baseplate comfortably above bottom labels.
+        let leftMost=CGFloat(rows)*vx // negative
+        let x0=box.midX-baseW/2-leftMost
+        let y0=box.maxY-labelBand-baseH-2
+        origin=CGPoint(x:x0,y:y0)
+    }
+
+    func coords(_ i:Int)->(col:Int,row:Int) {
+        let slot=offset+i
+        return (slot/rows,slot%rows)
+    }
+    func baseCenter(col:Int,row:Int)->CGPoint {
+        CGPoint(x:origin.x+(CGFloat(col)+0.5)*ux+(CGFloat(row)+0.5)*vx,
+                y:origin.y+(CGFloat(col)+0.5)*uy+(CGFloat(row)+0.5)*vy)
+    }
+    func height(for i:Int)->CGFloat {
+        guard values.indices.contains(i) else {return 2}
+        let v=values[i]
+        guard v>0 else {return 2.0}
+        let ratio=min(1.0,Double(v)/Double(peak))
+        return max(4.0,CGFloat(pow(ratio,0.78))*maxHeight)
+    }
+    func ratio(for i:Int)->Double {
+        guard values.indices.contains(i),values[i]>0 else {return 0}
+        return min(1.0,Double(values[i])/Double(peak))
+    }
+    func topDiamond(_ i:Int)->[CGPoint] {
+        let (c,r)=coords(i)
+        let base=baseCenter(col:c,row:r)
+        let h=height(for:i)
+        let duX=ux*0.41,duY=uy*0.41
+        let dvX=vx*0.41,dvY=vy*0.41
+        let tx=base.x,ty=base.y-h
+        // Top-back, top-right, bottom-front, top-left
+        return [
+            CGPoint(x:tx-duX-dvX,y:ty-duY-dvY),
+            CGPoint(x:tx+duX-dvX,y:ty+duY-dvY),
+            CGPoint(x:tx+duX+dvX,y:ty+duY+dvY),
+            CGPoint(x:tx-duX+dvX,y:ty-duY+dvY)
+        ]
+    }
+    func topCenter(_ i:Int)->CGPoint {
+        let (c,r)=coords(i)
+        let base=baseCenter(col:c,row:r)
+        return CGPoint(x:base.x,y:base.y-height(for:i))
+    }
+    // Back-to-front painter's order (ascending row, then ascending column)
+    func drawOrder(shown:Int)->[Int] {
+        let count=min(shown,values.count)
+        return (0..<count).sorted { a,b in
+            let ca=coords(a),cb=coords(b)
+            if ca.row != cb.row {return ca.row<cb.row}
+            return ca.col<cb.col
+        }
+    }
+    func index(_ p:CGPoint,shown:Int)->Int? {
+        guard area.contains(p) else {return nil}
+        let order=drawOrder(shown:shown)
+        for i in order.reversed() {
+            let top=topDiamond(i)
+            let h=height(for:i)
+            // Bounding box of the 3D tower silhouette (top diamond + extruded front faces)
+            let minX=min(top[0].x,top[3].x)-1.5
+            let maxX=max(top[1].x,top[2].x)+1.5
+            let minY=min(top[0].y,top[1].y)-1.5
+            let maxY=max(top[2].y,top[3].y)+h+1.5
+            if p.x>=minX && p.x<=maxX && p.y>=minY && p.y<=maxY {
+                return i
+            }
+        }
+        return nil
+    }
+}
+
 struct Plot {
     let box:NSRect, series:TokenSeries, color:NSColor
     let ceiling:Int, shown:Int,style:UsageStyle
     let grid:HeatGrid?
+    let skyline:SkylineGrid?
     init(box:NSRect,series:TokenSeries,color:NSColor,ceiling:Int,shown:Int,style:UsageStyle = .line) {
         self.box=box;self.series=series;self.color=color
         self.ceiling=ceiling;self.shown=shown;self.style=style
         grid=style == .heat ? HeatGrid(series,in:box):nil
+        skyline=style == .skyline ? SkylineGrid(series,in:box):nil
     }
     func index(_ p:NSPoint)->Int {
         if let grid {
             guard let i=grid.index(p),series.values.indices.contains(i) else {return shown}
+            return i
+        }
+        if let skyline {
+            guard let i=skyline.index(p,shown:shown),series.values.indices.contains(i) else {return shown}
             return i
         }
         let x=max(0,min(1,(p.x-box.minX)/box.width))
@@ -53,6 +179,7 @@ struct Plot {
     func point(_ i:Int)->CGPoint {
         let n=series.values.count
         if let grid {let b=grid.cell(i);return .init(x:b.midX,y:b.midY)}
+        if let skyline {return skyline.topCenter(i)}
         let x:CGFloat
         if style == .line {x=n>1 ? box.minX+box.width*CGFloat(i)/CGFloat(n-1):box.midX}
         else {x=box.minX+box.width*(CGFloat(i)+0.5)/CGFloat(n)}
@@ -64,7 +191,7 @@ struct Plot {
         case .hour:return String(format:"%02d:00",d.hour!)
         case .month:return year || series.dates.count>12 ? "\(d.year!)/\(d.month!)":tr("\(d.month!) 月","\(d.month!)/\(String(d.year!).suffix(2))")
         default:
-            if year && style == .heat {return String(format:"%04d/%02d/%02d",d.year!,d.month!,d.day!)}
+            if year && (style == .heat || style == .skyline) {return String(format:"%04d/%02d/%02d",d.year!,d.month!,d.day!)}
             return "\(d.month!)/\(d.day!)"
         }
     }
@@ -86,7 +213,14 @@ final class ChartProbe:NSView {
         addTrackingArea(NSTrackingArea(rect:.zero,options:[.activeAlways,.inVisibleRect,.mouseEnteredAndExited,.mouseMoved],owner:self))
     }
     required init?(coder:NSCoder){fatalError()}
-    func reset(){pointer=nil;selected=nil;needsDisplay=true}
+    func reset(){
+        pointer=nil;selected=nil
+        if canvas.focusedHeatColumn != nil {
+            canvas.focusedHeatColumn=nil
+            canvas.needsDisplay=true
+        }
+        needsDisplay=true
+    }
     // An incoming usage sample can repaint the plot under a still pointer.
     // Re-resolve the cell so its readout remains visible and current.
     func sync(_ plot:Plot) {
@@ -99,18 +233,28 @@ final class ChartProbe:NSView {
     }
     override func mouseEntered(with event:NSEvent) {mouseMoved(with:event)}
     override func mouseDown(with event:NSEvent) {
-        if canvas.chart?.grid != nil {mouseMoved(with:event)} else {super.mouseDown(with:event)}
+        if canvas.chart?.grid != nil || canvas.chart?.skyline != nil {mouseMoved(with:event)} else {super.mouseDown(with:event)}
     }
     override func mouseDragged(with event:NSEvent) {
-        if canvas.chart?.grid != nil {mouseMoved(with:event)} else {super.mouseDragged(with:event)}
+        if canvas.chart?.grid != nil || canvas.chart?.skyline != nil {mouseMoved(with:event)} else {super.mouseDragged(with:event)}
     }
     override func mouseExited(with event:NSEvent) {reset()}
     override func mouseMoved(with event:NSEvent) {
         guard let plot=canvas.chart else {return}
         let point=canvas.convert(event.locationInWindow,from:nil)
         let i=plot.index(point)
-        if i>=plot.shown {if selected != nil {reset()};return}
+        if i>=plot.shown {if selected != nil || canvas.focusedHeatColumn != nil {reset()};return}
         pointer=point
+        if let grid=plot.grid,grid.weekly {
+            let col=grid.column(for:i)
+            if canvas.focusedHeatColumn != col {
+                canvas.focusedHeatColumn=col
+                canvas.needsDisplay=true
+            }
+        } else if canvas.focusedHeatColumn != nil {
+            canvas.focusedHeatColumn=nil
+            canvas.needsDisplay=true
+        }
         if i != selected {selected=i;needsDisplay=true}
     }
     override var wantsUpdateLayer:Bool {true}
@@ -129,11 +273,37 @@ final class ChartProbe:NSView {
             let patch=tip.union(selected).insetBy(dx:-1,dy:-1)
             highlight=canvas.patch(highlight,patch,in:self) {
                 let outline=NSBezierPath(roundedRect:selected,xRadius:min(3,grid.step/5),yRadius:min(3,grid.step/5))
-                NSColor.white.setStroke();outline.lineWidth=1.5;outline.stroke()
+                (self.canvas.isLightTheme ? self.canvas.text:NSColor.white).setStroke();outline.lineWidth=1.5;outline.stroke()
                 let known=plot.series.reported.isEmpty || plot.series.reported[i]
                 let amount=known ? exact(plot.series.values[i])+" Token":tr("暂无记录","No record")
-                self.canvas.fill(tip,rgb(0x10151F,0.98),8,self.canvas.rule)
-                self.canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,.white,.center,true)
+                self.canvas.fill(tip,self.canvas.tooltipBg,8,self.canvas.rule)
+                self.canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,self.canvas.text,.center,true)
+            }
+        } else if let skyline=plot.skyline {
+            let topPts=skyline.topDiamond(i).map{convert($0,from:canvas)}
+            let minX=topPts.map(\.x).min() ?? point.x,maxX=topPts.map(\.x).max() ?? point.x
+            let minY=topPts.map(\.y).min() ?? point.y,maxY=topPts.map(\.y).max() ?? point.y
+            let capBox=r(minX-4,minY-4,maxX-minX+8,maxY-minY+8)
+            let width=min(232,bounds.width-4)
+            let left=min(max(2,point.x-width/2),bounds.width-width-2)
+            let y=point.y<46 ? min(bounds.height-29,maxY+8):max(1,minY-34)
+            let tip=r(left,y,width,28)
+            let patch=tip.union(capBox).insetBy(dx:-2,dy:-2)
+            highlight=canvas.patch(highlight,patch,in:self) {
+                if let cg=NSGraphicsContext.current?.cgContext {
+                    cg.saveGState()
+                    cg.beginPath();cg.addLines(between:topPts);cg.closePath()
+                    cg.setFillColor((self.canvas.isLightTheme ? rgb(0x2563EB,0.55):rgb(0xFFFFFF,0.90)).cgColor)
+                    cg.fillPath()
+                    cg.beginPath();cg.addLines(between:topPts);cg.closePath()
+                    cg.setStrokeColor((self.canvas.isLightTheme ? rgb(0x0F172A,0.85):NSColor.white).cgColor)
+                    cg.setLineWidth(1.4);cg.strokePath()
+                    cg.restoreGState()
+                }
+                let known=plot.series.reported.isEmpty || plot.series.reported[i]
+                let amount=known ? exact(plot.series.values[i])+" Token":tr("暂无记录","No record")
+                self.canvas.fill(tip,self.canvas.tooltipBg,8,self.canvas.rule)
+                self.canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,self.canvas.text,.center,true)
             }
         } else {
             let strip=r(min(max(0,point.x-83),bounds.width-166),0,166,bounds.height)
@@ -141,28 +311,26 @@ final class ChartProbe:NSView {
         }
     }
     private func drawSelection(_ plot:Plot,_ i:Int,_ point:CGPoint) {
-        canvas.fill(r(point.x-0.5,12,1,plot.box.height),rgb(0xFFFFFF,0.42))
+        let lineInk=canvas.isLightTheme ? rgb(0x0F172A,0.28):rgb(0xFFFFFF,0.42)
+        canvas.fill(r(point.x-0.5,12,1,plot.box.height),lineInk)
         canvas.marker(point,plot.color)
         let y=point.y<52 ? point.y+16:point.y-40
         let box=r(min(max(0,point.x-81),bounds.width-162),y,162,28)
-        canvas.fill(box,rgb(0x10151F,0.96),8,canvas.rule)
-        canvas.label(plot.time(i,year:true)+"  ·  "+exact(plot.series.values[i]),box,11.5,.medium,.white,.center,true)
+        canvas.fill(box,canvas.tooltipBg,8,canvas.rule)
+        canvas.label(plot.time(i,year:true)+"  ·  "+exact(plot.series.values[i]),box,11.5,.medium,canvas.text,.center,true)
     }
 }
 
 extension IslandView {
     private func tint(_ a:Agent?)->NSColor {
-        switch a {
-        case .gemini:return rgb(0x99BCFF)
-        case .claude:return rgb(0xFFB88C)
-        default:return mint
-        }
+        accent(a.map(ServiceCard.native))
     }
     func marker(_ p:CGPoint,_ color:NSColor) {
-        fill(r(p.x-7,p.y-7,14,14),color.withAlphaComponent(0.15),7)
-        fill(r(p.x-3.5,p.y-3.5,7,7),color,3.5)
-        fill(r(p.x-1.8,p.y-1.8,3.6,3.6),.white,1.8)
+        let ring=isLightTheme ? NSColor.white:rgb(0x111214,0.85)
+        fill(r(p.x-5,p.y-5,10,10),ring,5)
+        fill(r(p.x-3.4,p.y-3.4,6.8,6.8),color,3.4)
     }
+    // Crisp editorial Bezier line chart (Metricable / Wattbank style — zero neon glow).
     func curve(_ data:[CGPoint],_ color:NSColor,baseline:CGFloat,small:Bool) {
         guard let first=data.first,let last=data.last,let cg=NSGraphicsContext.current?.cgContext else {return}
         guard data.count>1 else {marker(first,color);return}
@@ -178,22 +346,20 @@ extension IslandView {
         cg.addPath(area);cg.clip()
         let upper=data.map(\.y).min() ?? baseline
         if upper<baseline {
-            gradient(cg,[color.withAlphaComponent(0.24),color.withAlphaComponent(0.08),.clear],
-                     [0,0.6,1],CGPoint(x:first.x,y:upper),CGPoint(x:first.x,y:baseline))
+            gradient(cg,[color.withAlphaComponent(isLightTheme ? 0.16:0.20),color.withAlphaComponent(isLightTheme ? 0.03:0.05),.clear],
+                     [0,0.62,1],CGPoint(x:first.x,y:upper),CGPoint(x:first.x,y:baseline))
         }
         cg.restoreGState()
         cg.saveGState()
-        cg.setLineWidth(small ? 1.3:1.75)
+        cg.setLineWidth(small ? 1.5:2.1)
         cg.setLineJoin(.round);cg.setLineCap(.round)
-        cg.setShadow(offset:.zero,blur:small ? 4:7,color:color.withAlphaComponent(0.68).cgColor)
         cg.addPath(path);cg.setStrokeColor(color.cgColor);cg.strokePath()
         cg.restoreGState()
-        cg.saveGState()
-        cg.addPath(path);cg.setLineWidth(small ? 0.6:0.85);cg.replacePathWithStrokedPath();cg.clip()
-        gradient(cg,[.clear,rgb(0xFFFFFF,0.78),.clear,rgb(0xFFFFFF,0.73)],[0,0.35,0.63,1],first,last)
-        cg.restoreGState()
-        if small {fill(r(last.x-2,last.y-2,4,4),color,2)}
-        else {marker(last,color)}
+        if small {
+            fill(r(last.x-2.2,last.y-2.2,4.4,4.4),color,2.2)
+        } else {
+            marker(last,color)
+        }
     }
     func spark(_ values:[Int],in rect:NSRect,color:NSColor) {
         let cap=CGFloat(max(1,values.max() ?? 1))
@@ -212,7 +378,7 @@ extension IslandView {
     func tokens() {
         let a=controller.filter,span=controller.span
         let hub=controller.providers,selectedID=hub.chartFilter
-        let series=controller.usage(span,filtered:true,daily:chartStyle == .heat)
+        let series=controller.usage(span,filtered:true,daily:chartStyle == .heat || chartStyle == .skyline)
         let value=selectedID == nil ? series.count(a):selectedID.flatMap{series.providers[$0]?.tokens}
         let y=top+17
         let waiting=controller.pendingAccount && selectedID==nil && (a==nil || a == .openAI)
@@ -248,11 +414,11 @@ extension IslandView {
             label(tr("输入 ","Input ")+exact(input)+tr("  ·  输出 ","  ·  Output ")+exact(output),r(49,y+64,w-455,18),11,.medium,muted,.left,true)
         }
         let tabs=r(w-393,y+13,345,33)
-        fill(tabs,wash,12)
+        segmentedBar(tabs,radius:12)
         for (i,s) in TokenSpan.allCases.enumerated() {
             let box=r(tabs.minX+3+CGFloat(i)*67.8,tabs.minY+3,67.8,27)
-            if s==span {fill(box,rgb(0xFFFFFF,0.145),9,rule)}
-            label(s.label,box,12,.medium,s==span ? text:sub,.center)
+            segmentedPill(box,active:s==span,radius:9)
+            label(s.label,box,12,.semibold,s==span ? mint:sub,.center)
             tap(box){[unowned self] in controller.selectSpan(s)}
         }
         let cache=series.cache

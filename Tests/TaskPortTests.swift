@@ -79,6 +79,45 @@ enum TaskPortTests {
         precondition(updates.count==count && tabs.count==7)
         server.stop()
         print("PASS retired platform hint cannot trigger task events")
+
+        // Phase 3: interactive CLI hook approval & question reply protocol (ops 4/5/6)
+        do {
+            let interactivePort=TaskPort(name:"local.clearlove.AgentIsland.task.test.i."+UUID().uuidString)
+            var prompts=[InteractivePrompt](),cancelledIDs=[String]()
+            interactivePort.interactivePrompt={ prompts.append($0); return true }
+            interactivePort.interactiveCancelled={ cancelledIDs.append($0) }
+            let pid1=UUID().uuidString.lowercased(),pid2=UUID().uuidString.lowercased()
+            let permPayload=try! JSONSerialization.data(withJSONObject:[
+                "id":pid1,"source":"claude","kind":"permission","title":"Run npm test"
+            ])
+            precondition(interactivePort.handleMessage(permPayload,now:now,operation:4)==Data([1]))
+            precondition(prompts.count==1 && prompts[0].card == .native(.claude) && prompts[0].kind == .permission)
+            let pendingRaw=interactivePort.handleMessage(Data(pid1.utf8),now:now,operation:5)
+            precondition((dict(pendingRaw)?["status"] as? String)=="pending")
+            interactivePort.resolveInteractive(pid1,decision:.allow,now:now)
+            let resolvedRaw=interactivePort.handleMessage(Data(pid1.utf8),now:now,operation:5)
+            precondition((dict(resolvedRaw)?["status"] as? String)=="resolved" && (dict(resolvedRaw)?["decision"] as? String)=="allow")
+            let qPayload=try! JSONSerialization.data(withJSONObject:[
+                "id":pid2,"source":"hermes","kind":"question","title":"Choose target","options":["Prod","Staging"]
+            ])
+            precondition(interactivePort.handleMessage(qPayload,now:now,operation:4)==Data([1]))
+            interactivePort.resolveInteractive(pid2,decision:.reply("Staging"),now:now)
+            let qResolved=interactivePort.handleMessage(Data(pid2.utf8),now:now,operation:5)
+            precondition((dict(qResolved)?["decision"] as? String)=="reply" && (dict(qResolved)?["answer"] as? String)=="Staging")
+            let secretPayload=try! JSONSerialization.data(withJSONObject:[
+                "id":UUID().uuidString.lowercased(),"source":"claude","kind":"permission","title":"Use sk-secret-123"
+            ])
+            precondition(interactivePort.handleMessage(secretPayload,now:now,operation:4)==Data([0]))
+            let pid3=UUID().uuidString.lowercased()
+            let cancelPayload=try! JSONSerialization.data(withJSONObject:[
+                "id":pid3,"source":"codex","kind":"permission","title":"Write file"
+            ])
+            precondition(interactivePort.handleMessage(cancelPayload,now:now,operation:4)==Data([1]))
+            precondition(interactivePort.handleMessage(Data(pid3.utf8),now:now,operation:6)==Data([1]))
+            precondition(cancelledIDs==[pid3])
+            print("PASS interactive CLI hook permission/question registration, resolution, secret filtering and cancellation")
+        }
+
         guard CommandLine.arguments.contains("--turn-watch") else {return}
         server.start()
         let done=DispatchSemaphore(value:0)

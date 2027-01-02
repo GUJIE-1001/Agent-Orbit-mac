@@ -3,6 +3,7 @@ import CryptoKit
 
 enum ProviderID: String, Codable, CaseIterable {
     case grok, deepseek, kimi, minimax, glm, qwen, doubao, tencent, baidu
+    case hermes, openclaw, opencode, cursor, copilot, workbuddy
 }
 
 struct ProviderWindow: Codable, Equatable {

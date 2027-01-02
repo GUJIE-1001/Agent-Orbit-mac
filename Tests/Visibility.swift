@@ -8,13 +8,15 @@ struct VisibilityTest {
         let front=DesktopWindow(4,display)
         let left=DesktopWindow(5,CGRect(x:0,y:0,width:900,height:1169))
         let right=DesktopWindow(6,CGRect(x:900,y:0,width:900,height:1169))
-        let owners:[pid_t:Agent]=[1:.openAI,2:.claude,3:.gemini]
+        let owners:[pid_t:Agent]=[1:.openAI,2:.claude,3:.gemini,7:.antigravity]
         func check(_ label:String,_ windows:[DesktopWindow],_ active:Agent?,_ job:Agent?,_ expected:Agent?) {
             let visible=WindowVisibility.exposed(windows,owners,on:display)
             let value=WindowVisibility.target(front:active,exposed:visible,running:job)
             precondition(value==expected,label)
             print("PASS",label)
         }
+        check("Antigravity foreground and visible",[DesktopWindow(7,display)],.antigravity,nil,.antigravity)
+        check("Antigravity does not fall back to Gemini",[DesktopWindow(7,left.frame),DesktopWindow(3,right.frame)],.antigravity,nil,.antigravity)
         check("no windows, idle",[],nil,nil,nil)
         check("minimized client still owns menu bar",[front],.openAI,nil,nil)
         check("only tiny helper remains",[DesktopWindow(2,CGRect(x:100,y:50,width:44,height:36))],.claude,nil,nil)

@@ -288,7 +288,10 @@ struct ProviderWindowTarget:Equatable {
             let pair=[name,package]
             if provider == .kimi && bundle=="com.moonshot.kimichat" {return Self(provider:provider,scope:.prompts)}
             if pair.contains("Kimi Code") || pair.contains("Qwen Code") || pair.contains("DeepSeek Harness") {return nil}
-            if provider == .tencent && pair.contains(where:{["CodeBuddy","CodeBuddyIDE","CodeBuddy CN","WorkBuddy","WorkBuddy AI"].contains($0)}) {
+            if provider == .tencent && pair.contains(where:{["CodeBuddy","CodeBuddyIDE","CodeBuddy CN"].contains($0)}) {
+                return Self(provider:provider,scope:.permission)
+            }
+            if provider == .workbuddy && pair.contains(where:{["WorkBuddy","WorkBuddy AI"].contains($0)}) {
                 return Self(provider:provider,scope:.permission)
             }
             if pair.contains("MiniMax Code") {return Self(provider:provider,scope:.permission)}

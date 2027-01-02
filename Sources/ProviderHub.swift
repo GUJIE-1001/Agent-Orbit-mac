@@ -25,6 +25,12 @@ extension ProviderID {
         case .doubao:return tr("豆包","Doubao")
         case .tencent:return tr("腾讯 AI","Tencent AI")
         case .baidu:return tr("百度千帆","Qianfan")
+        case .hermes:return "Hermes"
+        case .openclaw:return "OpenClaw"
+        case .opencode:return "OpenCode"
+        case .cursor:return "Cursor"
+        case .copilot:return "Copilot"
+        case .workbuddy:return "WorkBuddy"
         }
     }
     var site:String {
@@ -38,6 +44,12 @@ extension ProviderID {
         case .doubao:return "https://www.doubao.com/"
         case .tencent:return "https://console.cloud.tencent.com/"
         case .baidu:return "https://console.bce.baidu.com/"
+        case .hermes:return "https://github.com/NousResearch/hermes-agent"
+        case .openclaw:return "https://openclaw.ai/"
+        case .opencode:return "https://opencode.ai/"
+        case .cursor:return "https://cursor.com/dashboard"
+        case .copilot:return "https://github.com/settings/copilot"
+        case .workbuddy:return "https://www.workbuddy.ai/"
         }
     }
     var appNames:[String] {
@@ -49,16 +61,24 @@ extension ProviderID {
         case .qwen:return ["Qwen","Qwen Code","千问","通义千问"]
         case .glm:return ["ZCode","智谱清言","Z.ai"]
         case .doubao:return ["豆包","Doubao"]
-        case .tencent:return ["腾讯混元","Hunyuan","CodeBuddy","CodeBuddyIDE","WorkBuddy","CodeBuddy CN","WorkBuddy AI"]
+        case .tencent:return ["腾讯混元","Hunyuan","CodeBuddy","CodeBuddyIDE","CodeBuddy CN"]
         case .baidu:return ["百度千帆","Qianfan"]
+        case .hermes:return ["Hermes","Hermes Agent"]
+        case .openclaw:return ["OpenClaw"]
+        case .opencode:return ["OpenCode","OpenCode Desktop"]
+        case .cursor:return ["Cursor"]
+        case .copilot:return ["GitHub Copilot"]
+        case .workbuddy:return ["WorkBuddy","WorkBuddy AI"]
         }
     }
-    var supportsKey:Bool {[Self.kimi,.glm,.deepseek,.minimax,.tencent].contains(self)}
+    var supportsKey:Bool {[Self.kimi,.glm,.deepseek,.minimax,.tencent,.workbuddy].contains(self)}
     var modes:[ProviderMode] {
         switch self {
         case .deepseek:return [.plan,.local]
         case .baidu:return [.web]
         case .doubao:return [.plan,.web]
+        case .workbuddy:return [.plan,.local]
+        case .hermes,.openclaw,.opencode,.cursor,.copilot:return [.local]
         default:return [.plan,.web,.local]
         }
     }
@@ -71,8 +91,14 @@ extension ProviderID {
         case .glm:return "GLM · Z.ai"
         case .qwen:return tr("百炼 · bl","Model Studio · bl")
         case .doubao:return tr("火山方舟 · arkcli","Volcengine · arkcli")
-        case .tencent:return "TokenHub / WorkBuddy"
+        case .tencent:return "TokenHub / CodeBuddy"
         case .baidu:return "Chrome"
+        case .hermes:return "Hermes Agent"
+        case .openclaw:return "OpenClaw"
+        case .opencode:return "OpenCode"
+        case .cursor:return "Cursor IDE / CLI"
+        case .copilot:return "GitHub Copilot"
+        case .workbuddy:return "WorkBuddy"
         }
     }
     var localName:String {
@@ -83,7 +109,13 @@ extension ProviderID {
         case .glm:return "ZCode"
         case .grok:return "Grok Build"
         case .kimi:return "Kimi Code / Work"
-        case .tencent:return "CodeBuddy / WorkBuddy"
+        case .tencent:return "CodeBuddy"
+        case .hermes:return "Hermes Agent"
+        case .openclaw:return "OpenClaw"
+        case .opencode:return "OpenCode"
+        case .cursor:return "Cursor IDE / CLI"
+        case .copilot:return "GitHub Copilot"
+        case .workbuddy:return "WorkBuddy"
         default:return source
         }
     }

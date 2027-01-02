@@ -12,6 +12,7 @@ enum CodeTurns {
         var pending=[(String,State)]()
         var resolved=Set<String>()
         var usage=[String:ProviderEvent]()
+        var durations=[String:TimeInterval]()
         var total:Int?
         var context:TurnContext?
         var children=Set<String>()
@@ -36,10 +37,11 @@ enum CodeTurns {
             pending.removeAll()
             state=result; at=time
         }
-        func add(_ sample:ProviderEvent?) {
+        func add(_ sample:ProviderEvent?,duration:TimeInterval?=nil) {
             guard let sample else {return}
             // Repeated snapshots of one message count only its final usage.
             usage[sample.id]=sample
+            if let duration,duration>=0.2,duration<=300 {durations[sample.id]=duration}
             if !state.ended {at=max(at,sample.date)}
         }
         func snapshot(_ provider:ProviderID,now:Date)->ProviderTurn {
@@ -49,7 +51,7 @@ enum CodeTurns {
             let outputs=usage.values.compactMap{row -> ProviderTurn.Output? in
                 guard provider != .grok else {return nil}
                 guard let count=row.output,count>0,now.timeIntervalSince(row.date)<10 else {return nil}
-                return .init(id:row.id,at:row.date,count:count)
+                return .init(id:row.id,at:row.date,count:count,duration:durations[row.id])
             }.sorted{$0.at==$1.at ? $0.id<$1.id:$0.at<$1.at}
             var detail=TaskBreakdown.summary(usage.values,total:amount,children:children.isEmpty ? nil:children.count)
             if provider == .grok {detail?.calls=nil}
@@ -87,10 +89,19 @@ enum CodeTurns {
                   let bytes=readFile(file) else {return []}
             data=bytes
             turns=qwen(data,prefix:file.path,now:now)
-        case .tencent:
+        case .tencent,.workbuddy:
             guard file.pathExtension=="jsonl",!file.pathComponents.contains("subagents"),
                   !file.lastPathComponent.hasPrefix("agent-"),let bytes=readFile(file) else {return []}
             turns=buddy(bytes,file:file,now:now)
+        case .openclaw:
+            guard file.pathExtension=="jsonl",let bytes=readFile(file) else {return []}
+            turns=openclaw(bytes,prefix:file.deletingPathExtension().lastPathComponent,now:now)
+        case .cursor:
+            guard file.pathExtension=="jsonl",let bytes=readFile(file) else {return []}
+            turns=cursor(bytes,prefix:file.deletingPathExtension().lastPathComponent,now:now)
+        case .copilot:
+            guard file.lastPathComponent=="events.jsonl",let bytes=readFile(file) else {return []}
+            turns=copilot(bytes,session:file.deletingLastPathComponent().lastPathComponent,now:now)
         default:return []
         }
         return turns.sorted{$0.at==$1.at ? $0.id<$1.id:$0.at<$1.at}.suffix(32).map{$0.snapshot(provider,now:now)}
@@ -100,7 +111,7 @@ enum CodeTurns {
     // delimit turns, while tool calls, text and reasoning are steps within one.
     private static func buddy(_ bytes:Data,file:URL,now:Date)->[Turn] {
         let paths=file.pathComponents
-        let work=paths.contains(".workbuddy") || paths.contains(".workbuddy-ai")
+        let work=paths.contains(".workbuddy") || paths.contains(".workbuddy-ai") || paths.contains("WorkBuddy")
         guard work || paths.contains(".codebuddy") else {return []}
         let client=work ? "workbuddy":"codebuddy"
         let flags=["skipRun","isMeta","isCompactInternal","isSummary","isCompacted","isSubAgent"]
@@ -164,7 +175,7 @@ enum CodeTurns {
         }
         if let active {
             close(active)
-            if work,let session=lastSession,let root=paths.lastIndex(where:{$0==".workbuddy" || $0==".workbuddy-ai"}) {
+            if work,let session=lastSession,let root=paths.lastIndex(where:{$0==".workbuddy" || $0==".workbuddy-ai" || $0=="WorkBuddy"}) {
                 var dir=file
                 for _ in paths.dropFirst(root+1) {dir.deleteLastPathComponent()}
                 if let fresh=DatabaseTurns.buddyContext(dir.appendingPathComponent("workbuddy.db"),session:session) {active.context=fresh}
@@ -240,8 +251,9 @@ enum CodeTurns {
                 if active==i {active=nil}
             case "usage.record":
                 guard row["usageScope"] as? String=="turn",let i=n ?? active else {continue}
-                rows[i]?.add(LocalUsageIndex.line(row,provider:.kimi))
-                if let ctx=TurnContext.read(row) ?? TurnContext.read(row["usage"] as? JSON ?? [:]) {rows[i]?.context=ctx}
+                let sample=LocalUsageIndex.line(row,provider:.kimi)
+                rows[i]?.add(sample)
+                if let ctx=TurnContext.resolve(row,extra:row["usage"] as? JSON,used:sample?.total,model:sample?.model) {rows[i]?.context=ctx}
             case "interaction.request","interaction.resolved":
                 guard let i=n ?? active,let turn=rows[i],let key=identifier(row["id"]) else {continue}
                 if row["type"] as? String=="interaction.resolved" {turn.resolve(key,at:time)}
@@ -344,7 +356,11 @@ enum CodeTurns {
                 active=key
             } else if type=="assistant",let owner,let turn=rows[owner],!turn.state.ended {
                 if let uuid {messages[uuid]=owner}
-                turn.add(LocalUsageIndex.line(row,provider:.qwen))
+                let sample=LocalUsageIndex.line(row,provider:.qwen)
+                turn.add(sample)
+                if let ctx=TurnContext.resolve(row,extra:row["usageMetadata"] as? JSON,used:sample?.total,model:sample?.model) {
+                    turn.context=ctx
+                }
                 if let time {turn.at=max(turn.at,time)}
                 for part in (row["message"] as? JSON)?["parts"] as? [JSON] ?? [] {
                     if let call=part["functionCall"] as? JSON,call["name"] as? String=="ask_user_question",
@@ -390,6 +406,103 @@ enum CodeTurns {
                 turn.finish(state,at:ended)
                 rows[target]=turn
                 if active==target {active=nil}
+            }
+        }
+        return Array(rows.values)
+    }
+
+    private static func openclaw(_ bytes:Data,prefix:String,now:Date)->[Turn] {
+        var rows=[String:Turn](),active:Turn?,requestStart:Date?
+        for line in bytes.split(separator:10) {
+            guard let row=dict(Data(line)),let msg=row["message"] as? JSON,
+                  let role=msg["role"] as? String,let at=date(row["timestamp"] ?? msg["timestamp"],now:now) else {continue}
+            if role=="user" {
+                let key="openclaw#\(prefix)#\(identifier(row["id"]) ?? String(at.timeIntervalSince1970.bitPattern))"
+                if let prev=active,!prev.state.ended {prev.finish(.done,at:at)}
+                let turn=Turn(key,at,start:at)
+                rows[key]=turn;active=turn;requestStart=at
+            } else if role=="toolResult" {
+                requestStart=at
+            } else if role=="assistant",let turn=active {
+                let span=requestStart.map{at.timeIntervalSince($0)}
+                let sample=LocalUsageIndex.line(row,provider:.openclaw)
+                turn.add(sample,duration:span)
+                if let ctx=TurnContext.resolve(row,extra:msg,used:sample?.total,model:sample?.model) {turn.context=ctx}
+                requestStart=at
+                let blocks=msg["content"] as? [JSON] ?? []
+                let hasTool=blocks.contains{($0["type"] as? String)=="toolCall"}
+                let stop=(msg["stopReason"] ?? msg["stop_reason"] ?? row["stopReason"]) as? String
+                if stop=="error" || stop=="failed" {turn.finish(.failed,at:at)}
+                else if stop=="cancelled" || stop=="aborted" {turn.finish(.cancelled,at:at)}
+                else if !hasTool && (stop=="stop" || stop=="end_turn" || msg["usage"] != nil) {turn.finish(.done,at:at)}
+            }
+        }
+        return Array(rows.values)
+    }
+
+    private static func cursor(_ bytes:Data,prefix:String,now:Date)->[Turn] {
+        var rows=[String:Turn](),active:Turn?,requestStart:Date?
+        for line in bytes.split(separator:10) {
+            guard let row=dict(Data(line)),let at=date(row["timestamp"] ?? row["createdAt"],now:now) else {continue}
+            let msg=row["message"] as? JSON
+            let role=(msg?["role"] ?? row["role"]) as? String
+            if role=="user" {
+                let key="cursor#\(prefix)#\(identifier(row["id"] ?? row["turnId"]) ?? String(at.timeIntervalSince1970.bitPattern))"
+                if let prev=active,!prev.state.ended {prev.finish(.done,at:at)}
+                let turn=Turn(key,at,start:at)
+                rows[key]=turn;active=turn;requestStart=at
+            } else if role=="tool" || role=="toolResult" {
+                requestStart=at
+            } else if role=="assistant" || row["usage"] != nil || row["tokenUsage"] != nil {
+                let turn=active ?? Turn("cursor#\(prefix)#\(String(at.timeIntervalSince1970.bitPattern))",at,start:requestStart ?? at)
+                rows[turn.id]=turn;active=turn
+                let span=requestStart.map{at.timeIntervalSince($0)}
+                let sample=LocalUsageIndex.line(row,provider:.cursor)
+                turn.add(sample,duration:span)
+                if let ctx=TurnContext.resolve(row,extra:msg,used:sample?.total,model:sample?.model) {turn.context=ctx}
+                requestStart=at
+                let status=(row["status"] ?? msg?["stop_reason"]) as? String
+                if status=="error" || status=="failed" {turn.finish(.failed,at:at)}
+                else if status=="cancelled" || status=="aborted" {turn.finish(.cancelled,at:at)}
+                else if status=="completed" || status=="end_turn" || status=="stop" {turn.finish(.done,at:at)}
+            }
+        }
+        return Array(rows.values)
+    }
+
+    private static func copilot(_ bytes:Data,session:String,now:Date)->[Turn] {
+        var rows=[String:Turn](),active:Turn?,requestStart:Date?
+        for line in bytes.split(separator:10) {
+            guard let row=dict(Data(line)),let kind=row["type"] as? String,
+                  let at=date(row["timestamp"],now:now) else {continue}
+            if kind=="user.message" || kind=="turn.started" {
+                let key="copilot#\(session)#\(identifier(row["id"]) ?? String(at.timeIntervalSince1970.bitPattern))"
+                if let prev=active,!prev.state.ended {prev.finish(.done,at:at)}
+                let turn=Turn(key,at,start:at)
+                rows[key]=turn;active=turn;requestStart=at
+            } else if kind=="tool.result" {
+                requestStart=at
+            } else if kind=="session.shutdown" {
+                if let turn=active,!turn.state.ended {turn.finish(.done,at:at)}
+                active=nil
+            } else if kind=="session.usage_info" {
+                if let turn=active,let ctx=TurnContext.read(row["data"] as? JSON ?? row) {
+                    turn.context=ctx
+                    turn.at=max(turn.at,at)
+                }
+            } else {
+                let events=LocalUsageIndex.copilotLine(row,session:session).filter{!$0.id.hasPrefix("local:copilot-summary:")}
+                if !events.isEmpty {
+                    let turn=active ?? Turn("copilot#\(session)#\(String(at.timeIntervalSince1970.bitPattern))",at,start:requestStart ?? at)
+                    rows[turn.id]=turn;active=turn
+                    let span=requestStart.map{at.timeIntervalSince($0)}
+                    for e in events {turn.add(e,duration:span)}
+                    if let last=events.last,let ctx=TurnContext.resolve(row,extra:row["data"] as? JSON,used:last.total,model:last.model) {
+                        turn.context=ctx
+                    }
+                    requestStart=at
+                    if kind=="assistant.message" || kind=="turn.completed" {turn.finish(.done,at:at)}
+                }
             }
         }
         return Array(rows.values)

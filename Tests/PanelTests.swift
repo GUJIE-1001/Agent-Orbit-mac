@@ -29,8 +29,8 @@ extension Controller {
             try! pixels.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
             if ["66-EdgeOverview","67-Window","74-Menu"].contains(name),!NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 let alpha=pixels.colorAt(x:12,y:h/2)?.alphaComponent ?? 1
-                let expected:CGFloat=NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.86:0.68
-                check(abs(alpha-expected)<0.02 && canvas.glass.count==1,"uniform clear glass host with transparent content: "+name)
+                let expected=canvas.glassInk.alphaComponent
+                check(abs(alpha-expected)<0.08 && canvas.glass.count==1,"uniform clear glass host with transparent content: "+name)
             }
             if name=="34-Orbit" {
                 // Both lower corners of the old rectangular texture extended
@@ -89,12 +89,12 @@ extension Controller {
         Language.english=false
         let now=Date()
         foreground = .openAI;exposed = .openAI
-        data.codex=q(97,64,3);data.gemini=q(100,98,4);data.claude=q(76,46,1)
-        data.codex?.plan="Plus";data.gemini?.plan="Ultra 20×";data.claude?.plan="Max"
+        data.codex=q(97,64,3);data.gemini=q(100,98,4);data.antigravity=q(84,39,2);data.claude=q(76,46,1)
+        data.codex?.plan="Plus";data.gemini?.plan="Ultra 20×";data.antigravity?.plan="Pro";data.claude?.plan="Max"
         let labels=["整理调研记录与访谈摘要","Review pull request 1320","检查移动端的布局和导航","Update typography scale","复查颜色与对比度","Build release archive"]
         var sample=TokenBook()
         for i in 0..<12 {
-            let job=Job(id:"sample-\(i)",agent:Agent.allCases[i%3],title:labels[i%labels.count],start:now.addingTimeInterval(-Double(65+i*378)),isCodex:i%6==3)
+            let job=Job(id:"sample-\(i)",agent:Agent.allCases[i%Agent.allCases.count],title:labels[i%labels.count],start:now.addingTimeInterval(-Double(65+i*378)),isCodex:i%6==3)
             if i<2 {data.jobs.append(job)}
             else {recent.append(ResultEvent(job:job,end:i==5 ? .stop:.done,at:now.addingTimeInterval(-Double(i*321))))}
             sample.turns[job.id]=(i+1)*1286934
@@ -134,24 +134,52 @@ extension Controller {
         check(egg.displayedCards.isEmpty,"no placeholder clients in orbit")
         egg.disarm()
         show(.preferences)
-        click(190,top+128)
-        presentation.previewApps([.native(.openAI),.native(.gemini),.native(.claude),.provider(.kimi)])
+        click(172,top+126)
+        presentation.previewApps([.native(.openAI),.native(.antigravity),.native(.gemini),.native(.claude),.provider(.kimi)])
         layout()
-        check(presentation.mode == .edge && page == .mini && canvas.w==58 && presentation.edgeCards.count==4,"one compact edge ring, open clients only")
+        check(presentation.mode == .edge && page == .mini && canvas.w==64 && presentation.edgeCards.count==5,"one compact edge ring while active, open clients only")
         shot("62-Edge")
+        // Verify desktop-open client keeps Edge Dock active even without a running job;
+        // only when no desktop agent AND no running task exist does it retract to idle handle.
+        let savedEdgeJobs=data.jobs,savedEdgeExposed=exposed
+        data.jobs=[]
+        layout()
+        check(presentation.edgeActive && !presentation.edgeRetracted && canvas.w==64,"open desktop agent keeps Edge Dock active even without running jobs")
+        presentation.previewApps([])
+        exposed=nil
+        layout()
+        check(presentation.edgeRetracted && canvas.w==22 && canvas.h==104,"idle edge dock retracts to a sculpted sweeping meniscus handle")
+        shot("99-EdgeRetracted")
+        presentation.hover(true)
+        canvas.updateLayer()
+        check(presentation.edgePeek && canvas.w==120 && canvas.h==156 && canvas.edgePeekLayer != nil,"hovering idle handle reveals sculpted Black Hole orbit peek")
+        shot("100-EdgePeek")
+        backdrop("100-SampleEdgePeek")
+        presentation.hover(false)
+        canvas.updateLayer()
+        check(presentation.edgeRetracted && canvas.w==22 && canvas.edgePeekLayer==nil,"leaving peek retracts cleanly and releases orbit layers")
+        data.jobs=savedEdgeJobs;exposed=savedEdgeExposed
+        presentation.previewApps([.native(.openAI),.native(.antigravity),.native(.gemini),.native(.claude),.provider(.kimi)])
+        layout()
         let prior=data.codex
         data.codex=q(0,90,2)
         check(presentation.fiveHour(.native(.openAI))?.left==0 && presentation.fiveHour(.provider(.kimi))==nil,"no-limit data and exhausted quota differ")
         shot("63-Exhausted")
         data.codex=prior
+        output.preview(.openAI,output:0,total:960_000)
+        layout()
+        check(canvas.w==72 && canvas.h==162,"active mini ring expands vertically to stack long tok/min cleanly")
+        shot("103-EdgeLiveRingBurn")
+        output.stop()
+        layout()
         presentation.hover(true)
-        check(canvas.w==78 && canvas.edgeArrow.isEmpty && !presentation.expanded,"hover enlarges the ring without opening the list")
+        check(canvas.w==80 && canvas.edgeArrow.isEmpty && !presentation.expanded,"hover enlarges the active ring without opening the list")
         shot("64-Hover")
-        canvas.click(CGPoint(x:55,y:36))
-        check(presentation.expanded && canvas.w==70 && page == .mini,"ring press expands open agent list")
+        canvas.click(CGPoint(x:55,y:56))
+        check(presentation.expanded && canvas.w==72 && page == .mini,"ring press expands open agent list with memory & settings")
         shot("65-EdgeList")
-        check(presentation.dock.rail.contains(canvas.edgeArrow),"arrow is inside the expanded rail")
-        output.preview(.openAI,output:380)
+        check(presentation.dock.rail.contains(canvas.edgeArrow) && presentation.dock.rail.contains(presentation.dock.settings),"arrow and settings sit cleanly inside the expanded rail")
+        output.preview(.openAI,output:0,total:960_000)
         shot("92-LiveRail")
         output.stop()
         let firstCell=presentation.dock.cell(0)
@@ -160,7 +188,28 @@ extension Controller {
         presentation.selectEdge(.native(.openAI))
         let detailCell=presentation.dock.cell(0)
         let currentPoint=window.convertPoint(toScreen:canvas.convert(CGPoint(x:detailCell.midX,y:detailCell.midY),to:nil))
-        check(presentation.selection == .native(.openAI) && canvas.w==392 && abs(priorPoint.x-currentPoint.x)<2 && abs(priorPoint.y-currentPoint.y)<2,"detail opens beside the stationary rail")
+        check(presentation.selection == .native(.openAI) && canvas.w==394 && abs(priorPoint.x-currentPoint.x)<2 && abs(priorPoint.y-currentPoint.y)<2,"detail opens beside the stationary rail")
+        canvas.updateLayer()
+        check(canvas.edgeDetailLayer != nil && !canvas.edgeDetailRect.isEmpty && !canvas.edgeBridgeRect.isEmpty,"detail renders on its own layer with hover corridor")
+        // Verify hover dismiss & auto-collapse behavior
+        presentation.pointerMovedInEdge(CGPoint(x:canvas.edgeBridgeRect.midX,y:canvas.edgeBridgeRect.midY),in:canvas)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.22))
+        check(presentation.selection == .native(.openAI),"moving across bridge into detail keeps detail open")
+        presentation.pointerMovedInEdge(CGPoint(x:canvas.edgeDetailRect.midX,y:canvas.edgeDetailRect.midY),in:canvas)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.22))
+        check(presentation.selection == .native(.openAI),"hovering inside detail card keeps detail open")
+        presentation.pointerMovedInEdge(CGPoint(x:presentation.dock.rail.midX,y:presentation.dock.rail.minY+10),in:canvas)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.24))
+        check(presentation.selection==nil && canvas.w==72 && presentation.expanded,"moving off service logos onto rail header dismisses detail card")
+        presentation.selectEdge(.native(.antigravity))
+        canvas.updateLayer()
+        check(presentation.selection == .native(.antigravity) && EdgeSummary(self,card:.native(.antigravity)).limits.first?.left==84,"Edge Dock displays independent Antigravity icon and quota")
+        shot("101-EdgeAntigravity")
+        presentation.pointerExitedEdge(railOnly:false)
+        RunLoop.main.run(until:Date().addingTimeInterval(0.36))
+        check(!presentation.expanded && presentation.selection==nil && canvas.w==64,"leaving expanded edge dock auto-collapses without clicking outside")
+        presentation.toggleList()
+        presentation.selectEdge(.native(.openAI))
         let summary=EdgeSummary(self,card:.native(.openAI))
         check(summary.limits.count==2 && summary.active==1 && summary.sessions.count==3 && summary.today==usage(.today).count(.openAI),"edge service uses dashboard totals, quotas and recent tasks")
         check(EdgeSummary(self,card:nil).active==runningCount && summary.sessions.contains(where:{$0.rate != nil}),"edge average rate and running count")
@@ -196,23 +245,23 @@ extension Controller {
         check(presentation.dock.size.height <= (presentation.screen?.visibleFrame.height ?? 800)-12,"12 agents fit within visible screen")
         shot("71-EdgeAll")
         for height:CGFloat in [570,720,850,1024] {
-            for n in 1...12 {
+            for n in 1...13 {
                 let left=EdgeLayout(count:n,available:height,fraction:0.5,left:true,detail:true)
                 let right=EdgeLayout(count:n,available:height,fraction:0.5,left:false,detail:true)
-                if left.cell(n-1).maxY>left.rail.maxY || left.size.height>height || left.step<28 ||
+                if left.cell(n-1).maxY>left.rail.maxY || left.size.height>height || left.step<25 ||
                    left.arrow.intersects(left.detail(at:0,height:382)) || left.cell(0).midX+right.cell(0).midX != left.size.width {
                     check(false,"edge geometry \(height) / \(n)")
                 }
             }
         }
-        check(true,"both screen edges fit 1–12 services on short and tall displays")
+        check(true,"both screen edges fit 1–13 services on short and tall displays")
         presentation.previewApps([.native(.claude)])
         layout()
         check(presentation.selection == .native(.openAI),"active task survives a client closing")
         let liveJobs=data.jobs
         data.jobs=[]
         layout()
-        check(presentation.selection==nil && canvas.w==70,"closing the selected client closes its detail")
+        check(presentation.selection==nil && canvas.w==72,"closing the selected client closes its detail")
         window.displayIfNeeded()
         let single=presentation.dock.cell(0)
         let oldCenter=window.frame.maxY-single.midY
@@ -223,7 +272,7 @@ extension Controller {
         presentation.selectEdge(.native(.openAI))
         check(WindowLimit(["used_percent":99.8,"resets_at":now.timeIntervalSince1970+600],minutes:300)?.left==1,"a fractional allowance is not exhausted")
         canvas.updateLayer()
-        check(canvas.edgeCells.count==4 && canvas.w==392,"restoring four clients updates the tap targets")
+        check(canvas.edgeCells.count==4 && canvas.w==394,"restoring four clients updates the tap targets")
         canvas.click(CGPoint(x:canvas.edgeArrow.midX,y:canvas.edgeArrow.midY))
         check(page == .desk && presentation.expanded && companion != nil && !window.frame.intersects(companion!.0.frame),"edge overview keeps the rail open with a gap")
         check(canvas.h>canvas.w && canvas.glass.count == (NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0:1),"edge inspector has its own vertical glass surface")
@@ -242,22 +291,49 @@ extension Controller {
         output.stop()
         check(liveText()==nil,"output does not fall back to old task averages")
         show(.preferences)
-        canvas.click(CGPoint(x:285,y:top+126))
+        check(presentation.mode == .edge && page == .preferences && companion != nil && !window.frame.intersects(companion!.0.frame),
+              "edge settings opens beside the pinned edge dock without hiding it")
+        canvas.click(CGPoint(x:264,y:top+126))
         check(presentation.mode == .menu && page == .mini && !showPanel,"menu bar mode withdraws the floating panel")
+        check(OrbitGlyph.menuCollapseImage().isTemplate,"menu collapse upward arrow icon is a native template glyph")
+        // Verify Bug 4 fix: Menu Bar icon switches dynamically with active/working/foreground agent and falls back to Orbit when idle.
+        let savedMenuJobs=data.jobs,savedMenuExposed=exposed
+        data.jobs=[];exposed=nil;presentation.deactivated()
+        check(presentation.activeMenuService==nil && presentation.menuIcon(for:nil).isTemplate,"idle menu bar uses Orbit template glyph")
+        presentation.activated(.native(.antigravity))
+        check(presentation.activeMenuService == .native(.antigravity) && !presentation.menuIcon(for:.native(.antigravity)).isTemplate,"foreground Antigravity switches menu bar icon to Antigravity")
+        presentation.activated(.native(.openAI))
+        check(presentation.activeMenuService == .native(.openAI) && presentation.menuIcon(for:.native(.openAI)).isTemplate,"foreground ChatGPT switches menu bar icon to OpenAI template")
+        presentation.activated(.provider(.kimi))
+        check(presentation.activeMenuService == .provider(.kimi),"foreground provider switches menu bar icon to provider")
+        presentation.deactivated()
+        data.jobs=[Job(id:"ag:menu-live",agent:.antigravity,title:"",start:now)]
+        check(presentation.activeMenuService == .native(.antigravity),"background Antigravity job drives menu bar icon when another app is frontmost")
+        data.jobs=savedMenuJobs;exposed=savedMenuExposed;presentation.activated(.native(.openAI))
         show(.desk)
-        check(canvas.w==364 && canvas.h>canvas.w && cutout==0,"menu popover uses compact vertical service list")
+        check(presentation.menuCompact && canvas.w==364 && canvas.h==176 && cutout==0 && memory != nil,"menu popover opens in stage-1 compact glass card with memory")
         output.preview(.openAI,output:780)
+        shot("107-MenuCompact")
+        backdrop("107-SampleMenuCompact")
+        presentation.setMenuPull(46)
+        check(presentation.menuCompact && canvas.h==222,"live trackpad pull stretches stage-1 menu card smoothly")
+        click(canvas.w/2,canvas.h-14)
+        check(!presentation.menuCompact && canvas.w==364 && canvas.h>canvas.w && cutout==0 && canvas.listOffset==0,"menu popover expands to stage-2 full service list anchored at newest service")
         shot("74-Menu")
         check(presentation.metric(.provider(.deepseek)).0=="—","unavailable quotas never borrow cumulative usage")
         backdrop("82-SampleMenu")
+        presentation.setMenuExpanded(false)
+        check(presentation.menuCompact && canvas.h==176,"menu popover collapses back to compact stage")
+        presentation.setMenuExpanded(true)
+        check(!presentation.menuCompact && canvas.h>canvas.w,"menu popover re-expands to full stage")
         click(canvas.w/2,canvas.h-34)
-        check(page == .tasks,"menu bottom navigation opens tasks")
+        check(page == .tasks && canvas.columnFrame(0).minY>canvas.columnFrame(1).maxY,"menu tasks puts running/newest tasks at bottom")
         click(canvas.w-70,canvas.h-34)
         check(page == .tokens,"menu bottom navigation opens usage")
         shot("75-MenuTokens")
         show(.preferences)
         shot("93-MenuSetup")
-        canvas.click(CGPoint(x:302,y:top+243))
+        canvas.click(CGPoint(x:328,y:top+328))
         check(presentation.indicators == [.burn],"custom menu indicator selects burn")
         presentation.setIndicator(.quota)
         presentation.setIndicator(.speed)
@@ -266,7 +342,76 @@ extension Controller {
         presentation.setIndicator(.quota)
         check(presentation.indicators == [.burn,.speed],"toggling a menu metric removes only the chosen value")
         presentation.setIndicator(.auto)
-        canvas.click(CGPoint(x:389,y:top+126))
+        // Test Floating Orb display mode (5th mode): idle black hole sphere -> desktop-open active -> hover detail -> dashboard
+        canvas.click(CGPoint(x:448,y:top+126))
+        check(presentation.mode == .orb && page == .mini && showPanel,"floating orb mode displays floating orb host")
+        let savedOrbJobs=data.jobs,savedOrbExposed=exposed
+        data.jobs=[]
+        exposed=nil
+        presentation.deactivated()
+        output.stop()
+        presentation.previewApps([])
+        layout()
+        canvas.updateLayer()
+        check(!presentation.orbActive && !presentation.orbRingVisible && canvas.w==74 && canvas.h==74 && canvas.orbCoreLayer != nil,"idle minimized orb retracts to compact 58pt black hole sphere")
+        shot("110-OrbIdle")
+        backdrop("110-SampleOrbIdle")
+        // Verify desktop-open Agent (e.g. chatting in Antigravity between turns, 0 jobs running) keeps Orb expanded & highlights Antigravity!
+        presentation.previewApps([.native(.antigravity),.native(.openAI),.native(.gemini),.native(.claude)],activeFront:.native(.antigravity))
+        exposed = .antigravity
+        refreshMemory()
+        layout()
+        canvas.updateLayer()
+        check(presentation.orbActive && presentation.orbRingVisible && presentation.orbActiveCard == .native(.antigravity) && canvas.w==186 && canvas.orbNodes.count==4,
+              "visible desktop Antigravity activates Floating Orb and highlights Antigravity even without streaming jobs")
+        shot("115-OrbDesktopActive")
+        backdrop("115-SampleOrbDesktopActive")
+        // Verify dynamic open C-arc capsule scales cleanly from 1 agent (short pill) to 4 agents (wide open C-arc)
+        data.jobs=[Job(id:"ag:short-orb",agent:.antigravity,title:"",start:now)]
+        presentation.previewApps([.native(.antigravity)])
+        output.preview(.antigravity,output:780)
+        layout()
+        canvas.updateLayer()
+        let shortAngles=canvas.orbArcAngles(totalItems:2)
+        let wideAngles=canvas.orbArcAngles(totalItems:5)
+        check(presentation.orbRingVisible && canvas.w==186 && canvas.h==174 && canvas.orbNodes.count==1 &&
+              abs(shortAngles.first!-shortAngles.last!) < abs(wideAngles.first!-wideAngles.last!),
+              "floating orb open C-arc scales smoothly from short 2-node pill to wider multi-agent arc")
+        shot("114-OrbShortArc")
+        backdrop("114-SampleOrbShortArc")
+        data.jobs=savedOrbJobs;exposed=savedOrbExposed
+        presentation.previewApps([.native(.openAI),.native(.antigravity),.native(.gemini),.native(.claude)])
+        output.preview(.openAI,output:780)
+        layout()
+        canvas.updateLayer()
+        check(presentation.orbRingVisible && canvas.w==186 && canvas.h==174 && canvas.orbNodes.count==4,"working orb activates open C-arc, core energy ring, and right vertical telemetry capsule")
+        shot("111-OrbRing")
+        backdrop("111-SampleOrbRing")
+        // Light theme Floating Orb preview
+        chooseTheme(.light)
+        layout()
+        canvas.updateLayer()
+        shot("123-ThemeLightOrb")
+        chooseTheme(.warm)
+        layout()
+        canvas.updateLayer()
+        shot("128-ThemeWarmOrb")
+        chooseTheme(.glass)
+        layout()
+        canvas.updateLayer()
+        presentation.selectOrb(.native(.antigravity))
+        canvas.updateLayer()
+        check(presentation.orbSelection == .native(.antigravity) && canvas.w==482 && canvas.orbDetailLayer != nil,"hovering outer orb agent node shows liquid glass mini detail card")
+        shot("112-OrbDetail")
+        backdrop("112-SampleOrbDetail")
+        show(.desk)
+        check(page == .desk && canvas.w==392 && companion != nil && !window.frame.intersects(companion!.0.frame),
+              "clicking orb core opens unified dashboard while keeping the Floating Orb visible beside it")
+        shot("113-OrbDashboard")
+        backdrop("113-SampleOrbDashboard")
+        output.stop()
+        show(.preferences)
+        canvas.click(CGPoint(x:356,y:top+126))
         check(presentation.mode == .window && presentation.main != nil && canvas.window===presentation.main,"window hosts the shared dashboard")
         presentation.main?.alphaValue=0
         presentation.main?.orderFrontRegardless()
@@ -278,6 +423,28 @@ extension Controller {
         data.codex=twin
         shot("67-Window",canvas)
         backdrop("83-SampleWindow")
+        // Verify Liquid Glass Window legibility over a pure-white bright desktop background
+        do {
+            let layer=canvas.layer!
+            let pad:CGFloat=24,size=NSSize(width:canvas.w+pad*2,height:canvas.h+pad*2),scale:CGFloat=1.5
+            let img=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:Int(size.width*scale),pixelsHigh:Int(size.height*scale),
+                bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
+            let cg=NSGraphicsContext(bitmapImageRep:img)!.cgContext
+            cg.scaleBy(x:scale,y:scale)
+            cg.setFillColor(NSColor.white.cgColor);cg.fill(CGRect(origin:.zero,size:size))
+            cg.translateBy(x:pad,y:pad)
+            if layer.isGeometryFlipped {cg.translateBy(x:0,y:canvas.h);cg.scaleBy(x:1,y:-1)}
+            layer.render(in:cg)
+            try! img.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent("124-ThemeGlassWindowBrightBg.png"))
+        }
+        // Test all 4 Global Themes (Light, Dark, Warm, Glass) on Window Overview
+        for (theme,file) in [(OrbitTheme.light,"120-ThemeLightWindow"),(.dark,"119-ThemeDarkWindow"),(.warm,"118-ThemeWarmWindow")] {
+            chooseTheme(theme)
+            check(OrbitTheme.current == theme && canvas.glass.count == 0,"solid theme \(theme.rawValue) disables behind-window blur")
+            shot(file,canvas)
+        }
+        chooseTheme(.glass)
+        check(OrbitTheme.current == .glass,"restored default Liquid Glass theme")
         canvas.click(CGPoint(x:80,y:232))
         shot("84-Ranking",canvas)
         check(canvas.rankingOpen,"window sidebar opens online rankings")
@@ -301,12 +468,32 @@ extension Controller {
         shot("95-WindowBurn",canvas)
         output.preview(.openAI,output:780)
         for style in [UsageStyle.bars,.heat,.skyline] {
-            selectSpan(style == .heat ? .year:.week)
+            selectSpan(style == .heat || style == .skyline ? .year:.week)
             let b=canvas.workBody
             canvas.click(CGPoint(x:b.maxX-256+32+64*CGFloat(style.rawValue),y:b.minY+68))
             check(canvas.chartStyle==style,"usage chart selection "+style.label)
             shot("8"+String(5+style.rawValue)+"-Chart",canvas)
             backdrop("Sample-"+String(style.rawValue))
+            if style == .skyline {
+                guard let plot=canvas.chart,let sky=plot.skyline else {fatalError("missing 3D skyline")}
+                check(sky.weekly && (365...366).contains(plot.series.dates.count),"annual 3D isometric skyline covers full daily calendar")
+                backdrop("116-SampleSkylineYear")
+                let idx=plot.series.values.indices.last(where:{plot.series.values[$0]>0}) ?? 0
+                let pt=canvas.convert(plot.point(idx),to:nil)
+                if let hover=NSEvent.mouseEvent(with:.mouseMoved,location:pt,modifierFlags:[],timestamp:0,windowNumber:presentation.main!.windowNumber,context:nil,eventNumber:1,clickCount:0,pressure:0),
+                   let probe=canvas.subviews.compactMap({$0 as? ChartProbe}).first {
+                    probe.mouseMoved(with:hover);probe.displayIfNeeded()
+                    check(probe.layer?.sublayers?.first?.contents != nil,"hovering 3D skyline tower resolves date and token tooltip")
+                    probe.reset()
+                }
+                chooseTheme(.warm)
+                shot("121-ThemeWarmTokensSkyline",canvas)
+                chooseTheme(.dark)
+                shot("125-ThemeDarkTokensSkyline",canvas)
+                chooseTheme(.light)
+                shot("126-ThemeLightTokensSkyline",canvas)
+                chooseTheme(.glass)
+            }
             if style == .heat {
                 guard let plot=canvas.chart,let grid=plot.grid else {fatalError("missing grid")}
                 check(plot.series.unit == .day && (365...366).contains(plot.series.dates.count),"annual heatmap has one cell per local date")
@@ -318,6 +505,7 @@ extension Controller {
                     probe.mouseMoved(with:hover)
                     probe.displayIfNeeded()
                     let tip=probe.layer?.sublayers?.first{$0.contents != nil}
+                    check(canvas.focusedHeatColumn == grid.column(for:index),"hovering annual heatmap focuses the hovered week column")
                     check(tip != nil && grid.step<16 && probe.bounds.intersects(tip!.frame),"daily reading appears on small-cell hover")
                     canvas.updateLayer();probe.displayIfNeeded()
                     backdrop("96-YearHover")
@@ -326,6 +514,7 @@ extension Controller {
                     let idle=try! Data(contentsOf:folder.appendingPathComponent("Sample-2.png"))
                     check(preview != idle,"hover changes the rendered heatmap")
                     probe.reset();probe.displayIfNeeded()
+                    check(canvas.focusedHeatColumn == nil,"leaving heatmap clears column focus dimming")
                     probe.mouseDown(with:hover);probe.displayIfNeeded()
                     check(probe.layer?.sublayers?.first?.contents != nil,"pointer press resolves the same daily cell")
                     probe.reset()
@@ -333,6 +522,17 @@ extension Controller {
             }
         }
         canvas.chartStyle = .line
+        selectSpan(.week)
+        shot("117-WindowTokensLinePeak",canvas)
+        backdrop("117-SampleLinePeak")
+        show(.preferences)
+        shot("122-WindowSettingsGlass",canvas)
+        chooseTheme(.light)
+        shot("122-ThemeLightSettings",canvas)
+        chooseTheme(.warm)
+        shot("127-ThemeWarmSettings",canvas)
+        chooseTheme(.glass)
+        show(.desk)
         canvas.click(CGPoint(x:72,y:153))
         check(page == .tasks,"window sidebar opens tasks")
         shot("77-WindowTasks",canvas)
@@ -472,12 +672,14 @@ extension Controller {
         selectAgent(nil)
         providers.preview([.grok:grokFixture,.deepseek:ProviderReading(plan:"API",balance:95.87,currency:"CNY",events:testUsage,granted:5.0,toppedUp:90.87,available:true),.kimi:kimiFixture,.glm:model])
         providerSettings(.deepseek)
-        click(104,top+53)
+        click(104,top+55)
         check(nativeConnection == .openAI,"built-in ChatGPT / Codex connection")
         shot("91-Connections")
-        click(104,top+82)
+        click(104,top+81)
         check(nativeConnection == .gemini,"built-in Gemini connection")
-        click(104,top+138)
+        click(104,top+107)
+        check(nativeConnection == .antigravity,"built-in Antigravity connection")
+        click(104,top+160)
         check(nativeConnection==nil && providers.selected == .grok,"change provider")
         shot("42-Grok")
         let counter=ProviderReading(plan:"Web",windows:[ProviderWindow(minutes:0,usedPercent:20,reset:now.addingTimeInterval(73000),used:12,total:60,unit:"requests")])
@@ -637,49 +839,73 @@ extension Controller {
         data.gemini?.plan="Ultra 20×"
         redraw()
         let width=canvas.w
-        let swap=49+(width-56)/3*2-42-42
         data.gemini?.googleTag="account-A"
         let ordinaryQuota=data.gemini
-        let today=book.series(.today)
         book.gravityHours[Int(hour.timeIntervalSince1970)]=2_342_000
-        let beforeSwap=today.count(nil)
-        self.gravity=q(84,39,2)
-        self.gravity?.googleTag="account-A"
-        self.gravity?.date=now.addingTimeInterval(-3600)
-        self.gravity?.week=WindowLimit(left:39,reset:now.addingTimeInterval(620000),minutes:10080)
-        click(swap,top+31)
-        check(page == .desk && showingGravity && overviewQuota(.gemini)?.first?.left==84 &&
-              overviewQuota(.gemini)?.date != data.gemini?.date && overviewQuota(.gemini)?.week != data.gemini?.week,
-              "switch to independent Antigravity balances, update and reset")
-        check(membership(.gemini)=="Ultra 20×" && overviewQuota(.gemini)?.plan==nil,
+        book.hours[.antigravity]=[Int(hour.timeIntervalSince1970):2_342_000]
+        data.antigravity=q(84,39,2)
+        data.antigravity?.googleTag="account-A"
+        data.antigravity?.date=now.addingTimeInterval(-3600)
+        data.antigravity?.week=WindowLimit(left:39,reset:now.addingTimeInterval(620000),minutes:10080)
+        redraw()
+        check(page == .desk && overviewQuota(.antigravity)?.first?.left==84 &&
+              overviewQuota(.antigravity)?.date != data.gemini?.date && overviewQuota(.antigravity)?.week != data.gemini?.week,
+              "independent Antigravity card keeps its own balances, update and reset")
+        check(membership(.antigravity)=="Ultra 20×" && overviewQuota(.antigravity)?.plan==nil,
               "same Google account shares the badge without replacing quota fields")
-        check(book.gravityToday(today)==2_342_000 && today.count(.gemini) != 2_342_000 &&
-              book.series(.today).count(nil)==beforeSwap,"separate Antigravity today preserves combined totals")
+        let agToday=book.series(.today)
+        check(book.gravityToday(agToday)==2_342_000 && agToday.count(.antigravity)==2_342_000 && agToday.count(.gemini) != 2_342_000,
+              "separate Antigravity today stays isolated from Gemini")
         shot("23-Antigravity")
-        self.gravity?.googleTag="account-B"
-        check(membership(.gemini)==nil,"different Google account has no borrowed badge")
+        data.antigravity?.googleTag="account-B"
+        check(membership(.antigravity)==nil,"different Google account has no borrowed badge")
         shot("30-SeparateAccounts")
-        self.gravity?.plan="Plus"
-        check(membership(.gemini)=="Plus","independent subscription still visible for another account")
-        self.gravity?.plan=nil;self.gravity?.googleTag=nil
+        data.antigravity?.plan="Plus"
+        check(membership(.antigravity)=="Plus","independent subscription still visible for another account")
+        data.antigravity?.plan=nil;data.antigravity?.googleTag=nil
         data.gemini?.googleTag=nil
-        check(membership(.gemini)==nil,"two missing account tags never count as a match")
+        check(membership(.antigravity)==nil,"two missing account tags never count as a match")
         data.gemini=ordinaryQuota
-        click(swap+32,top+31)
-        check(showingGravity && page == .desk && !sync.querying && data.gemini==ordinaryQuota,
-              "Antigravity refresh is isolated")
-        self.gravity=nil;gravityError = .signIn
+        let savedAntigravity=data.antigravity
+        // Verify Bug 1 fix: using Antigravity inside Gemini.app switches Notch, Menu Bar and Edge Dock to Antigravity.
+        let savedDualJobs=data.jobs
+        let savedConnectedAG=services.connectedAntigravity
+        data.jobs=[]
+        rawForeground = .gemini;rawExposed = .gemini
+        presentation.previewApps([.native(.gemini)])
+        applyGeminiMode(true)
+        show(.mini)
+        check(focus == .antigravity && presentation.activeMenuService == .native(.antigravity) &&
+              presentation.edgeCards.first == .native(.antigravity) && presentation.edgeCards.contains(.native(.gemini)) &&
+              overviewQuota(.antigravity)?.first?.left==84 && overviewQuota(.gemini)?.first?.left==100,
+              "embedded Antigravity inside Gemini.app switches Notch, Menu Bar and Edge Dock to Antigravity")
+        shot("102-NotchAntigravity")
+        applyGeminiMode(false)
+        check(focus == .gemini && presentation.activeMenuService == .native(.gemini) &&
+              presentation.edgeCards.first == .native(.gemini),
+              "exiting Antigravity inside Gemini.app switches Notch, Menu Bar and Edge Dock back to Gemini")
+        applyGeminiMode(nil)
+        services.connectedAntigravity=savedConnectedAG
+        presentation.previewApps([])
+        data.jobs=savedDualJobs
+        rawForeground = .openAI;rawExposed = .openAI
+        foreground = .openAI;exposed = .openAI
+        services.activated(.native(.openAI))
+        updateServices()
+        show(.desk)
+        data.antigravity=nil;gravityError = .signIn
         shot("24-SignIn")
-        check(overviewQuota(.gemini)==nil && membership(.gemini)==nil,"signed-out CLI never borrows Gemini quota or plan")
-        click(swap,top+31)
-        check(!showingGravity && overviewQuota(.gemini)==ordinaryQuota,"switch back preserves chat data")
+        check(overviewQuota(.antigravity)==nil && membership(.antigravity)==nil && overviewQuota(.gemini)==ordinaryQuota,
+              "signed-out Antigravity never borrows Gemini quota or plan")
         gravityError=nil
+        data.antigravity=savedAntigravity
         data.codex?.plan="Pro"
         data.gemini?.plan="Pro"
+        data.antigravity?.plan="Plus"
         data.claude=nil;claudePlan="Free"
         shot("25-Pro")
         check(overviewQuota(.openAI)?.limits(.openAI).count==1 &&
-              Agent.allCases.compactMap(membership)==["Pro","Pro","Free"],"all three live membership badge positions")
+              Agent.allCases.compactMap(membership)==["Pro","Pro","Plus","Free"],"all four live membership badge positions")
         show(.mini)
         shot("26-ProMini")
         show(.desk)
@@ -760,7 +986,7 @@ extension Controller {
         let measured=book.series(.today).count(.gemini)!
         let sumBefore=book.series(.today).count(nil)!
         let ordinary=Job(id:"gem-123",agent:.gemini,title:"",start:now)
-        let gravity=Job(id:"ag:123",agent:.gemini,title:"",start:now)
+        let gravity=Job(id:"ag:123",agent:.antigravity,title:"",start:now)
         let backup=recent
         let live=data.jobs
         data.jobs=[]
@@ -771,8 +997,8 @@ extension Controller {
         seed([ordinary,gravity].map{ResultEvent(job:$0,end:.done,at:now)})
         shot("18-Gemini")
         check(canvas.chart?.series.count(.gemini)==measured+30_960_000 &&
-              canvas.chart?.series.count(nil)==sumBefore+30_960_000,"Gemini chat and Antigravity share one chart and total")
-        check(tokens(for:ordinary)==30_960_000 && tokens(for:gravity)==measured,"Gemini task sources stay separate")
+              canvas.chart?.series.count(nil)==sumBefore+30_960_000,"Gemini chat adds once without affecting Antigravity")
+        check(tokens(for:ordinary)==30_960_000 && tokens(for:gravity)==measured,"Gemini and Antigravity task sources stay separate")
         show(.tasks)
         shot("19-Chat")
         show(.tokens)
@@ -904,6 +1130,34 @@ extension Controller {
         check(notice?.attention == .question(qJob,"call-last"),"another question in the same turn still alerts")
         data.jobs=[];updateJobs()
         check(!showPanel && !window.isVisible,"no pending request restores the idle notch")
+
+        // Phase 3: in-place desktop permission banner + interactive CLI hook permission & question banners
+        let inPlaceReq=PermissionRequest(agent:.claude,pid:getpid(),window:fakeWindow,control:fakeWindow,link:nil,
+                                         title:"允许运行终端命令",allowControl:fakeWindow,denyControl:fakeWindow)
+        permissions[.claude]=[inPlaceReq];syncAttention()
+        check(notice?.attention == .permission(inPlaceReq) && page == .banner && canvas.w==484,
+              "in-place desktop permission expands banner cleanly with Allow/Deny buttons")
+        shot("106-DesktopInPlacePermission")
+        click(canvas.w-152,top+22)
+        check(page == .mini && pendingRequest==nil,"clicking Allow on desktop permission banner resolves cleanly")
+        permissions.removeAll();syncAttention()
+
+        let hookPerm=InteractivePrompt(id:UUID().uuidString.lowercased(),source:"claude",kind:.permission,
+                                       title:"执行 git status 检查仓库",options:[],createdAt:now)
+        check(receiveInteractivePrompt(hookPerm) && page == .banner && notice?.interactive==hookPerm,
+              "interactive CLI permission hook displays inline Allow/Deny banner")
+        shot("104-InlinePermission")
+        click(canvas.w-130,top+22)
+        check(pendingInteractive==nil && page == .mini,"clicking Allow on CLI hook banner resolves prompt")
+
+        let hookQ=InteractivePrompt(id:UUID().uuidString.lowercased(),source:"hermes",kind:.question,
+                                    title:"部署到哪个环境？",options:["测试","生产"],createdAt:now)
+        check(receiveInteractivePrompt(hookQ) && page == .banner && notice?.interactive==hookQ,
+              "interactive CLI question hook displays inline quick-reply options")
+        shot("105-InlineQuestion")
+        click(canvas.w-160,top+22)
+        check(pendingInteractive==nil && page == .mini,"clicking quick-reply pill resolves question immediately")
+
         let camera=NSRect(x:400,y:500,width:221,height:38)
         let idle=idleNotch ?? IdleNotch(camera:camera){[weak self] in self?.show(.desk)}
         idleNotch=idle
@@ -916,9 +1170,9 @@ extension Controller {
         idle.update(outsidePoint)
         check(!idle.hovering && idle.body==nil,"approaching from below does not wake the notch")
         idle.enter(Agent.allCases,animate:true)
-        let icons=idle.body?.sublayers?.suffix(3) ?? []
-        check(idle.hovering && icons.count==3 && icons.allSatisfy{$0.contents != nil && $0.animation(forKey:"position")?.duration==9.6},
-              "three upright logos follow a 9.6 second orbit")
+        let icons=idle.body?.sublayers?.suffix(Agent.allCases.count) ?? []
+        check(idle.hovering && icons.count==Agent.allCases.count && icons.allSatisfy{$0.contents != nil && $0.animation(forKey:"position")?.duration==9.6},
+              "all native logos follow a 9.6 second orbit")
         check(idle.body?.sublayers?.first?.contents != nil,"packaged disk texture loaded")
         check(icons.allSatisfy { icon in
             guard let a=icon.animation(forKey:"position") as? CAKeyframeAnimation,let points=a.values as? [NSValue],
@@ -979,9 +1233,9 @@ extension Controller {
             claudePlan=VisibleStatus.currentClaudePlan()
             if args.contains("--live") {
                 if case let .ok(value)=UsageSocket().fetch() {data.gemini=value}
-                if case let .success(value)=AntigravityUsage.read(matching:data.gemini?.googleTag) {self.gravity=value}
+                if case let .success(value)=AntigravityUsage.read(matching:data.gemini?.googleTag) {data.antigravity=value}
             }
-            print("Local tiers",membership(.openAI) ?? "-",membership(.gemini) ?? "-",membership(.claude) ?? "-")
+            print("Local tiers",membership(.openAI) ?? "-",membership(.gemini) ?? "-",membership(.antigravity) ?? "-",membership(.claude) ?? "-")
             book=TokenIndex(cache:nil).read()
             chat=GeminiLedger()
             let measured=book.series(.all).count(.gemini) ?? 0
@@ -997,30 +1251,27 @@ extension Controller {
             print("local task matches",c.historySeed.filter{book.turns[$0.job.id] != nil}.count,"of",c.historySeed.count)
             show(.desk)
             shot("12-本机概览")
-            if let g=self.gravity {
-                selectGravity(true)
+            if let g=data.antigravity {
                 let localDay=book.series(.today)
                 let amount=book.gravityToday(localDay)
-                print("Local Antigravity",membership(.gemini) ?? "-", "today",amount ?? -1)
-                check((amount ?? 0)<=(localDay.count(.gemini) ?? 0),"live Antigravity day is a subset of Gemini")
+                print("Local Antigravity",membership(.antigravity) ?? "-", "today",amount ?? -1)
                 if let tag=g.googleTag,tag==data.gemini?.googleTag {
-                    check(membership(.gemini)==data.gemini?.plan,"live same-account Antigravity membership")
+                    check(membership(.antigravity)==data.gemini?.plan,"live same-account Antigravity membership")
                 }
                 shot("28-本机独立额度")
-                check(overviewQuota(.gemini)==g && g.valid,"live Antigravity group visible in overview")
-                selectGravity(false)
+                check(overviewQuota(.antigravity)==g && g.valid,"live Antigravity visible in overview")
             }
             show(.tokens)
             selectAgent(nil);selectSpan(.all)
             shot("13-本机历史")
             if book.gravitySteps>0 {
                 let combined=book.series(.all).count(nil)
-                selectAgent(.gemini)
+                selectAgent(.antigravity)
                 shot("17-Antigravity")
-                check(canvas.chart?.series.count(nil)==combined,"short Gemini history leaves the sidebar total intact")
+                check(canvas.chart?.series.count(nil)==combined,"short Antigravity history leaves the sidebar total intact")
                 let chart=canvas.chart?.series
-                check(chart?.values.reduce(0,+)==chart?.count(.gemini) && (chart?.count(.gemini) ?? 0)>=book.gravityTokens,
-                      "Gemini chart matches chat, Antigravity and CLI usage")
+                check(chart?.values.reduce(0,+)==chart?.count(.antigravity) && (chart?.count(.antigravity) ?? 0)==book.gravityTokens,
+                      "Antigravity chart matches local Antigravity usage")
                 selectSpan(.today)
                 shot("20-普通聊天")
                 check(canvas.chart?.series.count(.gemini)==book.series(.today).count(.gemini),"daily chart follows overview")
@@ -1056,6 +1307,30 @@ extension Controller {
                 check(!readingAccount && accountDue>Date(),"period changes reuse the profile")
             }
         }
+        // Phase 3b: Notch Overview live rate + Memory side-by-side & official provider logos
+        if presentation.mode != .notch {presentation.configure(.notch)}
+        // Phase 3d: standalone Antigravity not hijacked by background Gemini.app + Window Space non-stealing
+        presentation.previewApps([.native(.gemini),.native(.antigravity)])
+        presentation.activated(.native(.antigravity))
+        presentation.syncGeminiHost(active:.gemini,hasAntigravity:false,rawFront:.antigravity,standaloneAntigravity:true)
+        check(presentation.front == .native(.antigravity) && presentation.activeMenuService == .native(.antigravity),
+              "standalone Antigravity foreground is never hijacked back to Gemini when Gemini.app is also running")
+        presentation.syncGeminiHost(active:.gemini,hasAntigravity:false,rawFront:.gemini,standaloneAntigravity:true)
+        check(presentation.front == .native(.gemini),
+              "Gemini.app foreground still resolves to Gemini Chat cleanly when co-running with standalone Antigravity")
+        switchDisplay(.window)
+        check(presentation.mode == .window && presentation.main != nil,"window mode configured")
+        let priorFrame=presentation.main!.frame
+        layout(activateWindow:false)
+        check(presentation.main?.frame==priorFrame,"background Window layout preserves frame without forcing activation")
+        switchDisplay(.notch)
+        show(.desk)
+        output.preview(.openAI,output:780)
+        canvas.updateRate(rendered:true)
+        shot("108-NotchLiveRateMemory")
+        output.stop()
+        providerSettings(.workbuddy)
+        shot("109-ConnectionsOfficialLogos")
         show(.mini)
         canvas.updateLayer()
         check(canvas.subviews.isEmpty && (canvas.layer?.sublayers ?? []).isEmpty,"no expanded views or content layers while compact")

@@ -31,6 +31,70 @@ struct ChatControls {
     }
 }
 
+// Distinguish Gemini desktop chat from embedded Antigravity (CodeMode) inside
+// com.google.GeminiMacOS using only window/toolbar/webview metadata, never chat text.
+enum GeminiMode {
+    private static let bundleStrings:(exit:Set<String>,toggle:Set<String>) = {
+        var exits:Set<String>=["exit antigravity","退出 antigravity","關閉 antigravity","关闭 antigravity",
+                               "antigravity を終了","antigravity 종료","quitter antigravity","salir de antigravity","antigravity beenden"]
+        var toggles:Set<String>=["toggle antigravity","开启/关闭 antigravity","切換 antigravity","切换 antigravity"]
+        if let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.gemini.bundle),
+           let bundle=Bundle(url:app) {
+            for lang in bundle.preferredLocalizations.prefix(3) {
+                if let url=bundle.url(forResource:"App",withExtension:"strings",subdirectory:nil,localization:lang),
+                   let dict=NSDictionary(contentsOf:url) as? [String:String] {
+                    if let v=dict["CODE_MODE_EXIT_BUTTON"]?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),!v.isEmpty {exits.insert(v)}
+                    if let v=dict["MENU_TOGGLE_ANTIGRAVITY"]?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),!v.isEmpty {toggles.insert(v)}
+                    if let v=dict["TOOLTIP_TOGGLE_ANTIGRAVITY"]?.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),!v.isEmpty {toggles.insert(v)}
+                }
+            }
+        }
+        return (exits,toggles)
+    }()
+    static func normalize(_ raw:String)->String {
+        raw.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+    }
+    static func isExitButton(_ raw:String)->Bool {
+        let v=normalize(raw)
+        guard !v.isEmpty,v.utf8.count<=96 else {return false}
+        if bundleStrings.exit.contains(v) {return true}
+        if v.contains("antigravity") && !bundleStrings.toggle.contains(v) {
+            for token in ["exit","退出","关闭","關閉","leave","close"] where v.contains(token) {return true}
+        }
+        return false
+    }
+    static func isToggleMenuItem(_ raw:String)->Bool {
+        let v=normalize(raw)
+        return !v.isEmpty && bundleStrings.toggle.contains(v)
+    }
+    static func isChatComposerButton(_ raw:String)->Bool {
+        let v=normalize(raw)
+        guard !v.isEmpty,v.utf8.count<=96 else {return false}
+        return ["send","send message","send prompt","发送","发送消息","发送提示",
+                "stop generating","stop response","停止生成","停止回答","停止回复"].contains(v)
+    }
+    static func isLocalWebView(_ url:URL?)->Bool {
+        guard let url,let scheme=url.scheme?.lowercased() else {return false}
+        if scheme.contains("jetski") || scheme.contains("antigravity") {return true}
+        guard ["http","https"].contains(scheme),let host=url.host?.lowercased() else {return false}
+        return host=="127.0.0.1" || host=="localhost" || host=="::1"
+    }
+    static func isAntigravityIdentifier(_ raw:String)->Bool {
+        let v=normalize(raw)
+        guard !v.isEmpty,!v.contains("switcher"),!v.contains("discovery") else {return false}
+        return v.contains("codemodeexit") || v.contains("codemodemain") || v.contains("codemodewebview")
+    }
+    static func isAntigravityWindowTitle(_ raw:String)->Bool {
+        let v=normalize(raw)
+        return v=="antigravity" || v.hasPrefix("antigravity ") || v.hasPrefix("antigravity—") || v.hasPrefix("antigravity-") || v.hasPrefix("antigravity·")
+    }
+    static func resolve(windowTitle:String="",exitButton:Bool,chatComposer:Bool,localWebView:Bool,menuChecked:Bool)->Bool {
+        if isAntigravityWindowTitle(windowTitle) || exitButton || menuChecked {return true}
+        if localWebView && !chatComposer {return true}
+        return false
+    }
+}
+
 enum Access {
     static func attr(_ node:AXUIElement,_ name:String)->CFTypeRef? {
         var out:CFTypeRef?
@@ -178,6 +242,112 @@ enum Access {
         }
         return (GeminiUsage.parse(labels),true)
     }
+
+    private static func rect(_ node:AXUIElement)->CGRect? {
+        guard let posVal=attr(node,kAXPositionAttribute),let sizeVal=attr(node,kAXSizeAttribute),
+              CFGetTypeID(posVal)==AXValueGetTypeID(),CFGetTypeID(sizeVal)==AXValueGetTypeID() else {return nil}
+        var pt=CGPoint.zero,sz=CGSize.zero
+        guard AXValueGetValue(unsafeBitCast(posVal,to:AXValue.self),.cgPoint,&pt),
+              AXValueGetValue(unsafeBitCast(sizeVal,to:AXValue.self),.cgSize,&sz) else {return nil}
+        return CGRect(origin:pt,size:sz)
+    }
+
+    // Fast bounded BFS over Gemini.app's active window + View menu checkmark.
+    // Never reads chat message text, text areas, or conversation lists.
+    static func geminiInAntigravity(_ pid:pid_t)->Bool? {
+        let root=app(pid)
+        let settingsNames:Set<String>=["用量限额","用量限制","用量限額","usage limits","usage limit","settings","设置","設定","preferences","偏好设置"]
+        var candidates=[AXUIElement]()
+        if let focused=attr(root,kAXFocusedWindowAttribute),CFGetTypeID(focused)==AXUIElementGetTypeID() {
+            candidates.append(unsafeBitCast(focused,to:AXUIElement.self))
+        }
+        if let main=attr(root,kAXMainWindowAttribute),CFGetTypeID(main)==AXUIElementGetTypeID() {
+            let win=unsafeBitCast(main,to:AXUIElement.self)
+            if !candidates.contains(where:{CFEqual($0,win)}) {candidates.append(win)}
+        }
+        if let all=attr(root,kAXWindowsAttribute) as? [AXUIElement] {
+            for win in all.prefix(4) where !candidates.contains(where:{CFEqual($0,win)}) {candidates.append(win)}
+        }
+        guard let win=candidates.first(where:{ !settingsNames.contains(GeminiMode.normalize(text($0,kAXTitleAttribute))) }) ?? candidates.first else {
+            return nil
+        }
+        let title=text(win,kAXTitleAttribute)
+        if GeminiMode.isAntigravityWindowTitle(title) {return true}
+        let winRect=rect(win)
+        var exitButton=false,chatComposer=false,localWebView=false
+        var queue:[(AXUIElement,Int)]=[(win,0)],head=0
+        let start=ProcessInfo.processInfo.systemUptime
+        let skipRoles:Set<String>=[kAXTextAreaRole,kAXTextFieldRole,kAXStaticTextRole,kAXListRole,kAXTableRole,kAXOutlineRole,kAXRowRole,kAXMenuBarRole,kAXImageRole]
+        while head<queue.count,head<320,ProcessInfo.processInfo.systemUptime-start<0.25 {
+            let (node,depth)=queue[head];head+=1
+            if attr(node,"AXHidden") as? Bool == true {continue}
+            let role=text(node,kAXRoleAttribute)
+            if skipRoles.contains(role) {continue}
+            let id=text(node,"AXIdentifier")
+            if GeminiMode.isAntigravityIdentifier(id) {exitButton=true;break}
+            if role=="AXWebArea" {
+                let rawURL=attr(node,"AXURL")
+                let url=(rawURL as? URL) ?? (rawURL as? String).flatMap(URL.init(string:))
+                if GeminiMode.isLocalWebView(url) {
+                    if let wr=winRect,let nr=rect(node) {
+                        let visible=nr.intersection(wr)
+                        if visible.width>=wr.width*0.35 && visible.height>=wr.height*0.35 {localWebView=true}
+                    } else {localWebView=true}
+                }
+                // Do not descend into web page DOM; URL + visible frame is sufficient.
+                continue
+            }
+            if role==kAXButtonRole || role==kAXRadioButtonRole || role==kAXCheckBoxRole || role==kAXMenuButtonRole {
+                var matched=false
+                for key in [kAXTitleAttribute,kAXDescriptionAttribute,kAXHelpAttribute,"AXLabel"] {
+                    let s=text(node,key)
+                    guard !s.isEmpty else {continue}
+                    if GeminiMode.isExitButton(s) {exitButton=true;matched=true;break}
+                    if GeminiMode.isChatComposerButton(s) {chatComposer=true;matched=true}
+                }
+                if !matched && role==kAXButtonRole {
+                    for child in children(node,limit:4) where text(child,kAXRoleAttribute)==kAXStaticTextRole {
+                        for key in [kAXValueAttribute,kAXTitleAttribute] {
+                            let s=text(child,key)
+                            guard !s.isEmpty else {continue}
+                            if GeminiMode.isExitButton(s) {exitButton=true;break}
+                            if GeminiMode.isChatComposerButton(s) {chatComposer=true}
+                        }
+                        if exitButton {break}
+                    }
+                }
+                if exitButton {break}
+                continue
+            }
+            if depth<16 {
+                for child in children(node,limit:36) {queue.append((child,depth+1))}
+            }
+        }
+        var menuChecked=false
+        if !exitButton,let bar=attr(root,kAXMenuBarAttribute),CFGetTypeID(bar)==AXUIElementGetTypeID() {
+            let barEl=unsafeBitCast(bar,to:AXUIElement.self)
+            for item in children(barEl,limit:12) {
+                let name=GeminiMode.normalize(text(item,kAXTitleAttribute))
+                guard ["view","显示","顯示","檢視","表示","보기"].contains(name) else {continue}
+                if let sub=children(item,limit:2).first {
+                    for entry in children(sub,limit:24) {
+                        let entryTitle=text(entry,kAXTitleAttribute)
+                        if GeminiMode.isExitButton(entryTitle),(attr(entry,kAXEnabledAttribute) as? Bool) != false {
+                            menuChecked=true;break
+                        }
+                        if GeminiMode.isToggleMenuItem(entryTitle) {
+                            let mark=text(entry,kAXMenuItemMarkCharAttribute)
+                            if !mark.isEmpty {menuChecked=true}
+                            break
+                        }
+                    }
+                }
+                break
+            }
+        }
+        return GeminiMode.resolve(windowTitle:title,exitButton:exitButton,chatComposer:chatComposer,
+                                  localWebView:localWebView,menuChecked:menuChecked)
+    }
 }
 
 final class VisibleStatus {
@@ -185,7 +355,9 @@ final class VisibleStatus {
     private var busy=false
     private var reading=false
     private var checkingPlan=false
+    private var checkingGeminiMode=false
     var membership:((String?)->Void)?
+    var geminiMode:((Bool?)->Void)?
     static let chrome="com.google.Chrome"
     static func currentGooglePlan()->String? {
         guard AXIsProcessTrusted(),let app=NSWorkspace.shared.frontmostApplication,app.bundleIdentifier==chrome else {return nil}
@@ -232,6 +404,21 @@ final class VisibleStatus {
         last.removeAll()
         idle.removeAll()
         result?([],[])
+    }
+    func readGeminiMode() {
+        guard enabled,!checkingGeminiMode else {return}
+        guard let pid=NSRunningApplication.runningApplications(withBundleIdentifier:Agent.gemini.bundle).first?.processIdentifier else {
+            geminiMode?(nil);return
+        }
+        checkingGeminiMode=true
+        queue.async { [weak self] in
+            let mode=Access.geminiInAntigravity(pid)
+            DispatchQueue.main.async {
+                guard let self else {return}
+                self.checkingGeminiMode=false
+                if self.enabled {self.geminiMode?(mode)}
+            }
+        }
     }
     func readGemini(refresh:Bool=false) {
         guard enabled,!reading else {return}

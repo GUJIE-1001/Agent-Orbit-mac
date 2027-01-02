@@ -100,14 +100,14 @@ extension IslandView {
         var left=box.minX+6
         if query.field.multiple {
             let segment=r(box.minX,box.minY-37,min(box.width*0.49,226),29)
-            fill(segment,rgb(0x040B12,0.24),14,rule)
+            segmentedBar(segment,radius:14)
             let width=(segment.width-6)/2
             let titles=query.field == .overall ? ["Epoch ECI",tr("Arena 对话","Arena chat")]:
                 [tr("编程任务","Coding tasks"),tr("回答偏好","Chat votes")]
             for i in 0...1 {
                 let cell=r(segment.minX+3+CGFloat(i)*width,segment.minY+3,width,23)
                 let selected=query.preference==(i==1)
-                if selected {fill(cell,rgb(0xFFFFFF,0.17),11,rule)}
+                segmentedPill(cell,active:selected,radius:11)
                 label(titles[i],cell,11.5,.semibold,selected ? mint:sub,.center)
                 tap(cell){[unowned self] in rankings.select(query.field,rankings.scope,preference:i==1)}
             }
@@ -135,12 +135,12 @@ extension IslandView {
         let b=workBody,box=board
         let compact=b.width<540
         let segment=r(b.minX,b.minY,compact ? b.width:288,32)
-        fill(segment,rgb(0x040B12,0.24),16,rule)
+        segmentedBar(segment,radius:16)
         let step=(segment.width-6)/3
         for (i,s) in RankingScope.allCases.enumerated() {
             let cell=r(segment.minX+3+CGFloat(i)*step,segment.minY+3,step,26)
             let selected=s==rankings.scope
-            if selected {fill(cell,rgb(0xFFFFFF,0.17),13,rule)}
+            segmentedPill(cell,active:selected,radius:13)
             label(s.title,cell,11.5,.semibold,selected ? mint:sub,.center)
             tap(cell){[unowned self] in rankings.select(rankings.field,s)}
         }
@@ -159,16 +159,38 @@ extension IslandView {
         symbol(rankings.loading ? "hourglass":"arrow.clockwise",refresh,sub,14,.semibold)
         tap(refresh){[unowned self] in rankings.refresh()}
         let columns=compact ? 4:8
-        let slot=b.width/CGFloat(columns)
-        let row:CGFloat=compact ? 21:30
-        let start=compact ? b.minY+64:b.minY+40
-        for (i,f) in RankingField.allCases.enumerated() {
-            let cell=r(b.minX+CGFloat(i%columns)*slot,start+CGFloat(i/columns)*row,slot,row)
-            let selected=f==rankings.field
-            if selected {fill(cell.insetBy(dx:2,dy:0),mint.withAlphaComponent(0.13),9,mint.withAlphaComponent(0.32))}
-            let name=slot<80 && Language.english && f == .hard_prompts ? "Hard":f.title
-            label(name,cell,11.5,.semibold,selected ? mint:sub,.center)
-            tap(cell){[unowned self] in rankings.select(f,rankings.scope)}
+        let row:CGFloat=compact ? 25:32
+        let start=compact ? b.minY+62:b.minY+40
+        // Unified frosted segmented bar for Row 2 category tabs so every label stays crystal clear on bright glass & light surfaces.
+        if compact {
+            for rIdx in 0..<2 {
+                let bar=r(b.minX,start+CGFloat(rIdx)*(row+4),b.width,row)
+                segmentedBar(bar,radius:11)
+                let slot=(bar.width-6)/4
+                for cIdx in 0..<4 {
+                    let i=rIdx*4+cIdx
+                    guard RankingField.allCases.indices.contains(i) else {continue}
+                    let f=RankingField.allCases[i]
+                    let cell=r(bar.minX+3+CGFloat(cIdx)*slot,bar.minY+2.5,slot,bar.height-5)
+                    let selected=f==rankings.field
+                    segmentedPill(cell,active:selected,radius:8.5)
+                    let name=slot<80 && Language.english && f == .hard_prompts ? "Hard":f.title
+                    label(name,cell,11.5,.semibold,selected ? (isLightTheme ? text:mint):sub,.center)
+                    tap(cell){[unowned self] in rankings.select(f,rankings.scope)}
+                }
+            }
+        } else {
+            let bar=r(b.minX,start,b.width,row)
+            segmentedBar(bar,radius:12)
+            let slot=(bar.width-6)/CGFloat(columns)
+            for (i,f) in RankingField.allCases.enumerated() {
+                let cell=r(bar.minX+3+CGFloat(i)*slot,bar.minY+3,slot,bar.height-6)
+                let selected=f==rankings.field
+                segmentedPill(cell,active:selected,radius:9)
+                let name=slot<80 && Language.english && f == .hard_prompts ? "Hard":f.title
+                label(name,cell,11.5,.semibold,selected ? (isLightTheme ? text:mint):sub,.center)
+                tap(cell){[unowned self] in rankings.select(f,rankings.scope)}
+            }
         }
         drawMethod(query,above:box)
         pane(box)
@@ -232,7 +254,7 @@ extension IslandView {
             let rect=r(x-6,y+CGFloat(idx)*height,right-x+12,height)
             let cy=rect.midY
             let position=rankings.position(offset+idx)
-            let tint=position==1 ? gold:position==2 ? rgb(0xC6D9F9):position==3 ? rgb(0xFFAB89):mint
+            let tint=position==1 ? gold:position==2 ? (isLightTheme ? rgb(0x4F46E5):rgb(0xC6D9F9)):position==3 ? (isLightTheme ? rgb(0xEA580C):rgb(0xFFAB89)):mint
             fill(r(x,rect.minY,right-x,0.6),rule)
             let chosen=rankings.highlight==offset+idx
             if chosen {fill(rect.insetBy(dx:0,dy:2),wash,10,rule)}

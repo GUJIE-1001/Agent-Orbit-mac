@@ -14,7 +14,10 @@ final class ProviderCompletion {
 
     init(home:URL=fm.homeDirectoryForCurrentUser,environment:[String:String]=ProcessInfo.processInfo.environment) {
         self.home=home
-        self.environment=environment.filter{["KIMI_CODE_HOME","GROK_HOME","MINIMAX_DATA_DIR","DSH_HOME"].contains($0.key)}
+        self.environment=environment.filter{
+            ["KIMI_CODE_HOME","GROK_HOME","MINIMAX_DATA_DIR","DSH_HOME",
+             "HERMES_HOME","OPENCLAW_HOME","OPENCODE_DATA_DIR","XDG_DATA_HOME","COPILOT_HOME","CURSOR_HOME"].contains($0.key)
+        }
     }
 
     func watch(_ modes:[ProviderID:ProviderMode]) {
@@ -106,7 +109,8 @@ final class ProviderTurnReader {
         watch(.kimi,".kimi","sessions")
         if let work {paths[work.file.deletingLastPathComponent().path] = .kimi}
         watch(.qwen,".qwen","projects")
-        for dir in [".codebuddy",".workbuddy",".workbuddy-ai"] {watch(.tencent,dir,"projects")}
+        watch(.tencent,".codebuddy","projects")
+        for dir in [".workbuddy",".workbuddy-ai","Library/Application Support/WorkBuddy"] {watch(.workbuddy,dir,"projects")}
         if enabled.contains(.minimax) {
             // Watch the configured home before the client creates its database.
             if environment["MINIMAX_DATA_DIR"]?.hasPrefix("/") == true {
@@ -123,6 +127,22 @@ final class ProviderTurnReader {
         }
         watch(.glm,".zcode","cli/db")
         watch(.deepseek,".dsh","sessions","DSH_HOME")
+        watch(.hermes,".hermes","","HERMES_HOME")
+        watch(.openclaw,".openclaw","agents","OPENCLAW_HOME")
+        watch(.openclaw,".openclaw","sessions","OPENCLAW_HOME")
+        if enabled.contains(.opencode) {
+            let ocBase:URL
+            if let custom=environment["OPENCODE_DATA_DIR"],custom.hasPrefix("/"),custom.count>1 {
+                ocBase=URL(fileURLWithPath:custom,isDirectory:true)
+            } else if let xdg=environment["XDG_DATA_HOME"],xdg.hasPrefix("/"),xdg.count>1 {
+                ocBase=URL(fileURLWithPath:xdg,isDirectory:true).appendingPathComponent("opencode",isDirectory:true)
+            } else {
+                ocBase=home.appendingPathComponent(".local/share/opencode",isDirectory:true)
+            }
+            paths[ocBase.standardizedFileURL.path] = .opencode
+        }
+        watch(.cursor,".cursor","projects","CURSOR_HOME")
+        watch(.copilot,".copilot","session-state","COPILOT_HOME")
     }
 
     func seedKimi() {
@@ -150,7 +170,7 @@ final class ProviderTurnReader {
                 targets[URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("updates.jsonl").path]=id
                 continue
             case .qwen:guard parts.count==3,parts[1]=="chats",file.hasSuffix(".jsonl") else {continue}
-            case .tencent:
+            case .tencent,.workbuddy:
                 guard parts.count<=6,file.hasSuffix(".jsonl"),!file.hasPrefix("agent-"),
                       !parts.contains("subagents"),!parts.contains("agents") else {continue}
             case .deepseek:
@@ -162,6 +182,20 @@ final class ProviderTurnReader {
                 guard let db=names.first(where:{file==$0 || file==$0+"-wal" || file==$0+"-journal"}) else {continue}
                 for name in id == .minimax ? Array(names.prefix(2)):[db] {targets[folder+"/"+name]=id}
                 continue
+            case .hermes:
+                guard ["state.db","state.db-wal","state.db-journal"].contains(String(file)),parts.count<=3 else {continue}
+                targets[URL(fileURLWithPath:path).deletingLastPathComponent().appendingPathComponent("state.db").path]=id
+                continue
+            case .opencode:
+                guard ["opencode.db","opencode.db-wal","opencode.db-journal"].contains(String(file)),parts.count==1 else {continue}
+                targets[folder+"/opencode.db"]=id
+                continue
+            case .openclaw:
+                guard file.hasSuffix(".jsonl"),parts.count<=3 else {continue}
+            case .cursor:
+                guard file.hasSuffix(".jsonl"),parts.count==3,parts[1]=="agent-transcripts" else {continue}
+            case .copilot:
+                guard file=="events.jsonl",parts.count==2 else {continue}
             default:continue
             }
             targets[path]=id
@@ -187,7 +221,7 @@ final class ProviderTurnReader {
                     }
                     if !rows.isEmpty {history?(rows.values.sorted{$0.at<$1.at})}
                 }
-            case .minimax,.glm,.deepseek:events=DatabaseTurns.read(id,file:file,since:max(since,now.addingTimeInterval(-90)),now:now)
+            case .minimax,.glm,.deepseek,.hermes,.opencode:events=DatabaseTurns.read(id,file:file,since:max(since,now.addingTimeInterval(-90)),now:now)
             default:events=CodeTurns.read(id,file:file,now:now)
             }
             for var event in events where event.provider==id && event.at>since && now.timeIntervalSince(event.at)<90 && event.at<=now.addingTimeInterval(2) {

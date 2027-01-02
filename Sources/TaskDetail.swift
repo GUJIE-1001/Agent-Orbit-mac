@@ -86,13 +86,15 @@ final class TaskInspector:NSView {
     private var card:CALayer?
     override var wantsUpdateLayer:Bool {true}
     override func updateLayer() {
-        layer?.backgroundColor=rgb(0x020712,0.64).cgColor
+        layer?.backgroundColor=(canvas.isLightTheme ? rgb(0x0F172A,0.26):rgb(0x020712,0.64)).cgColor
         layer?.cornerRadius=18
         card=canvas.patch(card,box.insetBy(dx:-1,dy:-1),in:self,paint)
     }
     private func paint() {
         let c=canvas,b=box,x=b.minX+19,y=b.minY+10,width=b.width-38
-        c.fill(b,rgb(0x172334,0.99),20,rgb(0xDCEEFF,0.28))
+        let cardBg:NSColor = OrbitTheme.current == .light ? rgb(0xFFFFFF,0.99):OrbitTheme.current == .warm ? rgb(0xFFFEFB,0.99):OrbitTheme.current == .dark ? rgb(0x1A1C20,0.99):rgb(0x141F2F,0.98)
+        let cardBorder:NSColor = c.isLightTheme ? rgb(0x0F172A,0.14):rgb(0xDCEEFF,0.28)
+        c.fill(b,cardBg,20,cardBorder)
         switch item {
         case .native(let job,_):c.logo(job.agent,x,y+3,19,job.isCodex)
         case .provider(let task):c.providerLogo(task.provider,x,y+3,19)

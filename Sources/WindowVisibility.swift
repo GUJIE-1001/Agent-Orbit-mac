@@ -35,11 +35,24 @@ enum WindowVisibility {
         let n=islandScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
         return CGDisplayBounds(n?.uint32Value ?? CGMainDisplayID())
     }
+    static var allDisplays:[CGRect] {
+        let rects=NSScreen.screens.compactMap { screen -> CGRect? in
+            guard let n=screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {return nil}
+            return CGDisplayBounds(n.uint32Value)
+        }
+        return rects.isEmpty ? [display]:rects
+    }
+    static func hasVisibleFrontWindow()->Bool {
+        guard let app=NSWorkspace.shared.frontmostApplication,
+              !app.isHidden,!app.isTerminated,
+              let list=windows() else {return false}
+        let pid=app.processIdentifier
+        return list.contains { $0.owner == pid && $0.alpha > 0.01 && $0.frame.width >= 120 && $0.frame.height >= 72 }
+    }
     static func clients()->[pid_t:Agent] {
         var ids=[pid_t:Agent]()
         for a in Agent.allCases {
-            for app in NSRunningApplication.runningApplications(withBundleIdentifier:a.bundle)
-                where !app.isHidden && !app.isTerminated {
+            for app in a.runningApps() where !app.isHidden && !app.isTerminated {
                 ids[app.processIdentifier]=a
             }
         }
@@ -158,11 +171,16 @@ final class WindowTracker {
         guard !owners.isEmpty else {return}
         if scanning {again=true;return}
         scanning=true
-        let version=revision,ids=owners,screen=display
+        let version=revision,ids=owners,screens=WindowVisibility.allDisplays
         queue.async { [weak self] in
             autoreleasepool {
                 let windows=WindowVisibility.windows()
-                let result=windows.flatMap{WindowVisibility.exposed($0,ids,on:screen)}
+                let result=windows.flatMap { list in
+                    for screen in screens {
+                        if let hit=WindowVisibility.exposed(list,ids,on:screen) {return hit}
+                    }
+                    return nil
+                }
                 let valid=windows != nil
                 DispatchQueue.main.async { [weak self] in
                     guard let self=self else {return}

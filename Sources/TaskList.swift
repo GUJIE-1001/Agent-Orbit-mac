@@ -61,7 +61,7 @@ final class TaskDocument:NSView {
     override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
     private struct Row:Equatable {
         let item:TaskItem, tokens:Int?, elapsedSeconds:Int, english:Bool
-        let date:String
+        let date:String, theme:OrbitTheme
     }
     private var tiles=[Int:(Row,CALayer)]()
     private var visibleRange=0..<0
@@ -78,10 +78,14 @@ final class TaskDocument:NSView {
 
     // Keep only visible rows plus a one-row margin. The clip view translates
     // these layers at native scroll speed without repainting the entire history.
+    private func orderedItems()->[TaskItem] {
+        let items=canvas.controller.taskItems(recent)
+        return canvas.menuWorkspace ? Array(items.reversed()):items
+    }
     func refresh(scrolling:Bool=false) {
         guard let parent=layer,canvas.page == .tasks,let clip=superview as? NSClipView else {return}
         let height=canvas.rowHeight,area=clip.bounds
-        let items=canvas.controller.taskItems(recent)
+        let items=orderedItems()
         let n=items.count
         let lo=max(0,min(n,Int(floor(area.minY/height))-1))
         let hi=max(lo,min(n,Int(ceil(area.maxY/height))+1))
@@ -101,7 +105,7 @@ final class TaskDocument:NSView {
             case .provider(let task):tokens=task.tokens
             }
             let state=Row(item:item,tokens:tokens,elapsedSeconds:recent ? 0:Int(-(item.start?.timeIntervalSinceNow ?? 0)),
-                          english:Language.english,date:canvas.stamp(item.end))
+                          english:Language.english,date:canvas.stamp(item.end),theme:OrbitTheme.current)
             let rect=r(0,CGFloat(i)*height,bounds.width,height)
             let frame=convertToLayer(rect)
             if let (prior,tile)=tiles[i],prior==state,tile.frame==frame,tile.contentsScale==parent.contentsScale {continue}
@@ -122,7 +126,7 @@ final class TaskDocument:NSView {
         let point=convert(event.locationInWindow,from:nil)
         let i=Int(point.y/canvas.rowHeight)
         let c=canvas.controller
-        let items=c.taskItems(recent)
+        let items=orderedItems()
         guard items.indices.contains(i) else {return}
         if point.x>=37 {canvas.showTaskDetail(items[i]);return}
         switch items[i] {

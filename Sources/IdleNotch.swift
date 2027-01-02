@@ -204,17 +204,23 @@ private enum Orbit {
         }
         return (Double(a)+(u-arc[a])/(arc[b]-arc[a]))*(2*Double.pi/512)
     }
-    private static func art(_ card:ServiceCard)->(String,NSColor) {
+    private static func art(_ card:ServiceCard)->(CGImage?,NSColor) {
         switch card {
-        case .native(.openAI):return ("openai-white",.white)
-        case .native(.claude):return ("claude",.systemOrange)
-        case .native(.gemini):return ("gemini",.systemBlue)
+        case .native(.openAI):return (texture("openai-white"),.white)
+        case .native(.claude):return (texture("claude"),.systemOrange)
+        case .native(.gemini):return (texture("gemini"),.systemBlue)
+        case .native(.antigravity):return (OrbitGlyph.antigravityCGImage(),rgb(0x9CA6FF))
         case .provider(let id):
+            let img=texture(id.rawValue) ?? OrbitGlyph.providerImage(for:id,size:64)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
             switch id {
-            case .kimi,.grok:return (id.rawValue,.white)
-            case .qwen,.glm:return (id.rawValue,.systemPurple)
-            case .minimax:return (id.rawValue,.systemPink)
-            default:return (id.rawValue,.systemBlue)
+            case .kimi,.grok,.cursor:return (img,.white)
+            case .qwen,.glm:return (img,.systemPurple)
+            case .minimax:return (img,.systemPink)
+            case .hermes:return (img,rgb(0xFBBF24))
+            case .openclaw:return (img,rgb(0xF87171))
+            case .opencode:return (img,rgb(0x5EEAD4))
+            case .copilot:return (img,rgb(0x38BDF8))
+            default:return (img,.systemBlue)
             }
         }
     }
@@ -237,7 +243,7 @@ private enum Orbit {
         let turn=2*Double.pi
         for (i,card) in cards.enumerated() {
             let phase=Double(i)/Double(cards.count)+0.69/period+0.21/turn
-            let (name,tint)=art(card)
+            let (img,tint)=art(card)
             if !crowded {
                 let tail=CAShapeLayer()
                 let trail=CGMutablePath()
@@ -251,7 +257,7 @@ private enum Orbit {
             }
             let icon=CALayer()
             icon.name=card.key
-            icon.contents=texture(name)
+            icon.contents=img
             let side:CGFloat=crowded ? (cards.count>9 ? 19:21):card == .native(.gemini) ? 24:22.5
             icon.bounds=CGRect(x:0,y:0,width:side,height:side)
             icon.shadowColor=tint.cgColor;icon.shadowOpacity=0.44;icon.shadowRadius=5;icon.shadowOffset = .zero

@@ -126,7 +126,7 @@ struct ClaudeLedger:Codable {
 
 // One record per assistant message, grouped by the preceding human input.
 // Tool responses and partial updates do not start a new task.
-struct ClaudeCall:Codable {
+struct ClaudeCall:Codable,Equatable {
     let id:String,start:Date
     var at:Date
     var prompt:Int?,output:Int?,read:Int?,write:Int?
@@ -178,8 +178,10 @@ struct ClaudeLog {
             }
             return
         }
-        guard item["type"] as? String=="assistant",let id=message["id"] as? String,
-              !id.isEmpty,id.utf8.count<=200,let usage=message["usage"] as? JSON else {return}
+        guard item["type"] as? String=="assistant",let usage=message["usage"] as? JSON else {return}
+        let rawID=(message["id"] as? String).flatMap{!$0.isEmpty ? $0:nil}
+            ?? (item["requestId"] as? String).flatMap{!$0.isEmpty ? "req:"+$0:nil}
+        guard let id=rawID,id.utf8.count<=200 else {return}
         var invalid=false
         func field(_ source:JSON,_ key:String)->Int? {
             guard let raw=source[key],!(raw is NSNull) else {return nil}

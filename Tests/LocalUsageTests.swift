@@ -181,16 +181,58 @@ enum LocalUsageTests {
             CREATE TABLE session_usage(session_id,used,updated_at);
             INSERT INTO session_usage VALUES('demo',2000,1770000001000);
             """)
-        let legacyBuddy=index.read(.tencent)
-        precondition(legacyBuddy.map(\.total)==[70,2000] && legacyBuddy[0].miss==10 && legacyBuddy[1].input==nil)
+        let legacyBuddy=index.read(.workbuddy)
+        precondition(legacyBuddy.map(\.total)==[2000] && legacyBuddy[0].input==nil)
+        precondition(index.read(.tencent).map(\.total)==[70] && index.read(.tencent)[0].miss==10)
         let wb = #"{"type":"function_call","status":"completed","timestamp":1770000001000,"sessionId":"a","providerData":{"messageId":"m","requestModelId":"mini","rawUsage":{"prompt_tokens":9,"prompt_cache_hit_tokens":6,"completion_tokens":2,"total_tokens":11}}}"#
         save(".workbuddy-ai/projects/sample/a.jsonl",wb+"\n"+wb.replacingOccurrences(of:"completed",with:"pending").replacingOccurrences(of:"1770000001000",with:"1770000002000"))
         save(".workbuddy/projects/sample/a.jsonl",wb)
-        let detailed=index.read(.tencent)
-        precondition(detailed.map(\.total)==[70,11] && detailed.map(\.hit)==[50,6] && detailed.map(\.model)==["glm-5","mini"])
-        precondition(detailed==LocalUsageIndex(root:root).read(.tencent))
+        let detailed=index.read(.workbuddy)
+        precondition(detailed.map(\.total)==[11] && detailed.map(\.hit)==[6] && detailed.map(\.model)==["mini"])
+        precondition(detailed==LocalUsageIndex(root:root).read(.workbuddy))
         precondition(LocalUsageIndex.event("demo",id:nil,at:1770000000000,model:nil,input:true,output:1,read:nil)==nil)
         precondition(LocalUsageIndex.event("demo",id:nil,at:1770000000000,model:nil,input:-1,output:10,read:nil)==nil)
+
+        // Phase 2: Hermes, OpenClaw, OpenCode, Cursor, Copilot + Provider Deleted-Session Retention
+        database(".hermes/state.db","""
+            CREATE TABLE session_model_usage(session_id TEXT,model TEXT,task TEXT,input_tokens INTEGER,output_tokens INTEGER,cache_read_tokens INTEGER,cache_write_tokens INTEGER,first_seen REAL,last_seen REAL);
+            INSERT INTO session_model_usage VALUES('s1','claude-sonnet','main_chat',100,40,300,20,1770000000.5,1770000010.5);
+            """)
+        let hermes=index.read(.hermes)
+        precondition(hermes.count==1 && hermes[0].input==420 && hermes[0].output==40 && hermes[0].hit==300 && hermes[0].total==460)
+
+        save(".openclaw/agents/main/sessions/run1.jsonl",
+             #"{"type":"message","id":"oc-1","timestamp":"2026-03-10T01:00:00Z","message":{"role":"assistant","model":"claude-4","usage":{"input":120,"output":30,"cacheRead":80,"cacheWrite":0,"totalTokens":230}}}"#)
+        let claw=index.read(.openclaw)
+        precondition(claw.count==1 && claw[0].total==230 && claw[0].hit==80 && claw[0].output==30)
+
+        database(".local/share/opencode/opencode.db","""
+            CREATE TABLE message(id TEXT PRIMARY KEY,session_id TEXT,time_created INTEGER,time_updated INTEGER,data TEXT);
+            INSERT INTO message VALUES('m1','s1',1770000000000,1770000005000,'{"role":"assistant","modelID":"qwen-coder","tokens":{"total":520,"input":400,"output":120,"reasoning":0,"cache":{"read":100,"write":0}},"time":{"created":1770000000000,"completed":1770000005000}}');
+            """)
+        let oc=index.read(.opencode)
+        precondition(oc.count==1 && oc[0].total==520 && oc[0].input==400 && oc[0].output==120 && oc[0].hit==100)
+
+        save(".cursor/projects/demo/agent-transcripts/t1.jsonl",
+             #"{"id":"cur-1","role":"assistant","model":"claude-sonnet","timestamp":1770000000000,"usage":{"inputTokens":200,"outputTokens":50,"cacheReadTokens":120,"totalTokens":250}}"#)
+        let cur=index.read(.cursor)
+        precondition(cur.count==1 && cur[0].total==250 && cur[0].hit==120 && cur[0].output==50)
+
+        let copilotTurn = #"{"type":"assistant.message","id":"cp-1","timestamp":"2026-03-10T02:00:00Z","data":{"model":"gpt-5","usage":{"inputTokens":500,"outputTokens":100,"cacheReadTokens":200,"totalTokens":600}}}"#
+        let copilotShutdown = #"{"type":"session.shutdown","timestamp":"2026-03-10T02:01:00Z","data":{"modelMetrics":{"gpt-5":{"usage":{"inputTokens":500,"outputTokens":100,"cacheReadTokens":200,"totalTokens":600}}}}}"#
+        save(".copilot/session-state/sess-detailed/events.jsonl",copilotTurn+"\n"+copilotShutdown)
+        save(".copilot/session-state/sess-summary/events.jsonl",copilotShutdown)
+        let cp=index.read(.copilot)
+        precondition(cp.count==2 && cp.map(\.total).reduce(0,+)==1200)
+
+        // Verify deleted provider session retention with archive file
+        let pArchive=root.appendingPathComponent("provider-archive.plist")
+        let archIdx=LocalUsageIndex(root:root,archive:pArchive)
+        precondition(archIdx.read(.openclaw).map(\.total)==[230])
+        try! fm.removeItem(at:root.appendingPathComponent(".openclaw/agents/main/sessions/run1.jsonl"))
+        precondition(archIdx.read(.openclaw).map(\.total)==[230])
+        let restartedArch=LocalUsageIndex(root:root,archive:pArchive)
+        precondition(restartedArch.read(.openclaw).map(\.total)==[230])
         print("Local usage fixtures passed")
     }
 }

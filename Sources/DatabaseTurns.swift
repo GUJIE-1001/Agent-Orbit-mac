@@ -18,6 +18,12 @@ enum DatabaseTurns {
             turns=zcode(db,since:since,now:now)
         case .deepseek:
             turns=harnessHistory(file,now:now).turns
+        case .hermes:
+            guard file.lastPathComponent=="state.db",let db=Store(file) else {return []}
+            turns=hermes(db,since:since,now:now)
+        case .opencode:
+            guard file.lastPathComponent=="opencode.db",let db=Store(file) else {return []}
+            turns=opencode(db,since:since,now:now)
         default:return []
         }
         var unique=[String:ProviderTurn]()
@@ -26,6 +32,115 @@ enum DatabaseTurns {
             unique[turn.id]=turn
         }
         return unique.values.sorted{$0.at==$1.at ? $0.id<$1.id : $0.at<$1.at}
+    }
+
+    private static func hermes(_ db:Store,since:Date,now:Date)->[ProviderTurn] {
+        guard db.has("sessions","started_at") else {return []}
+        let hasCtx=db.has("sessions","context_tokens") && db.has("sessions","context_limit")
+        var out=[ProviderTurn]()
+        var raw:OpaquePointer?
+        let ctxCols=hasCtx ? ", context_tokens, context_limit":", NULL, NULL"
+        let sql="""
+            SELECT id, started_at, ended_at, end_reason,
+                   COALESCE(input_tokens,0), COALESCE(output_tokens,0),
+                   COALESCE(cache_read_tokens,0), COALESCE(cache_write_tokens,0)\(ctxCols)
+              FROM sessions
+             WHERE COALESCE(ended_at, started_at) >= ?1
+             ORDER BY COALESCE(ended_at, started_at) DESC LIMIT 16
+            """
+        guard sqlite3_prepare_v2(db.db,sql,-1,&raw,nil)==SQLITE_OK,let stmt=raw else {return []}
+        defer {sqlite3_finalize(stmt)}
+        sqlite3_bind_double(stmt,1,since.timeIntervalSince1970)
+        while sqlite3_step(stmt)==SQLITE_ROW {
+            let row=Row(stmt:stmt)
+            guard let id=row.text(0) else {continue}
+            let started=sqlite3_column_double(stmt,1)
+            let hasEnd=sqlite3_column_type(stmt,2) != SQLITE_NULL
+            let ended=hasEnd ? sqlite3_column_double(stmt,2):0
+            let start=Date(timeIntervalSince1970:started)
+            let at=hasEnd && ended>0 ? Date(timeIntervalSince1970:ended):start
+            guard at<=now.addingTimeInterval(2) else {continue}
+            let reason=row.text(3)?.lowercased() ?? ""
+            let state:ProviderTurn.State = !hasEnd ? .running
+                : (reason.contains("error") || reason.contains("fail")) ? .failed
+                : (reason.contains("cancel") || reason.contains("interrupt")) ? .cancelled : .done
+            let input=Int(sqlite3_column_int64(stmt,4))
+            let output=Int(sqlite3_column_int64(stmt,5))
+            let read=Int(sqlite3_column_int64(stmt,6))
+            let write=Int(sqlite3_column_int64(stmt,7))
+            let total=input+output+read+write
+            let ctx=hasCtx ? TurnContext(row.number(8),row.number(9)):nil
+            let span=hasEnd && ended>started ? ended-started:nil
+            var outputs=[ProviderTurn.Output]()
+            if output>0,now.timeIntervalSince(at)<10 {
+                outputs.append(.init(id:"hermes:\(id)",at:at,count:output,duration:span.flatMap{$0>=0.2 && $0<=300 ? $0:nil}))
+            }
+            let breakdown:TaskBreakdown?=total>0 ? TaskBreakdown(input:input+read+write,output:output,hit:read,miss:input+write,calls:nil,children:nil):nil
+            out.append(ProviderTurn(provider:.hermes,id:"hermes:"+id,start:start,at:at,state:state,
+                                    tokens:total>0 ? total:nil,outputs:outputs,
+                                    contextUsed:ctx?.used,contextLimit:ctx?.limit,detail:breakdown))
+        }
+        return out
+    }
+
+    private static func opencode(_ db:Store,since:Date,now:Date)->[ProviderTurn] {
+        guard db.has("message","data") else {return []}
+        var out=[ProviderTurn]()
+        var raw:OpaquePointer?
+        let sql="""
+            SELECT id, session_id, time_created, time_updated,
+                   json_extract(data,'$.time.created'),
+                   json_extract(data,'$.time.completed'),
+                   json_extract(data,'$.finish'),
+                   json_extract(data,'$.tokens.input'),
+                   json_extract(data,'$.tokens.output'),
+                   json_extract(data,'$.tokens.cache.read'),
+                   json_extract(data,'$.tokens.cache.write'),
+                   json_extract(data,'$.tokens.total'),
+                   json_extract(data,'$.modelID'),
+                   json_extract(data,'$.contextWindow')
+              FROM message
+             WHERE json_valid(data) AND json_extract(data,'$.role')='assistant'
+               AND COALESCE(time_updated, time_created) >= ?1
+             ORDER BY COALESCE(time_updated, time_created) DESC LIMIT 24
+            """
+        guard sqlite3_prepare_v2(db.db,sql,-1,&raw,nil)==SQLITE_OK,let stmt=raw else {return []}
+        defer {sqlite3_finalize(stmt)}
+        sqlite3_bind_int64(stmt,1,Int64(since.timeIntervalSince1970*1000))
+        while sqlite3_step(stmt)==SQLITE_ROW {
+            let row=Row(stmt:stmt)
+            guard let id=row.text(0) else {continue}
+            func msDate(_ col:Int32)->Date? {
+                guard sqlite3_column_type(stmt,col) != SQLITE_NULL else {return nil}
+                return unix(sqlite3_column_double(stmt,col))
+            }
+            let start=msDate(4) ?? msDate(2)
+            let completed=msDate(5)
+            let at=completed ?? msDate(3) ?? start
+            guard let at,at<=now.addingTimeInterval(2) else {continue}
+            let finish=row.text(6)?.lowercased()
+            let state:ProviderTurn.State = completed==nil && finish==nil ? .running
+                : (finish=="error" || finish=="length") ? .failed
+                : (finish=="cancelled" || finish=="aborted") ? .cancelled : .done
+            let input=sqlite3_column_type(stmt,7)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,7)):0
+            let output=sqlite3_column_type(stmt,8)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,8)):0
+            let read=sqlite3_column_type(stmt,9)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,9)):0
+            let write=sqlite3_column_type(stmt,10)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,10)):0
+            let stated=sqlite3_column_type(stmt,11)==SQLITE_INTEGER ? Int(sqlite3_column_int64(stmt,11)):0
+            let total=stated>0 ? stated:(input+output+read+write)
+            let modelID=row.text(12)
+            let explicitLimit=row.number(13)
+            let ctx=TurnContext.resolve([:],used:total>0 ? total:nil,model:modelID,explicitLimit:explicitLimit)
+            let span=start.flatMap{s in completed.map{$0.timeIntervalSince(s)}}.flatMap{$0>=0.2 && $0<=300 ? $0:nil}
+            var outputs=[ProviderTurn.Output]()
+            if output>0,now.timeIntervalSince(at)<10 {
+                outputs.append(.init(id:"oc:\(id)",at:at,count:output,duration:span))
+            }
+            out.append(ProviderTurn(provider:.opencode,id:"opencode:"+id,start:start,at:at,state:state,
+                                    tokens:total>0 ? total:nil,outputs:outputs,
+                                    contextUsed:ctx?.used,contextLimit:ctx?.limit))
+        }
+        return out
     }
 
     private static func regular(_ url:URL)->Bool {
@@ -167,21 +282,39 @@ enum DatabaseTurns {
         // Only a completed model call tied to the same interactive session
         // and turn can supply an output sample. Older schemas stay empty.
         var outputs=[String:[ProviderTurn.Output]]()
+        var contexts=[String:TurnContext]()
+        let hasModel=db.has("model_usage","model_id")
+        let hasInput=db.has("model_usage","input_tokens")
+        let hasCacheRead=db.has("model_usage","cache_read_input_tokens")
+        let hasCacheCreate=db.has("model_usage","cache_creation_input_tokens")
+        let extraCols=(hasModel ? ",model_id":",NULL")+(hasInput ? ",input_tokens":",NULL") +
+            (hasCacheRead ? ",cache_read_input_tokens":",NULL")+(hasCacheCreate ? ",cache_creation_input_tokens":",NULL")
         db.rows("""
-            SELECT CAST(id AS TEXT),session_id,turn_id,completed_at,output_tokens
+            SELECT CAST(id AS TEXT),session_id,turn_id,completed_at,output_tokens\(extraCols)
               FROM model_usage WHERE completed_at>=?1 AND output_tokens>0
              ORDER BY completed_at DESC LIMIT 64
-            """,at:max(since,now.addingTimeInterval(-10))) {row in
+            """,at:max(since,now.addingTimeInterval(-1800))) {row in
             guard let id=row.text(0),let session=row.text(1),let turn=row.text(2),
                   let at=row.time(3),at<=now,let n=row.number(4) else {return}
-            outputs[session+"#"+turn,default:[]].append(.init(id:id,at:at,count:n))
+            let key=session+"#"+turn
+            if now.timeIntervalSince(at)<10 {
+                outputs[key,default:[]].append(.init(id:id,at:at,count:n))
+            }
+            if contexts[key]==nil,let model=row.text(5),let input=row.number(6) {
+                let used=input+(row.number(7) ?? 0)+(row.number(8) ?? 0)+n
+                if let ctx=TurnContext.resolve([:],used:used,model:model) {contexts[key]=ctx}
+            }
         }
         for i in out.indices {
             let item=out[i]
-            guard let start=item.start,let matching=outputs[item.id] else {continue}
+            let matching=outputs[item.id] ?? []
+            let ctx=contexts[item.id]
+            guard !matching.isEmpty || ctx != nil else {continue}
+            let start=item.start ?? item.at
             let samples=matching.filter{$0.at>=start && (!item.state.ended || $0.at<=item.at)}
             let updated=item.state.ended ? item.at:samples.first?.at ?? item.at
-            out[i]=ProviderTurn(provider:.glm,id:item.id,start:start,at:updated,state:item.state,tokens:item.tokens,outputs:samples)
+            out[i]=ProviderTurn(provider:.glm,id:item.id,start:item.start,at:updated,state:item.state,
+                                tokens:item.tokens,outputs:samples,contextUsed:ctx?.used,contextLimit:ctx?.limit)
         }
         return out
     }
@@ -225,7 +358,7 @@ enum DatabaseTurns {
         for turn in list {
             let from=turn.start ?? turn.at.addingTimeInterval(-86400)
             var tokens:Int?,request:String?,state=turn.state,at=turn.at
-            var lastSample:Date?,outputs=[ProviderTurn.Output](),detail:TaskBreakdown?
+            var lastSample:Date?,outputs=[ProviderTurn.Output](),detail:TaskBreakdown?,ctx:TurnContext?
             meter?.rows("""
                 SELECT SUM(input_tokens+output_tokens+cache_read_tokens+cache_write_tokens),MAX(ts),
                        SUM(output_tokens),SUM(cache_read_tokens),COUNT(*)
@@ -238,6 +371,18 @@ enum DatabaseTurns {
                     detail=TaskBreakdown(input:tokens-output,output:output,hit:hit,miss:tokens-output-hit,calls:row.number(4))
                 }
                 lastSample=row.time(1)
+            }
+            if let lastSample,now.timeIntervalSince(lastSample)<1800,meter?.has("local_runtime_token_usage","model")==true {
+                meter?.rows("""
+                    SELECT model, input_tokens+output_tokens+cache_read_tokens+cache_write_tokens
+                      FROM local_runtime_token_usage
+                     WHERE ts>=?1 AND session_id=?2 AND turn_id=?3
+                     ORDER BY ts DESC LIMIT 1
+                    """,at:from,keys:[turn.session,turn.id]) {row in
+                    if let model=row.text(0),let used=row.number(1) {
+                        ctx=TurnContext.resolve([:],used:used,model:model)
+                    }
+                }
             }
             if let lastSample,now.timeIntervalSince(lastSample)<10 {
                 // Only changed sessions with new usage need the 10s split.
@@ -265,7 +410,8 @@ enum DatabaseTurns {
             }
             if state == .running,let newest=outputs.first {at=max(at,newest.at)}
             out.append(.init(provider:.minimax,id:turn.session+"#"+turn.id,start:turn.start,
-                             at:at,state:state,tokens:tokens,requestID:request,outputs:outputs,detail:detail))
+                             at:at,state:state,tokens:tokens,requestID:request,outputs:outputs,
+                             contextUsed:ctx?.used,contextLimit:ctx?.limit,detail:detail))
         }
         return out
     }

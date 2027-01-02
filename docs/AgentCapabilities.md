@@ -2,7 +2,7 @@
 
 # What each integration supports
 
-**Agent Orbit 3.0.0 · Build 32** · [Connect a service](Plans.md) · [Sources by provider](ProviderComparison.md) · [Task integration](Tasks.md)
+**Agent Orbit 3.1.0 · Build 33** · [Connect a service](Plans.md) · [Sources by provider](ProviderComparison.md) · [Task integration](Tasks.md)
 
 One provider can have several clients. A plan may tell Orbit when a limit resets even when its chat app never reports a token count.
 
@@ -18,7 +18,7 @@ One provider can have several clients. A plan may tell Orbit when a limit resets
 | Claude Code, including retained desktop sessions | Claude desktop data | Saved replies | Cache reads and writes | Grouped by prompt |
 | Gemini desktop chat | **Verified** five-hour and weekly | Estimated for confirmed plans | — | Estimated |
 | Gemini CLI | — | Messages or model totals | When reported | — |
-| Antigravity | Separate windows from signed-in `agy` | Gemini model steps | When reported | Grouped by prompt |
+| Antigravity | Independent pools from local `language_server` Connect-RPC (no `agy` required) or signed-in `agy` | Gemini, Claude, and GPT model steps + deleted-session archive | When reported (`cache_read_tokens`) | Grouped by prompt |
 | Grok Build | CLI or billing period | Turns, sessions, or inference logs | When reported | Final event or unique match |
 | DeepSeek Harness | Only explicit desktop controls | **Verified** local history | **Verified** local samples | **Verified** recorded main tasks |
 | DeepSeek API | Key returns a prepaid balance | **Verified** retained platform totals. New records via statements, responses, or relay | **Verified** imports with a breakdown | Request or explicit task ID |
@@ -28,9 +28,15 @@ One provider can have several clients. A plan may tell Orbit when a limit resets
 | Zhipu ZCode / GLM | Mainland GLM or global Z.ai plan and balance. Separate MCP pool | Local logs and two Beijing calendar days of model totals | Local or reconciled plan counts | Main usage table |
 | Qwen Code / Model Studio | Personal plan via CLI | Local assistant messages | When reported | Deduplicated replies |
 | Doubao / Volcengine Ark | Subscription page or `arkcli` | Seven days of hourly personal Agent Plan totals only | — | — |
-| Tencent CodeBuddy / WorkBuddy | WorkBuddy credits via personal access token | Local sessions, possibly across models | Requires detailed records | Matched turns |
+| Tencent CodeBuddy | — | Local sessions, possibly across models | Requires detailed records | Matched turns |
+| WorkBuddy (Standalone) | WorkBuddy credits via personal access token | Local `~/.workbuddy` sessions | Requires detailed records | Matched turns |
 | Hunyuan / TokenHub | Personal Tencent Cloud plan | Verified plan totals stay off the daily chart | Requires clear input accounting | — |
 | Baidu Qianfan | Visible quota and period on a connected page | — | — | — |
+| Hermes Agent | — | Local `~/.hermes/state.db` multi-model sessions + archive | When reported | Local turn activity |
+| OpenClaw | — | Local `~/.openclaw` JSONL sessions + archive | When reported | Local turn activity |
+| OpenCode | — | Local SQLite & legacy message logs + archive | When reported | Local turn activity |
+| Cursor | — | Read-only local Cursor Agent transcripts + archive | When reported | Local turn activity |
+| GitHub Copilot | — | Read-only `~/.copilot/session-state` logs + archive | When reported | Local turn activity |
 
 A desktop or browser control can supply a single task total without providing a history. A countdown requires an explicit reset time. [Local usage](LocalUsage.md) explains how Orbit combines records and weights cache hits.
 
@@ -73,6 +79,7 @@ Desktop controls require Accessibility access. Browser observation ends on reloa
 | 26–27 | File-write notifications updated Codex output in the installed edge dock. Existing DeepSeek totals stayed unchanged. |
 | 28–30 | Checked output in the notch, dock, and window. Large tasks exposed a single-file accounting issue. After the fix, parent and child input and output reconciled. A regression covers the full `960k tok/min` label. |
 | 31–32 | Active-first sorting, temporary window return, daily heatmap cells, and separate [ranking sources](Rankings.md). |
+| 33 (v3.1.0) | Independent Antigravity & standalone hot-install detection, 5th display mode (Floating Orb), 4 global themes (`Liquid Glass / Light / Dark / Warm`), Dribbble Bento Window layout, 3D Optical Glass Skyline & column-focus HeatMap, 120 Hz Dot Menu Bar glide, in-place desktop AX & CLI hook approvals, 16-service context tracking, deleted-session archives, and Hermes/OpenClaw/OpenCode/Cursor/Copilot/WorkBuddy local adapters (333 unit checks + 312 UI verification checks). |
 
 [Token tests](../Tests/TokenTests.swift) · [Local readers](../Tests/LocalUsageTests.swift) · [Plans](../Tests/PlanFetchTests.swift) · [CLI turns](../Tests/CodeTurnsTests.swift) · [Databases](../Tests/DatabaseTurnsTests.swift) · [Desktop controls](../Tests/ProviderWindowTests.swift) · [Browser events](../Tests/turns.mjs)
 

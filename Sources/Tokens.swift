@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum TokenSpan:Int,CaseIterable {
     case today,week,month,year,all
@@ -364,6 +365,8 @@ struct MeterFile:Codable {
     var codeCalls:[ClaudeCall]?
     var codeStart:Date?
     var gravitySteps:Int?
+    var sessionKey:String?
+    var agentRaw:String?
     var hours=[Int:Int](), turns=[String:Int]()
 
     @discardableResult mutating func record(_ n:Int,_ timestamp:Any?,cache sample:CacheSample?=nil,split:NativeSplit?=nil,only:String?=nil)->Date? {
@@ -460,25 +463,48 @@ struct MeterFile:Codable {
     return complete
 }
 
+// Aggregated counters retained locally after a client prunes or deletes old
+// session files. Stores only opaque session keys, timestamps and counts.
+struct ArchivedSession:Codable,Equatable {
+    let agent:String
+    var hours:[Int:Int]
+    var splits:[Int:NativeSplit]
+    var cache:[Int:CacheSample]
+    var gravitySteps:Int?
+    var codeCalls:[ClaudeCall]?
+    var archivedAt:Date
+    var totalTokens:Int {
+        if let calls=codeCalls {return calls.reduce(0){$0+$1.amount}}
+        return hours.values.reduce(0,+)
+    }
+}
+
 final class TokenIndex {
     private(set) var revision:UInt64=0
     private struct Source {
-        let file:URL,agent:Agent,key:String
+        let file:URL,agent:Agent,key:String,sessionKey:String
         let size:UInt64,stamp:Date
     }
-    private let root:URL, cache:URL?, helper:URL?
+    private let root:URL, cache:URL?, archive:URL?, helper:URL?
     private var meters=[String:MeterFile]()
+    private var archivedSessions=[String:ArchivedSession]()
     private var sources=[Source]()
     private var active=[Int]()
     private var zone=TimeZone.current.identifier
     private var lastSave=Date.distantPast
     private var loaded=false
+    private var archiveLoaded=false
     private var last=TokenBook()
     private(set) var scanned=0
+    static var defaultArchiveURL:URL? {
+        fm.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
+            .appendingPathComponent("Agent Island/token-archive-v1.plist")
+    }
     init(root:URL=URL(fileURLWithPath:home),
          cache:URL?=fm.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("local.clearlove.AgentIsland/tokens-v3.plist"),
+         archive:URL?=nil,
          helper:URL?=Bundle.main.url(forResource:"Archive",withExtension:"cjs")) {
-        self.root=root;self.cache=cache;self.helper=helper
+        self.root=root;self.cache=cache;self.archive=archive;self.helper=helper
     }
     // Desktop Code and Cowork retain isolated CLI homes. Only return their
     // transcript lanes; do not visit browser storage, mounts or worktrees.
@@ -531,6 +557,7 @@ final class TokenIndex {
                     guard name.hasPrefix("rollout-"),name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst") else {continue}
                 case .claude:guard name.hasSuffix(".jsonl") else {continue}
                 case .gemini:guard Self.geminiFile(file) else {continue}
+                case .antigravity:continue
                 }
                 guard let src=source(file,a),seen.insert(src.key).inserted else {continue}
                 if a == .gemini {
@@ -559,26 +586,52 @@ final class TokenIndex {
             }
         }
         // The two transcripts and their chunks contain the same model calls.
-        // Select one stream per conversation, without traversing artifacts.
-        let brain=root.appendingPathComponent(".gemini/antigravity/brain")
-        if let dirs=try? fm.contentsOfDirectory(at:brain,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) {
-            for dir in dirs where UUID(uuidString:dir.lastPathComponent) != nil {
-                let logs=dir.appendingPathComponent(".system_generated/logs")
-                guard logs.resolvingSymlinksInPath().path==logs.path else {continue}
-                for name in ["transcript.jsonl","transcript_full.jsonl"] {
-                    guard let src=source(logs.appendingPathComponent(name),.gemini),src.size>0 else {continue}
-                    if seen.insert(src.key).inserted {result.append(src)}
-                    break
+        // Select one stream per conversation across Antigravity and Antigravity IDE.
+        for folder in [".gemini/antigravity/brain",".gemini/antigravity-ide/brain"] {
+            let brain=root.appendingPathComponent(folder)
+            if let dirs=try? fm.contentsOfDirectory(at:brain,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) {
+                for dir in dirs where UUID(uuidString:dir.lastPathComponent) != nil {
+                    let logs=dir.appendingPathComponent(".system_generated/logs")
+                    guard logs.resolvingSymlinksInPath().path==logs.path else {continue}
+                    for name in ["transcript.jsonl","transcript_full.jsonl"] {
+                        guard let src=source(logs.appendingPathComponent(name),.antigravity),src.size>0 else {continue}
+                        if seen.insert(src.key).inserted {result.append(src)}
+                        break
+                    }
                 }
             }
         }
         return result
     }
+    private static func logicalKey(for u:URL,_ a:Agent)->String {
+        let name=u.lastPathComponent
+        switch a {
+        case .openAI:
+            let stem=u.pathExtension=="zst" ? String(name.dropLast(4)):name
+            return "codex:"+stem
+        case .antigravity:
+            let conv=u.pathComponents.dropLast(3).last ?? name
+            return "ag:"+conv
+        case .gemini:
+            let base=u.deletingPathExtension().lastPathComponent
+            let bare=base.hasPrefix("session-") ? String(base.dropFirst(8)):base
+            if let id=UUID(uuidString:bare)?.uuidString {return "gem:"+id}
+            let hash=Data(SHA256.hash(data:Data((u.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent+"/"+base).utf8)).prefix(12)).base64EncodedString()
+            return "gem:"+hash
+        case .claude:
+            let stem=u.deletingPathExtension().lastPathComponent
+            if UUID(uuidString:stem) != nil {return "cc:"+stem}
+            let parent=u.deletingLastPathComponent().lastPathComponent
+            let hash=Data(SHA256.hash(data:Data((parent+"/"+stem).utf8)).prefix(12)).base64EncodedString()
+            return "cc:"+hash
+        }
+    }
     private func source(_ u:URL,_ a:Agent)->Source? {
         guard let attr=try? fm.attributesOfItem(atPath:u.path),attr[.type] as? FileAttributeType == .typeRegular,
               let bytes=attr[.size] as? UInt64,let stamp=attr[.modificationDate] as? Date,
               let ino=attr[.systemFileNumber] as? UInt64,let born=attr[.creationDate] as? Date else {return nil}
-        return Source(file:u,agent:a,key:"\(a.rawValue)-\(ino)-\(born.timeIntervalSince1970)",size:bytes,stamp:stamp)
+        return Source(file:u,agent:a,key:"\(a.rawValue)-\(ino)-\(born.timeIntervalSince1970)",
+                      sessionKey:Self.logicalKey(for:u,a),size:bytes,stamp:stamp)
     }
     // Only the utility queue calls this. Compact idle mode never walks session folders.
     // Resolve only the requested turn on the index queue. These are the
@@ -595,6 +648,13 @@ final class TokenIndex {
     func read(full:Bool=true)->TokenBook {
         let tz=TimeZone.current.identifier
         let cold = !loaded || zone != tz
+        if !archiveLoaded {
+            if let archive,let data=try? Data(contentsOf:archive,options:.mappedIfSafe),
+               let saved=try? PropertyListDecoder().decode([String:ArchivedSession].self,from:data) {
+                archivedSessions=saved
+            }
+            archiveLoaded=true
+        }
         if cold {
             meters.removeAll()
             if let cache,let data=try? Data(contentsOf:cache,options:.mappedIfSafe),
@@ -617,14 +677,29 @@ final class TokenIndex {
             }
             if !discover && updates.isEmpty {return last}
         }
-        var archived=[Source](),failed = !discover && last.incomplete,changed=false
+        var archived=[Source](),failed = !discover && last.incomplete,changed=false,archiveDirty=false
         if discover {
             sources=inventory()
             active=sources.indices.filter{ -sources[$0].stamp.timeIntervalSinceNow<86400 && sources[$0].file.pathExtension != "zst" }
             let keys=Set(sources.map(\.key))
+            let liveSessionKeys=Set(sources.map(\.sessionKey))
             let before=meters.count
-            for key in meters.keys.filter({!keys.contains($0)}) {meters.removeValue(forKey:key)}
-            changed=before != meters.count
+            for key in meters.keys.filter({!keys.contains($0)}) {
+                guard let old=meters.removeValue(forKey:key) else {continue}
+                guard archive != nil else {continue}
+                let logical=old.sessionKey ?? key
+                guard !liveSessionKeys.contains(logical) else {continue}
+                let hasData = !old.hours.isEmpty || (old.codeCalls?.isEmpty == false)
+                guard hasData else {continue}
+                let inferredAgent=old.agentRaw ?? Agent.allCases.first{key.hasPrefix($0.rawValue+"-")}?.rawValue
+                guard let agentRaw=inferredAgent else {continue}
+                let candidate=ArchivedSession(agent:agentRaw,hours:old.hours,splits:old.splits,cache:old.cache,
+                                              gravitySteps:old.gravitySteps,codeCalls:old.codeCalls,archivedAt:Date())
+                if let prior=archivedSessions[logical],prior.totalTokens>=candidate.totalTokens {continue}
+                archivedSessions[logical]=candidate
+                archiveDirty=true
+            }
+            changed=before != meters.count || archiveDirty
         }
         let work=discover ? sources:updates.map{sources[$0]}
         for f in work {
@@ -649,7 +724,7 @@ final class TokenIndex {
                         m.codex(data)
                     }
                     m.offset=at
-                } else if f.agent == .gemini && f.file.lastPathComponent.hasPrefix("transcript") {
+                } else if f.agent == .antigravity {
                     try readGravity(f.file,&m)
                 } else if f.agent == .claude {
                     if let old=meters[f.key],old.size<f.size,old.codeCalls != nil {m=old}
@@ -664,11 +739,20 @@ final class TokenIndex {
                     m.codeStart=log.start
                 } else {try readGemini(f,&m)}
                 m.size=f.size;m.stamp=f.stamp
+                m.sessionKey=f.sessionKey;m.agentRaw=f.agent.rawValue
                 meters[f.key]=m
+                if archive != nil,archivedSessions.removeValue(forKey:f.sessionKey) != nil {archiveDirty=true}
             } catch {failed=true}
         }
         if !archived.isEmpty {failed = !unpack(archived) || failed}
-        if !cold && !changed && failed==last.incomplete {return last}
+        if archive != nil {
+            for f in sources where meters[f.key] != nil {
+                if archivedSessions.removeValue(forKey:f.sessionKey) != nil {
+                    archiveDirty=true;changed=true
+                }
+            }
+        }
+        if !cold && !changed && !archiveDirty && failed==last.incomplete {return last}
         var book=TokenBook()
         book.incomplete=failed
         var seenCode=Set<String>()
@@ -715,7 +799,7 @@ final class TokenIndex {
                 let conversation=f.file.pathComponents.dropLast(3).last ?? f.key
                 for turn in m.gravityTurns ?? [] {
                     let id="ag:\(conversation):\(turn.index)"
-                    let job=Job(id:id,agent:.gemini,title:"",start:turn.start,uncertain:turn.index<0)
+                    let job=Job(id:id,agent:.antigravity,title:"",start:turn.start,uncertain:turn.index<0)
                     book.gravityHistory.append(ResultEvent(job:job,end:turn.failed ? .fail:.done,at:turn.end))
                     book.turns[id]=turn.amount
                     book.taskFiles[id]=f.file
@@ -726,6 +810,41 @@ final class TokenIndex {
             for (time,n) in m.hours {book.hours[f.agent,default:[:]][time,default:0]+=n}
             for (id,n) in m.turns {book.turns[id,default:0]+=n}
         }
+        if archive != nil,!archivedSessions.isEmpty {
+            let liveSessionKeys=Set(sources.map(\.sessionKey))
+            for (logical,saved) in archivedSessions where !liveSessionKeys.contains(logical) {
+                guard let agent=Agent(rawValue:saved.agent) else {continue}
+                if let calls=saved.codeCalls {
+                    for call in calls where seenCode.insert(call.id).inserted {
+                        guard let hour=calendar.dateInterval(of:.hour,for:call.at)?.start else {continue}
+                        let time=Int(hour.timeIntervalSince1970)
+                        if let output=call.deepOutput {
+                            let event=ProviderEvent(id:ProviderEvent.deepID(call.id),date:call.at,total:call.amount,
+                                input:call.amount-output,output:output,hit:call.cache?.hit,miss:call.cache?.miss)
+                            book.deepCalls.append(event)
+                            book.deepHours[time,default:ProviderBucket()].add(event)
+                        } else {
+                            book.hours[.claude,default:[:]][time,default:0]+=call.amount
+                            if let split=call.split {
+                                book.splits[.claude,default:[:]][time]=(book.splits[.claude]?[time] ?? NativeSplit())+split
+                            }
+                            if let sample=call.cache {
+                                book.caches[.claude,default:[:]][time]=(book.caches[.claude]?[time] ?? CacheSample())+sample
+                            }
+                            if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
+                        }
+                    }
+                    continue
+                }
+                if let steps=saved.gravitySteps {
+                    book.gravitySteps+=steps
+                    book.gravityHours.merge(saved.hours,uniquingKeysWith:+)
+                }
+                book.caches[agent,default:[:]].merge(saved.cache,uniquingKeysWith:+)
+                if !saved.splits.isEmpty {book.splits[agent,default:[:]].merge(saved.splits,uniquingKeysWith:+)}
+                for (time,n) in saved.hours {book.hours[agent,default:[:]][time,default:0]+=n}
+            }
+        }
         book.codeHistory.sort{$0.at==$1.at ? $0.job.id<$1.job.id:$0.at>$1.at}
         for e in book.codeHistory.dropFirst(32) {book.turns.removeValue(forKey:e.job.id)}
         book.codeHistory=Array(book.codeHistory.prefix(32))
@@ -733,6 +852,12 @@ final class TokenIndex {
         book.gravityHistory=Array(book.gravityHistory.prefix(32))
         let retained=Set(book.indexedHistory.map{$0.job.id})
         book.taskFiles=book.taskFiles.filter{retained.contains($0.key)}
+        if archiveDirty,let archive {
+            let encoder=PropertyListEncoder()
+            encoder.outputFormat = .binary
+            try? fm.createDirectory(at:archive.deletingLastPathComponent(),withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+            try? encoder.encode(archivedSessions).write(to:archive,options:.atomic)
+        }
         if changed && (!archived.isEmpty || -lastSave.timeIntervalSinceNow>30),let cache {
             let encoder=PropertyListEncoder()
             encoder.outputFormat = .binary
@@ -773,6 +898,7 @@ final class TokenIndex {
                     if line.hasPrefix("ok "),let i=Int(line.dropFirst(3)),batch.indices.contains(i) {
                         let f=batch[i]
                         m.size=f.size;m.stamp=f.stamp
+                        m.sessionKey=f.sessionKey;m.agentRaw=f.agent.rawValue
                         meters[f.key]=m
                         done+=1
                     }
@@ -796,17 +922,18 @@ final class TokenIndex {
                   let time=row["created_at"] as? String else {return}
             if row["type"] as? String=="USER_INPUT",let date=unix(time) {starts[index]=date;return}
             guard row["source"] as? String=="MODEL",row["type"] as? String=="PLANNER_RESPONSE",
-                  let model=row["model"] as? String,model.lowercased().hasPrefix("gemini-") else {return}
-            var total=0
-            for key in ["input_tokens","cache_read_tokens","output_tokens"] {
-                guard let number=row[key] as? NSNumber,CFGetTypeID(number) != CFBooleanGetTypeID(),
-                      let n=number as? Int,(0...1_000_000_000).contains(n) else {return}
-                total+=n
+                  let model=row["model"] as? String,!model.isEmpty else {return}
+            func number(_ key:String,optional:Bool=false)->Int? {
+                guard let raw=row[key],!(raw is NSNull) else {return optional ? 0:nil}
+                guard let num=raw as? NSNumber,CFGetTypeID(num) != CFBooleanGetTypeID(),
+                      let n=num as? Int,(0...1_000_000_000).contains(n) else {return nil}
+                return n
             }
+            guard let input=number("input_tokens"),let read=number("cache_read_tokens",optional:true),
+                  let out=number("output_tokens") else {return}
+            let total=input+read+out
             if total>0 {
-                let read=row["cache_read_tokens"] as? Int ?? 0
-                let sample=CacheSample.measured(read,read+(row["input_tokens"] as? Int ?? 0))
-                let out=row["output_tokens"] as? Int ?? 0
+                let sample=CacheSample.measured(read,read+input)
                 steps[index]=(time,total,row["status"] as? String=="ERROR",sample,NativeSplit(input:total-out,output:out))
             }
         }

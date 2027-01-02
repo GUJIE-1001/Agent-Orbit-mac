@@ -102,6 +102,38 @@ enum CodeTurnsTests {
         try! fm.createDirectory(at:link.deletingLastPathComponent(),withIntermediateDirectories:true)
         try! fm.createSymbolicLink(at:link,withDestinationURL:save(qwenPath,chat))
         precondition(CodeTurns.read(.qwen,file:link,now:now).isEmpty)
-        print("PASS Kimi, Grok and Qwen turn snapshots, approvals, answers, retries, token deduplication and terminal outcomes")
+
+        // Multi-provider context usage verification (Qwen, OpenClaw, Cursor, Copilot)
+        let qwenWithModel=[
+            #"{"type":"user","uuid":"u2","promptId":"c2","daemonPromptId":"s2","timestamp":\#(ms)}"#,
+            #"{"type":"assistant","uuid":"m2","model":"qwen3-coder-plus","timestamp":\#(ms+1),"usageMetadata":{"promptTokenCount":30000,"totalTokenCount":32000}}"#
+        ]
+        let qwenCtx=read(.qwen,".qwen/projects/ctx/chats/session.jsonl",qwenWithModel)
+        precondition(qwenCtx.first?.contextUsed==32000 && qwenCtx.first?.contextLimit==131_072)
+
+        let clawLines=[
+            #"{"id":"u1","timestamp":\#(ms),"message":{"role":"user"}}"#,
+            #"{"id":"a1","timestamp":\#(ms+2000),"message":{"role":"assistant","model":"claude-sonnet-4-6","stopReason":"end_turn","usage":{"input":10000,"cacheRead":40000,"output":500}}}"#
+        ]
+        let clawCtx=read(.openclaw,".openclaw/sessions/s1.jsonl",clawLines)
+        precondition(clawCtx.first?.contextUsed==50_500 && clawCtx.first?.contextLimit==200_000)
+
+        let cursorLines=[
+            #"{"id":"cu1","timestamp":\#(ms),"role":"user"}"#,
+            #"{"id":"ca1","timestamp":\#(ms+2000),"role":"assistant","model":"gpt-5.3","status":"completed","usage":{"inputTokens":80000,"outputTokens":1000}}"#
+        ]
+        let cursorCtx=read(.cursor,".cursor/projects/demo/agent-transcripts/c1.jsonl",cursorLines)
+        precondition(cursorCtx.first?.contextUsed==81_000 && cursorCtx.first?.contextLimit==400_000)
+
+        let copilotLines=[
+            #"{"id":"p1","type":"user.message","timestamp":\#(ms)}"#,
+            #"{"id":"p2","type":"session.usage_info","timestamp":\#(ms+1000),"data":{"currentTokens":42000,"tokenLimit":128000}}"#,
+            #"{"id":"p3","type":"assistant.message","timestamp":\#(ms+2000),"data":{"model":"claude-sonnet-4","usage":{"inputTokens":41000,"outputTokens":1000}}}"#
+        ]
+        let copilotCtx=read(.copilot,".copilot/session-state/sess1/events.jsonl",copilotLines)
+        precondition(copilotCtx.first?.contextUsed==42_000 && copilotCtx.first?.contextLimit==200_000)
+        let copilotExplicit=read(.copilot,".copilot/session-state/sess2/events.jsonl",Array(copilotLines.prefix(2)))
+        precondition(copilotExplicit.first?.contextUsed==42_000 && copilotExplicit.first?.contextLimit==128_000)
+        print("PASS Kimi, Grok, Qwen, OpenClaw, Cursor, and Copilot turn snapshots and context usage")
     }
 }

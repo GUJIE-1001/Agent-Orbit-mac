@@ -7,6 +7,7 @@ struct ProviderTurn:Equatable {
     // approval must never re-date a whole turn's usage into the live window.
     struct Output:Equatable {
         let id:String,at:Date,count:Int
+        var duration:TimeInterval?=nil
     }
     enum State:String,Codable {
         case running, permission, question, done, failed, cancelled, cleared
@@ -65,6 +66,16 @@ struct TurnContext {
         let nested=row["context"] as? JSON
         return Self(row["contextTokensUsed"] ?? row["contextTokens"],row["contextWindowTokens"] ?? row["contextWindow"]) ??
             Self(row["context_tokens_used"] ?? row["context_tokens"],row["context_window_tokens"] ?? row["context_window"]) ??
+            Self(row["currentTokens"] ?? row["current_tokens"],row["tokenLimit"] ?? row["token_limit"]) ??
             Self(nested?["used"],nested?["limit"] ?? nested?["size"])
+    }
+    static func resolve(_ row:JSON,extra:JSON?=nil,used:Int?,model:String?,explicitLimit:Int?=nil,dynamicLimit:Int?=nil)->Self? {
+        if let direct=read(row) ?? extra.flatMap(read) {return direct}
+        guard let used,used>0 else {return nil}
+        let rowLimit=(row["contextWindowTokens"] ?? row["contextWindow"] ?? row["context_window_tokens"] ?? row["context_window"] ??
+                      extra?["contextWindowTokens"] ?? extra?["contextWindow"] ?? extra?["context_window"]) as? Int
+        guard let cap=ModelContextWindow.limit(for:model,explicit:explicitLimit ?? rowLimit,dynamic:dynamicLimit,used:used),
+              used<=cap else {return nil}
+        return Self(used,cap)
     }
 }
