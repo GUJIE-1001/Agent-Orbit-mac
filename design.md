@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文) · [Visual references](docs/images/v3.1/) · [Start here](handoff.md)
 
-Reviewed 2027-01-02 · Build 38 keeps the 644 × 506 profile and 936 × 612 main window. The [v3.2 gallery](docs/images/v3.2/) uses simulated records and a dark backing for transparent glass. Compact previews are from v3.1. Dimensions are AppKit points unless marked as pixels.
+Reviewed 2027-01-02 · Public [v3.2 previews](docs/images/v3.2/) use synthetic data and a dark backing for glass. Both README covers were verified after release. The 644 × 506 profile and 936 × 612 window are unchanged. Compact previews show v3.1. Dimensions are AppKit points unless marked as pixels.
 
 ## Visual identity
 
@@ -99,7 +99,7 @@ The local fixture suite renders all four themes in both languages at 936 × 612 
 
 ## 简体中文
 
-2027-01-02 复核 · Build 38 沿用 644 × 506 首次资料窗口与 936 × 612 主窗口。[v3.2 预览](docs/images/v3.2/) 使用模拟数据，透明玻璃界面用深色衬底。小界面预览沿用 v3.1。尺寸单位为 AppKit 点，颜色使用 sRGB。
+2027-01-02 复核 · 公开的 [v3.2 预览](docs/images/v3.2/) 使用模拟数据，玻璃界面用深色衬底，发布后已核对中英首页首图。644 × 506 资料窗口与 936 × 612 主窗口尺寸沿用，小界面预览为 v3.1。尺寸单位为 AppKit 点，颜色使用 sRGB。
 
 - **概览与 Token**　双行建议使用 32 点顶栏，至少需要 160 点宽。Token 分段控件从 x=286 开始，保留趋势、按项目、订阅。小界面今日用量下方显示「API 价格」。订阅的周期选择器为 340 × 32，右隔 8 点为 32 点刷新键。显示总量、月费、差额和倍数。两个 Google 客户端同时有用量时标「共享」。不展示单价、来源、算法或近似符号。项目与订阅行高 49 点。点项目下钻，点月费编辑。
 - **任务**　列表、24 小时、7 天共用 235 × 32 分段控件，泳道行高 43 点。详情最大 588 × 468，每页最多 32 次调用。缺失留空，C 表示已记录的压缩。

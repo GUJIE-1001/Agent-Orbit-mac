@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文) · [Start here](handoff.md) · [Feature matrix](docs/AgentCapabilities.md)
 
-Reviewed 2027-01-02 · Build 38 replaced Build 37 on the owner’s Mac. Preserve the same data locations, all five modes and the 13 illustrated choices. See [release checks](status.md).
+Reviewed 2027-01-02 · v3.2.0 Build 38 passed the upgrade and public download checks. Preserve the same data locations, five modes and 13 illustrated choices. See [status.md](status.md).
 
 ## Purpose
 
@@ -69,7 +69,7 @@ Compare against Build 37 with identical synthetic workloads. Preserve the five m
 
 ## 简体中文
 
-2027-01-02 复核 · Build 38 已覆盖安装 Build 37。沿用原数据位置、五种形态与 13 套插画。[发布核验](status.md#简体中文)。
+2027-01-02 复核 · v3.2.0 Build 38 已通过覆盖安装和公开下载核验。保留数据位置、五种形态与 13 套插画。[核验记录](status.md#简体中文)。
 
 **目标**　让同时使用多个 AI 客户端的 Mac 用户快速知道剩余额度、哪些任务需要处理、Token 花在了哪里。程序要适合长期常驻。当前为 Apple 芯片、macOS 14 及以上，原生 Swift/AppKit，Chrome 组件可选。[十二家服务的支持边界](docs/zh-CN/AgentCapabilities.md)按具体产品和数据源判断。
 

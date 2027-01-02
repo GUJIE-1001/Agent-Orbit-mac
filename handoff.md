@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文)
 
-Reviewed 2027-01-02 · v3.2.0 Build 38 is installed. See [status.md](status.md) for release evidence and limits.
+Reviewed 2027-01-02 · v3.2.0 Build 38 is installed and published. Tag `v3.2.0` points to `1d28f08`. Later documentation commits leave the tag intact. See [status.md](status.md) for verified downloads and remaining live checks.
 
 **Portability** — keep the six root documents together with the project. Some tools look for uppercase instruction filenames. On a case-sensitive filesystem, explicitly ask the agent to read this file and the lowercase [agents.md](agents.md).
 
@@ -49,7 +49,7 @@ For an assigned change, start with the narrowest applicable check in the [test g
 
 ## 简体中文
 
-2027-01-02 复核 · v3.2.0 Build 38 已安装。[发布核验与限制](status.md#简体中文)。
+2027-01-02 复核 · v3.2.0 Build 38 已安装并发布，标签 `v3.2.0` 指向 `1d28f08`，后续文档提交不移动标签。[下载验证及剩余实机核对](status.md#简体中文)。
 
 1. [agents.md](agents.md#简体中文) 用户偏好、工作流程和红线。默认简体中文沟通。
 2. [status.md](status.md#简体中文) 已完成、正在进行、卡点和待确认项。

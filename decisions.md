@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文) · [Start here](handoff.md)
 
-Reviewed 2027-01-02 · Build 38 retains D01 and D46–D47. D48 records this release. D32–D33 cover the original scope. D39–D45 supersede earlier pricing, recap and illustration decisions. Undated decisions remain **待确认**.
+Reviewed 2027-01-02 · Build 38 retains D01 and D46–D47. D48 covers the completed v3.2.0 release only. D32–D33 cover the original scope. D39–D45 supersede earlier pricing, recap and illustration decisions. Undated decisions remain **待确认**.
 
 | ID | Choice | Why it matters / consequence |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ D35 price references · [OpenAI](https://developers.openai.com/api/docs/models/g
 
 ## 简体中文
 
-2027-01-02 复核 · Build 38 沿用 D01 与 D46–D47。D48 记录本次发行。D32–D33 为原始范围，D39–D45 更新计价、战报与插画决定。无日期的原始决定时间为 **待确认**。
+2027-01-02 复核 · Build 38 沿用 D01 与 D46–D47。D48 仅覆盖已完成的 v3.2.0 发行。D32–D33 为原始范围，D39–D45 更新计价、战报与插画决定。无日期的原始决定时间为 **待确认**。
 
 | 编号 | 决定与理由 |
 | --- | --- |

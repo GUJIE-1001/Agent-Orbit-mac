@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文) · [Start here](handoff.md)
 
-Reviewed 2027-01-02 · v3.2.0 Build 38 is installed. The Apple silicon DMG and optional Chrome companion 1.4.4 passed local package checks.
+Reviewed 2027-01-02 · [v3.2.0 Build 38](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v3.2.0) is installed and published as the latest stable release. The release tag points to `1d28f08`. Chrome companion 1.4.4 is unchanged.
 
 ## Completed
 
@@ -31,6 +31,7 @@ Reviewed 2027-01-02 · v3.2.0 Build 38 is installed. The Apple silicon DMG and o
 
 - **Upgrade** · With the owner’s approval, quit Build 37, saved private rollback copies under the ignored build directory, swapped bundles atomically and opened the installed app. SQLite integrity passed. All prior rows were byte-identical. No preference keys were lost. Only the Antigravity reading refreshed. The v2 index matched. Python could not decode a sentinel date, so Swift checked that every previous v3 entry remained and each hourly count was at least its prior value.
 - **Package** · The owner confirmed publication of all 26 illustrations. Updating the credits changed the resource seal and embedded signature. The rebuilt main executable matched the installed program up to its Mach-O signature. The CLI, illustrations and other resources matched. The mounted image passed strict signature, application link and metadata checks. DMG SHA-256 `47cb0c4ef68b3730517cf354deaa6cde1837220df6a99c507c2e6d1b53af7050`. The companion matches v3.1.0.
+- **Public verification** · GitHub Desktop pushed `1d28f08` to main. The web release targeted that commit. The Chrome extension could not upload files with its current permissions. The system picker succeeded without a permission change. The anonymous API reported a public, stable latest release. Downloaded the DMG, companion ZIP and SHA256SUMS.txt without signing in. All three matched the local files byte for byte. Verified both app signatures, the mounted DMG’s Applications link and version 3.2.0 (38). Both README files, cover images and download badges were accessible. Follow-up documentation leaves the release tag unchanged.
 
 ### Build 38 · Pre-installation tests
 
@@ -122,12 +123,13 @@ Historical release verification (2027-01-02, `v3.1.0` Build 33): **333** unit ch
 
 ## 简体中文
 
-2027-01-02 复核 · v3.2.0 Build 38 已覆盖安装。Apple 芯片 DMG 与可选 Chrome 扩展 1.4.4 已通过本机验包。
+2027-01-02 复核 · [v3.2.0 Build 38](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v3.2.0) 已安装并发布为最新正式版，标签指向 `1d28f08`。Chrome 扩展仍为 1.4.4。
 
 **Build 38 安装与发行核验（2027-01-02）**
 
 - **覆盖安装**　经授权正常退出 Build 37，在受忽略的构建目录私密备份后原子替换并启动。SQLite 完整性通过，原有每条记录逐字节一致。偏好键未丢失，仅反重力用量缓存刷新。v2 索引一致。Python 未能解析特殊日期，改用 Swift 确认 v3 全部原有条目均在，各小时用量未减少。
 - **公开包**　项目方确认 26 个插画文件可公开发布。更新署名后资源签名和内嵌签名变化，主程序签名区之前的所有字节与安装版一致，CLI、插画和其他资源一致。挂载检查通过严格签名、拖放入口和版本核验。DMG 校验值见英文记录。扩展与 v3.1.0 一致。
+- **公开验证**　通过 GitHub Desktop 将 `1d28f08` 推送至 main，网页发布指向该提交。Chrome 扩展受文件访问权限限制，改用系统文件选择器上传，未更改权限。匿名 API 确认最新正式版，未登录回下载的 DMG、扩展 ZIP、SHA256SUMS.txt 均与本地逐字节相同。两份应用签名通过，安装盘内拖放入口及版本 3.2.0 (38) 正确。中英 README、首图和下载徽章均可访问。后续文档提交不移动发行标签。
 
 **Build 38 验证（2027-01-02，安装前）**
 
