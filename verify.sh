@@ -12,6 +12,8 @@ mkdir -p "$app/MacOS" "$app/Resources"
 /bin/cp -X Info.plist "$app/Info.plist"
 /usr/bin/plutil -replace CFBundleIdentifier -string local.island.PanelTests "$app/Info.plist"
 /bin/cp -X Sources/Archive.cjs "$app/Resources/"
+/bin/cp -X Assets/Recap/Credits.txt "$app/Resources/Illustration-Credits.txt"
+/bin/cp -X Assets/Recap/recap-*.jpg Assets/Avatars/avatar-*.{jpg,png} "$app/Resources/"
 if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
     /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png
 fi
@@ -29,6 +31,10 @@ files=()
 for f in Sources/*.swift; do
     if [[ "$f" != Sources/Controller.swift ]]; then files+=("$f"); fi
 done
+if [[ "$suite" == PanelTests ]]; then
+    files+=(Tests/{Routing,Session,Guard,PlanFee,RecapGit,OrbitProfile}Tests.swift)
+    cat Tests/WorkspaceTests.swift Tests/PulseTests.swift >> "$stage/Controller.swift"
+fi
 /usr/bin/xcrun clang -target arm64-apple-macosx14.0 -Os -c Sources/ZstdReader.c -o "$stage/ZstdReader.o"
 /usr/bin/xcrun swiftc -import-objc-header Sources/ZstdReader.h "$stage/ZstdReader.o" -swift-version 5 -target arm64-apple-macosx14.0 -D VERIFY \
     "$optimization" -whole-module-optimization -module-cache-path "$PWD/build/Modules" \

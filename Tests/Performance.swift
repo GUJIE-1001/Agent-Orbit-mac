@@ -6,6 +6,7 @@ extension Controller {
         var timebase=mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         var cpu=0.0
+        let start=ProcessInfo.processInfo.systemUptime
         func sample(_ stage:String) {
             var info=rusage_info_v4()
             let status=withUnsafeMutablePointer(to:&info) {
@@ -13,8 +14,9 @@ extension Controller {
             }
             precondition(status==0)
             let now=Double(info.ri_user_time+info.ri_system_time)*Double(timebase.numer)/Double(timebase.denom)/1e6
-            print(String(format:"%@  footprint %.2f MiB  high-water %.2f MiB  CPU +%.2f ms",stage,
-                         Double(info.ri_phys_footprint)/1048576,Double(info.ri_lifetime_max_phys_footprint)/1048576,now-cpu))
+            print(String(format:"%@  footprint %.2f MiB  high-water %.2f MiB  CPU +%.2f ms  RSS %.2f MiB  t %.2f s",stage,
+                         Double(info.ri_phys_footprint)/1048576,Double(info.ri_lifetime_max_phys_footprint)/1048576,now-cpu,
+                         Double(info.ri_resident_size)/1048576,ProcessInfo.processInfo.systemUptime-start))
             cpu=now
             fflush(stdout)
         }
@@ -76,7 +78,47 @@ extension Controller {
                 self.show(.mini)
                 precondition(self.canvas.layer?.contents==nil)
             }
-            later(9.5){sample("closed");exit(0)}
+            later(9.5){sample("closed")}
+            later(11.5) {
+                sample("closed idle 2s")
+                if !args.contains("--review") {exit(0)}
+            }
+            guard args.contains("--review") else {return}
+            // Include fixture construction in CPU time. No real files, CLI
+            // calls, competing polling, or clipboard writes in this workload.
+            for round in 1...3 {
+                later(12.0+Double(round-1)*3) {
+                    autoreleasepool {
+                        self.show(.tokens);main.alphaValue=0
+                        let cards=Agent.allCases.map(ServiceCard.native)
+                        let rows=(0..<5000).map { i -> UsageFact in
+                            let at=now.addingTimeInterval(-15*Double(i))
+                            return UsageFact(service:cards[i%cards.count],date:at,tokens:100,
+                                path:"/sample/project-\(i%37)",cache:CacheSample(hit:40,miss:40),
+                                interval:DateInterval(start:at.addingTimeInterval(-40),end:at),
+                                model:"gpt-5.3-codex",input:80,output:20)
+                        }
+                        let view=self.canvas,review=view.review
+                        view.openReview(.projects);review.facts=UsageFact.projects(rows);review.select(nil)
+                        precondition(review.rows.count==37);paint()
+                        view.openReview(.value);review.values=ModelPricing.values(rows);paint()
+                        view.openReview(.recap)
+                        let summary=RecapSummary(rows,period:.week)
+                        review.summary=summary;review.highlights=RecapHighlights(UsageFact.projects(rows));paint()
+                        precondition(RecapCard(summary:summary,theme:.glass,includeValue:false,art:.gpt,includeAPI:true).png(on:view) != nil)
+                        precondition(RecapCard(summary:summary,theme:.glass,includeValue:false).png(on:view) != nil)
+                        self.show(.tasks);view.setTimeline(1)
+                        view.timeline.intervals=ParallelTime.history(rows,range:DateInterval(start:now.addingTimeInterval(-86400),end:now))
+                        paint()
+                        sample("review "+String(round))
+                        self.show(.mini)
+                        precondition(review.facts.isEmpty && review.values.isEmpty && review.summary==nil && review.highlights==nil &&
+                                     !view.timeline.open && view.timeline.intervals.isEmpty && view.layer?.contents==nil)
+                    }
+                }
+                later(14.0+Double(round-1)*3) {sample("review closed "+String(round))}
+            }
+            later(22.0) {sample("review idle 2s");exit(0)}
             return
         }
         if args.contains("--edge") {
@@ -91,6 +133,23 @@ extension Controller {
                 self.window.displayIfNeeded()
             }
             paint()
+            if args.contains("--rates") {
+                presentation.toggleList()
+                presentation.selectEdge(.native(.openAI))
+                paint()
+                precondition(canvas.edgeDetailLayer != nil)
+                sample("rates ready")
+                for i in 1...120 {
+                    autoreleasepool {
+                        output.preview(.openAI,output:i*10)
+                        window.displayIfNeeded()
+                        canvas.displayIfNeeded()
+                        CATransaction.flush()
+                    }
+                    if i%40==0 {sample("rate changes "+String(i))}
+                }
+                exit(0)
+            }
             later(0.7) {sample("compact")}
             later(5.7) {
                 sample("compact 5s")

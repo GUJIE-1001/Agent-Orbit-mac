@@ -1,24 +1,13 @@
 import AppKit
 
-// Floating Orb: freely draggable sci-fi cosmic companion inspired by modular orbital rings.
-// Layer 1 (Center): 58pt Liquid Glass Gargantua Black Hole sphere with dynamic star-twinkle,
-//                   photon corona shimmer, and perimeter quota energy ring.
-// Layer 2 (Left Arc): Dynamic open C-shaped curved Liquid Glass capsule pill that scales smoothly
-//                     from a single orb (1 item) to a sweeping C-arc (2–7 items: open agents + Settings),
-//                     NEVER closing into a flat donut.
-// Layer 3 (Right Flank): Independent vertical Liquid Glass telemetry capsule hugging the right
-//                        opening of the C-arc, showing live tok/s / tok/min and Mac Memory.
-// Companion Dashboard: Clicking the core opens a dedicated Sci-Fi Orbit Command Deck beside
-//                      the persistent Floating Orb (which remains anchored on screen).
+// Keep the 58pt core anchored when opening the dashboard. The left arc
+// carries clients and settings, leaving the right side for rate and memory.
 extension IslandView {
     var orbMini:Bool {page == .mini && controller.presentation.mode == .orb}
 
     private static let orbTrackR:CGFloat=56
     private static let orbArcHalfW:CGFloat=17
 
-    // Angles in flipped coordinates (+Y down: 0° = right, 90° = bottom, 180° = left, 270° = top).
-    // Open C-arc sweeps symmetrically around 180° (left flank), keeping the right side wide open
-    // for the independent vertical telemetry capsule.
     func orbArcAngles(totalItems:Int)->[CGFloat] {
         let count=max(1,min(7,totalItems))
         if count==1 {return [.pi]}
@@ -30,8 +19,6 @@ extension IslandView {
         }
     }
 
-    // Sculpted open C-shaped curved capsule with true circular half-round end caps.
-    // For 1 item, cleanly degenerates into a compact 34pt circular glass orb.
     func orbArcCapsulePath(core:NSPoint,angles:[CGFloat])->CGPath {
         let trackR=Self.orbTrackR
         let halfW=Self.orbArcHalfW
@@ -86,7 +73,7 @@ extension IslandView {
     }
 
     func orbDetailHeight(_ info:EdgeSummary)->CGFloat {
-        (info.limits.isEmpty ? 0:58)+128
+        (info.limits.isEmpty ? 0:58)+140
     }
 
     func orbDetailBox(core:NSPoint,height:CGFloat)->NSRect {
@@ -125,13 +112,11 @@ extension IslandView {
         orbDetailSpec=nil
 
         if p.orbRingVisible {
-            // Layer 2: Dynamic open C-shaped curved Liquid Glass capsule (1..7 items, never a closed donut)
             let angles=orbArcAngles(totalItems:cards.count+1)
             let arcPath=orbArcCapsulePath(core:core,angles:angles)
             let arcBox=arcPath.boundingBoxOfPath
             OrbitGlass.paintSurface(cg,path:arcPath,bounds:arcBox,frost:glassInk,lightStrength:1.05,directional:true)
 
-            // Subtle dashed orbital micro-rail inside multi-node C-arc
             if angles.count>1 && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 cg.saveGState()
                 cg.setStrokeColor((isLightTheme ? rgb(0x0F172A,0.10):rgb(0xFFFFFF,0.09)).cgColor)
@@ -144,7 +129,6 @@ extension IslandView {
                 cg.restoreGState()
             }
 
-            // Agent nodes along the open C-arc (newest/most active at top-leading end)
             for (i,card) in cards.enumerated() {
                 let angle=angles[i]
                 let nx=core.x+cos(angle)*Self.orbTrackR
@@ -154,8 +138,6 @@ extension IslandView {
                     (p.orbSelection==nil && !companionRail && active==card && p.orbActive)
                 let ink=accent(card)
                 if isSelected {
-                    // Refined multi-layer luminous ambient halo clipped cleanly inside the C-arc
-                    // (no connecting line tail to the core, no cheap flat sticker ring).
                     cg.saveGState()
                     cg.addPath(arcPath);cg.clip()
                     if let bloom=CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),
@@ -200,7 +182,6 @@ extension IslandView {
                 }
             }
 
-            // Dedicated Settings node docked cleanly at the tail end of the curved capsule
             if let settingsAngle=angles.last {
                 let sx=core.x+cos(settingsAngle)*Self.orbTrackR
                 let sy=core.y+sin(settingsAngle)*Self.orbTrackR
@@ -214,7 +195,6 @@ extension IslandView {
                 }
             }
 
-            // Layer 3: Independent Right Vertical Liquid Glass Telemetry Capsule (Rate + Memory)
             let hud=orbTelemetryRect(core:core)
             let hudPath=OrbitGlass.continuousPath(hud,radius:22)
             OrbitGlass.paintSurface(cg,path:hudPath,bounds:hud,frost:glassInk,lightStrength:0.98,directional:true)
@@ -231,14 +211,12 @@ extension IslandView {
             }
         }
 
-        // Layer 1a: Center Core Energy Quota Arc (r=32.5pt around the 58pt Black Hole core)
         if p.orbRingVisible || p.orbActive || !cards.isEmpty {
             let energyR:CGFloat=32.5
             cg.saveGState()
             cg.setLineWidth(2.8);cg.setLineCap(.round)
             cg.setStrokeColor(ringTrack.cgColor)
             cg.strokeEllipse(in:r(core.x-energyR,core.y-energyR,energyR*2,energyR*2))
-            // Sci-fi micro degree ticks
             cg.setStrokeColor((isLightTheme ? rgb(0x0F172A,0.16):rgb(0xFFFFFF,0.14)).cgColor)
             cg.setLineWidth(0.75)
             for tick in 0..<12 {
@@ -266,7 +244,6 @@ extension IslandView {
             cg.restoreGState()
         }
 
-        // Layer 1b: Spherical Liquid Glass Lens rim around 58pt core (black hole texture lives in orbCoreLayer)
         let coreBox=r(core.x-29,core.y-29,58,58)
         let corePath=CGPath(ellipseIn:coreBox,transform:nil)
         OrbitGlass.paintSurface(cg,path:corePath,bounds:coreBox,frost:rgb(0x030710,0.46),lightStrength:1.15,directional:true,darkOverride:true)
@@ -274,10 +251,8 @@ extension IslandView {
         tap(coreBox){[unowned self] in controller.show(controller.page.expanded ? .mini:.desk)}
     }
 
-    // Paint Layer 3: Independent Right Vertical Telemetry Capsule (Rate / Quota top + Mac Memory bottom)
     func paintOrbHud(_ box:NSRect) {
         let p=controller.presentation
-        // Top telemetry pod
         if let speed=controller.liveText() {
             let parts=speed.split(separator:" ",maxSplits:1)
             let num=parts.first.map(String.init) ?? speed
@@ -295,9 +270,7 @@ extension IslandView {
             symbol("sparkles",r(box.midX-7,box.minY+9,14,14),mint.withAlphaComponent(0.85),10.5)
             label(tr("待机","IDLE"),r(box.minX+2,box.minY+24,box.width-4,13),8.8,.medium,muted,.center)
         }
-        // Center hairline divider
         fill(r(box.minX+9,box.midY,box.width-18,0.6),rule)
-        // Bottom Mac Memory pod
         if let m=controller.memory {
             let tint=m.pressure==4 ? rgb(0xFF908C):m.pressure==2 ? gold:mint
             symbol("memorychip",r(box.midX-8,box.midY+6,16,13),tint,10)
@@ -308,15 +281,10 @@ extension IslandView {
         }
     }
 
-    // Core Black Hole with GPU-composited starfield twinkle & rotating photon corona shimmer (0% CPU).
     func syncOrbCore() {
         guard orbMini,let box=orbCoreBox,let parent=layer else {
-            if let old=orbCoreLayer {
-                old.removeAllAnimations()
-                old.sublayers?.forEach{$0.removeAllAnimations();$0.contents=nil}
-                old.removeFromSuperlayer()
-                orbCoreLayer=nil
-            }
+            discardAnimation(orbCoreLayer)
+            orbCoreLayer=nil
             return
         }
         let frame=convertToLayer(box)
@@ -331,7 +299,6 @@ extension IslandView {
         root.contentsScale=parent.contentsScale
         let local=CGRect(origin:.zero,size:box.size)
 
-        // Base Gargantua Black Hole texture
         let disk=CALayer()
         disk.frame=local
         disk.contentsScale=parent.contentsScale
@@ -404,7 +371,6 @@ extension IslandView {
                     }
                 }
                 if sparkle {
-                    // Subtle opposing photon-ring glint nodes on accretion plane
                     cg.setFillColor(rgb(0x9CE8FF,0.82).cgColor)
                     cg.fillEllipse(in:r(cx-12.5,cy+1.2,2.6,2.6))
                     cg.setFillColor(rgb(0xFFE0F0,0.78).cgColor)
@@ -475,7 +441,7 @@ extension IslandView {
     }
 
     func syncOrbDetail() {
-        guard orbMini,let (item,core)=orbDetailSpec,let parent=layer else {
+        guard orbMini,let (item,core)=orbDetailSpec,layer != nil else {
             orbDetailLayer?.removeAllAnimations()
             orbDetailLayer?.contents=nil
             orbDetailLayer?.removeFromSuperlayer()
@@ -487,30 +453,16 @@ extension IslandView {
         }
         let data=EdgeSummary(controller,card:item,extras:true)
         let box=orbDetailBox(core:core,height:orbDetailHeight(data))
+        detailUpdated=data.updated
         orbDetailRect=box
         let leftSide=controller.presentation.orbDetailLeft
         orbBridgeRect=leftSide
             ? r(box.maxX-4,min(box.minY,core.y-76),core.x-box.maxX+8,max(box.height,152))
             : r(core.x-4,min(box.minY,core.y-76),box.minX-core.x+8,max(box.height,152))
-        let itemLayer=orbDetailLayer ?? CALayer()
-        let changed=orbDetailKey != item.key || itemLayer.superlayer !== parent
-        itemLayer.contentsScale=parent.contentsScale
-        itemLayer.frame=convertToLayer(box.integral)
-        itemLayer.contents=image(in:box.integral) {
+        orbDetailLayer=detailPatch(orbDetailLayer,box,changed:orbDetailKey != item.key,orb:true) {
             self.paintOrbDetail(item,data:data,box:box)
         }
-        itemLayer.zPosition=4
-        if itemLayer.superlayer !== parent {parent.addSublayer(itemLayer)}
-        orbDetailLayer=itemLayer
         orbDetailKey=item.key
-        #if !VERIFY
-        if changed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let fade=CABasicAnimation(keyPath:"opacity")
-            fade.fromValue=0;fade.toValue=1;fade.duration=0.14
-            fade.timingFunction=CAMediaTimingFunction(name:.easeOut)
-            itemLayer.add(fade,forKey:"orbDetailFade")
-        }
-        #endif
     }
 
     private func paintOrbDetail(_ item:ServiceCard,data:EdgeSummary,box:NSRect) {
@@ -527,11 +479,6 @@ extension IslandView {
         let close=r(x+b-20,y,20,20)
         symbol("xmark",close,muted,10,.semibold)
         tap(close.insetBy(dx:-4,dy:-4)){[unowned self] in controller.presentation.selectOrb(nil)}
-        let subtitle=controller.contextText(item) ?? data.updated.map{tr("更新于 ","Updated ")+edgeAge($0)} ?? tr("本机记录","Local activity")
-        label(subtitle,r(x,y+23,b-86,15),10.5,.medium,muted)
-        if let speed=controller.liveText(item) {
-            rateLabel(speed,r(x+b-84,y+23,84,15),10.5,.right)
-        }
         y=box.minY+60
         if !data.limits.isEmpty {
             let width=data.limits.count>1 ? (b-12)/2:b
@@ -550,17 +497,6 @@ extension IslandView {
             y+=58
         }
         fill(r(x,y,b,0.6),rule)
-        y+=8
-        for (i,n) in [data.today,data.month].enumerated() {
-            let cell=r(x+CGFloat(i)*(b+8)/2,y,(b-8)/2,48)
-            fill(cell,cardWell,10)
-            label(i==0 ? tr("今日 Token","Today"):tr("本月 Token","This month"),
-                  r(cell.minX+10,cell.minY+6,cell.width-16,14),10,.medium,sub)
-            label(edgeNumber(n),r(cell.minX+10,cell.minY+21,cell.width-16,22),15.5,.semibold,text,.left,true)
-            tap(cell){[unowned self] in
-                controller.selectSpan(i==0 ? .today:.month)
-                controller.show(.tokens)
-            }
-        }
+        detailTokenCells(item,data,in:r(x,y+8,b,60))
     }
 }

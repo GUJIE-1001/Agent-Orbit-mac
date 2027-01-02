@@ -3,6 +3,7 @@ import AppKit
 final class Controller:NSObject,NSApplicationDelegate {
     private lazy var window=TopPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private lazy var canvas=IslandView(self)
+    private(set) var pulse:PulseStage?
     lazy var presentation=OrbitPresentation(self,testing:testing)
     private lazy var alertView=IslandView(self,alert:true)
     private var alertPanel:TopPanel?
@@ -33,12 +34,12 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private var standalone:Bool {presentation.mode == .window}
     private var standaloneHidden:Bool {
-        standalone && (NSApp.isHidden || presentation.main?.isMiniaturized == true || presentation.main?.isVisible != true)
+        standalone && (NSApp.isHidden || (pulse?.full != true && (presentation.main?.isMiniaturized == true || presentation.main?.isVisible != true)))
     }
     private var canShowAlert:Bool {page == .mini || (standalone && (page.expanded || standaloneHidden) && notice==nil)}
     private var unreadWhileMinimized=0
-    private var bannerHovered=false
     private let tokenQueue=DispatchQueue(label:"local.island.tokens",qos:.utility)
+    let usageGuard=UsageGuard()
     let output=OutputMonitor()
     let codeActivity=CodeActivity()
     func liveText(_ item:ServiceCard?=nil)->String? {
@@ -70,7 +71,42 @@ final class Controller:NSObject,NSApplicationDelegate {
     private lazy var accountDue:Date=testing ? .distantFuture:.distantPast
     private var readingAccount=false
     var pendingAccount:Bool {readingAccount && book.account==nil && span != .today}
-    private(set) var book=TokenBook()
+    // Only the two small summaries shared by dashboard surfaces. A new
+    // ledger, provider reading, source selection or local hour expires both.
+    private struct SummaryKey:Equatable {
+        let calendar:Calendar,native:Set<Agent>,revision:UInt,deepAPI:Bool
+    }
+    private var summaryKey:SummaryKey?
+    private var summaryHour=DateInterval()
+    private var summaries=[TokenSpan:TokenSeries]()
+    private var dailyAPI:(byCard:[ServiceCard:String],price:String?,tokens:String)?
+    private func expireSummaries() {dailyAPI=nil;summaries.removeAll()}
+    private(set) var book=TokenBook() {didSet {expireSummaries()}}
+    private func checkSummaries(_ now:Date,_ calendar:Calendar) {
+        let key=SummaryKey(calendar:calendar,native:services.native,revision:providers.historyRevision,deepAPI:providers.modes[.deepseek] != nil)
+        if key==summaryKey && now>=summaryHour.start && now<summaryHour.end {return}
+        expireSummaries()
+        summaryKey=key
+        summaryHour=calendar.dateInterval(of:.hour,for:now) ?? DateInterval()
+    }
+    func todayAPIValue(_ card:ServiceCard?=nil)->String? {
+        let now=Date(),calendar=Calendar.current
+        checkSummaries(now,calendar)
+        if dailyAPI==nil {
+            let ledger=ReviewLedger(book:book,providers:providers.history,available:services.native,
+                                    deepAPI:providers.modes[.deepseek] != nil,range:ReviewLedger.period(.today,now:now,calendar:calendar),calendar:calendar)
+            let values=ledger.apiValues().filter{$0.value.dollars != nil}
+            dailyAPI=(values.compactMapValues{ModelPricing.compact($0.dollars)},
+                      ModelPricing.compact(values.isEmpty ? nil:values.values.reduce(0){$0+($1.dollars ?? 0)}),
+                      exact(values.isEmpty ? nil:values.values.reduce(0){$0+$1.tokens}))
+        }
+        if let card {return dailyAPI?.byCard[card]}
+        return dailyAPI?.price
+    }
+    func pulseUsage()->(String,String) {
+        let api=todayAPIValue() ?? "—"
+        return (dailyAPI?.tokens ?? "—",api)
+    }
     private(set) var indexed=false
     private(set) var span:TokenSpan = .week
     private(set) var filter:Agent?
@@ -219,20 +255,23 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var suspended=false
     private var activeDashboard:Bool {page.dashboard && !suspended && !canvas.rankingOpen}
     private var needsMemory:Bool {
-        !suspended && (activeDashboard || (presentation.mode == .edge && presentation.expanded) || (presentation.mode == .orb && presentation.orbRingVisible))
+        !suspended && ((activeDashboard && !canvas.hidesMemory) || (presentation.mode == .edge && presentation.expanded) || (presentation.mode == .orb && presentation.orbRingVisible))
     }
     func updateVisibility() {
-        let idle=standalone && (NSApp.isHidden || presentation.main?.isMiniaturized==true)
+        let idle=standalone && (NSApp.isHidden || (pulse?.full != true && presentation.main?.isMiniaturized==true))
         if !idle && unreadWhileMinimized>0 {
             unreadWhileMinimized=0
             syncDockBadge()
         }
         guard idle != suspended else {return}
         suspended=idle
-        if idle {canvas.rankings.pause()}
+        pulse?.visibilityChanged()
+        if !idle,pulse?.full==true {takeGalaxyAlerts();pulse?.refresh()}
+        if idle {canvas.rankings.pause();canvas.releaseReview()}
         watchOutput()
         configureTimers()
         syncDockBadge()
+        if !idle && page == .pulse && canShowAlert && !queued.isEmpty {advance()}
         if !idle && page.dashboard {
             if activeDashboard {loadTokens()}
             redraw()
@@ -257,13 +296,20 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var lastAccess=false
     private var hasUsageWindow=false
     private var queued=[Notice]()
-    private var permissionObservers=[Agent:PermissionObserver]()
+    private var permissionObservers=[pid_t:PermissionObserver]()
     private var permissions=[Agent:[PermissionRequest]]()
     private var waiting=[Attention]()
     private var acknowledged=[Attention]()
+    // Opening the source silences its reminder. Only resolution clears the inbox.
+    private var inboxRequests=[Attention]()
+    private var deciding=[UUID:Attention]()
     private(set) var interactivePrompts=[InteractivePrompt]()
+    var inbox:[InboxItem] {
+        let now=Date()
+        return inboxRequests.map(InboxItem.desktop)+interactivePrompts.reversed().filter{$0.isPending(at:now)}.map(InboxItem.hook)+journal.pendingItems.map(InboxItem.client)
+    }
     var pendingRequest:Attention? {waiting.first}
-    var pendingInteractive:InteractivePrompt? {interactivePrompts.first}
+    var pendingInteractive:InteractivePrompt? {interactivePrompts.first{$0.isPending()}}
     #if VERIFY
     private let testing=true
     #else
@@ -283,6 +329,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     private var synced=false
     private(set) var loading=false
     private(set) var detail=false
+    lazy var orbitProfile=OrbitProfile.local()
     var tokensBusy:Bool {!indexed && indexing}
     var jobs:[Job] {data.jobs+secondary.filter{job in !data.jobs.contains{$0.agent==job.agent}}+codeActivity.jobs}
 
@@ -300,6 +347,10 @@ final class Controller:NSObject,NSApplicationDelegate {
            NSRunningApplication.runningApplications(withBundleIdentifier:bundle).contains(where:{$0.processIdentifier != getpid()}) {
             NSApp.terminate(nil);return
         }
+        // Finish setup before restoring any of the five presentation modes.
+        if !testing,orbitProfile.current==nil,!orbitProfile.edit() {
+            NSApp.terminate(nil);return
+        }
         window.prepare(canvas)
         presentation.refreshApps()
         if !testing,let saved=DisplayMode(rawValue:defaults.string(forKey:"orbit.displayMode") ?? "") {
@@ -314,6 +365,8 @@ final class Controller:NSObject,NSApplicationDelegate {
         clientWindows.event={ [weak self] in self?.providerTurn($0,source:.window) }
         providers.apiTask={ [weak self] in self?.providerTurn($0,source:.request) }
         providers.liveOutput={ [weak self] row in self?.output.request(row) }
+        usageGuard.onAlert={ [weak self] alert in self?.push(.guardAlert(alert)) }
+        usageGuard.connect(output)
         output.changed={ [weak self] in
             guard let self else {return}
             self.presentation.update()
@@ -348,10 +401,15 @@ final class Controller:NSObject,NSApplicationDelegate {
         providers.changed={ [weak self] in
             guard let self else {return}
             self.updateServices()
+            for (id,reading) in self.providers.readings where self.providers.problems[id]==nil {
+                if let limit=reading.quotaWindows.first(where:{$0.minutes==300}) {
+                    self.usageGuard.quota(.provider(id),left:Int(ceil(limit.left)),reset:limit.reset,at:reading.date)
+                }
+            }
             if self.page == .mini {self.resetFocus()}
             self.redraw()
         }
-        providers.low={ [weak self] id,limit in self?.push(.providerLow(id,limit)) }
+        providers.low={ [weak self] id,limit in if limit.minutes != 300 {self?.push(.providerLow(id,limit))} }
         codeActivity.sessionsChanged={ [weak self] live in
             guard let self else {return}
             self.presentation.syncClaudeSessions(active:!live.isEmpty)
@@ -515,6 +573,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if args.contains("--initial-sync") {sync.manual()}
         mainTimer=timer(60,5){[weak self] in
             guard let self=self else {return}
+            self.taskPort.pruneInteractive(now:Date())
             self.monitor.refresh()
             self.configureProviderTasks()
             self.providers.refreshVisible(dashboard:self.activeDashboard)
@@ -533,7 +592,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             if self.activeDashboard && self.page == .desk {
                 self.visible.readClaudePlan()
             }
-            if self.activeDashboard && self.page == .tokens {self.loadAccount()}
+            if self.activeDashboard && self.page == .tokens && self.canvas.review.tab == .trend {self.loadAccount()}
             self.configureTimers()
         }
         #endif
@@ -561,7 +620,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         queued.removeAll(where:stale)
         if let notice,stale(notice) {dismissBanner()}
-        if !removed.isEmpty {updateJobs()}
+        if !removed.isEmpty {updateJobs();syncDockBadge()}
         if !testing {
             taskPort.start()
             completion.watch(modes)
@@ -613,11 +672,13 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
         if page == .mini {resetFocus()}
         if page == .tasks {configureTimers()}
-        redraw()
+        syncDockBadge();redraw()
     }
     func openTask(_ task:ProviderTask) {
         journal.acknowledge(task)
         if task.state.waiting {
+            if notice?.task?.id==task.id {dismissBanner()}
+            syncDockBadge();redraw()
             queued.removeAll{$0.task?.id==task.id}
         }
         if !testing {
@@ -657,11 +718,16 @@ final class Controller:NSObject,NSApplicationDelegate {
             }
         }
     }
+    func guardChanged() {
+        watchOutput()
+        redraw()
+    }
     private func watchOutput() {
         guard !testing else {return}
-        if !suspended && (page == .banner || page == .preferences) {return}
+        if !suspended && (page == .banner || page == .preferences) && !usageGuard.hasActivityRules {return}
         let visible=(!suspended && page.dashboard) || (page == .mini && (presentation.mode == .menu || presentation.mode == .edge || presentation.mode == .orb || compactVisible))
-        output.watch(visible ? services.native:[],providers:visible ? Set(providers.enabled):[])
+        let needed=visible || usageGuard.hasActivityRules
+        output.watch(needed ? services.native:[],providers:needed ? Set(providers.enabled):[])
     }
     @discardableResult
     private func refreshServiceOrder()->Bool {
@@ -761,7 +827,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     @objc private func activeChanged() {
         let app=NSWorkspace.shared.frontmostApplication,id=app?.bundleIdentifier
-        if id==Bundle.main.bundleIdentifier {return}
+        if id==Bundle.main.bundleIdentifier {if standalone {syncAttention()};return}
         let changed=foregroundID != nil && foregroundID != id
         let lastApp=foreground
         foregroundID=id
@@ -813,9 +879,11 @@ final class Controller:NSObject,NSApplicationDelegate {
         let current=candidate.flatMap{services.cards.contains(.provider($0)) ? $0:nil}
         let live=target == nil ? journal.active.first?.provider:nil
         providerFocus=pendingRequest == nil ? pendingTurn?.provider ?? live ?? current:nil
-        compactVisible=target != nil || providerFocus != nil
+        compactVisible=target != nil || providerFocus != nil || pendingInteractive != nil
         if let target=target {focus=target}
-        if pendingRequest==nil,pendingTurn==nil,(foreground==nil || foreground != exposed) {
+        if pendingRequest==nil,let card=pendingInteractive?.card {
+            if case .native(let a)=card {focus=a;providerFocus=nil}
+        } else if pendingRequest==nil,pendingTurn==nil,(foreground==nil || foreground != exposed) {
             if let active=jobs.first,!jobs.contains(where:{$0.agent==target}),providers.active==nil {
                 providerFocus=nil;focus=active.agent
             } else if jobs.isEmpty,let active=journal.active.first {providerFocus=active.provider}
@@ -870,7 +938,8 @@ final class Controller:NSObject,NSApplicationDelegate {
                     self.memory=MemorySample.read()
                     let now=self.memory
                     if (self.detail && before?.details != now?.details) || before?.value != now?.value || before?.pressure != now?.pressure {
-                        if self.presentation.mode == .notch {self.canvas.updateMemory()}
+                        if self.canvas.wide {self.canvas.updateRate()}
+                        else if self.presentation.mode == .notch {self.canvas.updateMemory()}
                         else if self.canvas.orbMini && self.presentation.orbRingVisible {self.canvas.updateRate()}
                         else {
                             self.canvas.needsDisplay=true
@@ -931,6 +1000,41 @@ final class Controller:NSObject,NSApplicationDelegate {
         returnMode=presentation.mode
         transition(to:.window)
     }
+    func openPulse(fullScreen:Bool=false) {
+        let direct = !standalone
+        let screen=presentation.screen
+        if direct {openWorkspace()}
+        guard standalone else {return}
+        if page != .pulse {show(.pulse,activate:true)}
+        if fullScreen {pulse?.expand(screen:screen,fromCompact:direct)}
+    }
+    // The embedded galaxy uses the ordinary non-activating notch banner.
+    // Only the fullscreen surface owns in-scene interactions.
+    func takeGalaxyAlerts() {
+        guard let pulse,pulse.full else {return}
+        if let current=notice {stopStandaloneAlert();pulse.receive(current)}
+        for item in queued {pulse.receive(item)}
+        queued.removeAll()
+    }
+    func restoreGalaxyAlerts(_ requests:[InboxItem]) {
+        guard page == .mini || (pulse?.full==false && page == .pulse) else {return}
+        let live=inbox
+        for item in requests where live.contains(item) {
+            switch item {
+            case .desktop(let req):
+                if waiting.contains(req),notice?.attention != req,!queued.contains(where:{$0.attention==req}) {queued.append(.attention(req))}
+            case .hook(let hook):
+                if notice?.interactive != hook,!queued.contains(where:{$0.interactive==hook}) {queued.append(.interactive(hook))}
+            case .client(let task):
+                if notice?.task != task,!queued.contains(where:{$0.task==task}) {queued.append(.providerTask(task))}
+            }
+        }
+        if canShowAlert {advance()}
+    }
+    private func closePulse() {
+        pulse?.stop()
+        pulse=nil
+    }
     func switchDisplay(_ mode:DisplayMode) {
         returnMode=nil
         presentation.savePreference(mode)
@@ -939,6 +1043,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private func transition(to mode:DisplayMode,collapsed:Bool=false) {
         guard presentation.mode != mode else {return}
+        closePulse()
         if let old=outside {NSEvent.removeMonitor(old);outside=nil}
         pauseHover()
         stopStandaloneAlert()
@@ -951,8 +1056,11 @@ final class Controller:NSObject,NSApplicationDelegate {
         presentation.configure(mode)
         let target:Page=collapsed || mode == .menu || mode == .edge || mode == .orb ? .mini:.desk
         show(target,activate:mode == .window && target.expanded)
+        syncDockBadge()
     }
-    func show(_ next:Page,activate:Bool=false) {
+    func show(_ next:Page,activate:Bool=false,recap:Bool=false) {
+        guard next != .pulse || standalone else {return}
+        if next != .pulse {closePulse()}
         if next == .mini,standalone,let previous=returnMode {
             returnMode=nil
             transition(to:previous,collapsed:true)
@@ -974,9 +1082,10 @@ final class Controller:NSObject,NSApplicationDelegate {
             bannerTimer?.invalidate();bannerTimer=nil
             notice=nil
         }
+        if next != .preferences {canvas.guardOpen=false}
         if next == .preferences {back=old.dashboard ? old:.desk}
         if next == .desk && old != .desk {services.openHome()}
-        if old != next {canvas.resetWorkspaceScroll()}
+        if old != next {canvas.resetWorkspaceScroll();canvas.review.reset();canvas.advisor.reset();canvas.timeline.reset()}
         if next != .desk && next != .tokens {services.frozen=false}
         if next.dashboard {
             if !old.dashboard {updateServices();detectServices()}
@@ -986,7 +1095,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         if next.dashboard && !testing && !canvas.rankingOpen {providers.refreshVisible(dashboard:true)}
         if next == .tokens {
             if canvas.workspace {canvas.revealChoice()}
-            loadAccount()
+            if !recap {loadAccount()}
         }
         if next == .mini {
             detail=false
@@ -1083,7 +1192,7 @@ final class Controller:NSObject,NSApplicationDelegate {
         let width:CGFloat,height:CGFloat
         switch page {
         case .mini:width=cutout+180;height=top
-        case .desk,.tasks,.tokens,.providers:
+        case .desk,.tasks,.tokens,.providers,.pulse:
             width=min(s.frame.width-12,max(796,cutout+560))
             height=top+(page == .providers ? 396:310)
         case .preferences:width=max(528,cutout+210);height=top+342
@@ -1105,6 +1214,15 @@ final class Controller:NSObject,NSApplicationDelegate {
         guard showPanel,!suspended,!window.closing else {return}
         if companion != nil {companionRail()}
         canvas.glass.install(in:canvas)
+        if page == .pulse && standalone {
+            let frame=r(196,38,canvas.w-210,canvas.h-52)
+            if pulse==nil {
+                let stage=PulseStage(self,frame:frame)
+                pulse=stage
+                canvas.addSubview(stage)
+            }
+            pulse?.sync(frame:frame)
+        }
         canvas.prepareLists()
         canvas.needsDisplay=true
         refreshAccessibility()
@@ -1131,6 +1249,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             else {text=tr("星轨提醒","Agent Orbit notification")}
         case .preferences:text=tr("设置，语言，显示方式，退出插件","Settings, language, display mode, quit")+" · "+presentation.mode.title
         case .tasks:text=tr("进行中","Running")+" \(runningCount)   "+tr("最近结束","Recent")+" \(recentCount)"
+        case .pulse:text=tr("脉冲星河","Pulse Galaxy")
         case .tokens:return // The chart sets its label from the already computed series.
         default:
             let shown=canvas.workspace ? (presentation.mode == .edge ? [canvas.inspected].compactMap{$0}:services.cards):Array(services.visible)
@@ -1149,7 +1268,8 @@ final class Controller:NSObject,NSApplicationDelegate {
     func closeSettings(){show(back)}
     func toggleMemory(){
         detail.toggle()
-        if presentation.mode == .notch {canvas.updateMemory()}
+        if canvas.wide {canvas.updateRate()}
+        else if presentation.mode == .notch {canvas.updateMemory()}
         else {canvas.needsDisplay=true}
     }
     func chooseLanguage(_ english:Bool) {
@@ -1176,7 +1296,8 @@ final class Controller:NSObject,NSApplicationDelegate {
         providers.chartFilter=id
         services.reveal(.provider(id))
         if let period {span=period}
-        if span != .all,providers.totals[id] != nil,usage(span,filtered:true).providers[id]==nil {span = .all}
+        if canvas.review.tab == .trend,span != .all,providers.totals[id] != nil,
+           usage(span,filtered:true).providers[id]==nil {span = .all}
         redraw()
     }
     func providerSettings(_ id:ProviderID?=nil) {
@@ -1193,8 +1314,17 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
     }
     func usage(_ span:TokenSpan,filtered:Bool=false,daily:Bool=false)->TokenSeries {
-        book.series(span,agent:filtered ? filter:nil,providers:providers.history,selected:filtered ? providers.chartFilter:nil,
-                    deepAPI:providers.modes[.deepseek] != nil,available:services.native,daily:daily)
+        let now=Date(),calendar=Calendar.current
+        let shared = !filtered && !daily && (span == .today || span == .week)
+        if shared {
+            checkSummaries(now,calendar)
+            if let cached=summaries[span] {return cached}
+        }
+        let result=book.series(span,agent:filtered ? filter:nil,now:now,calendar:calendar,
+                               providers:providers.history,selected:filtered ? providers.chartFilter:nil,
+                               deepAPI:providers.modes[.deepseek] != nil,available:services.native,daily:daily)
+        if shared {summaries[span]=result}
+        return result
     }
     func openClient(_ card:ServiceCard) {
         guard !testing else {return}
@@ -1260,9 +1390,47 @@ final class Controller:NSObject,NSApplicationDelegate {
             if page.dashboard || page == .banner {canvas.updateTokens()}
         }
     }
+    // Take an immutable index snapshot on its owner queue. Never hold that
+    // queue while decoding logs, or start a scan on an ordinary redraw.
+    func reviewUsage<Value>(_ range:DateInterval,request:Operation,prepare:@escaping ([UsageFact])->Value,
+                            deliver:@escaping (Value)->Void) {
+        guard standalone,!suspended,page == .tokens || (page == .tasks && canvas.timeline.open) else {return}
+        let deep=providers.modes[.deepseek] != nil
+        #if VERIFY
+        let ledger=ReviewLedger(book:book,providers:providers.history,available:services.native,deepAPI:deep,range:range)
+        deliver(prepare(ledger.reconcile([])))
+        #else
+        if !indexing {loadTokens(full:!indexed)}
+        tokenQueue.async { [weak self] in
+            guard let self,!request.isCancelled else {return}
+            let read=self.index.nativeFactReader(since:range.start,deepAPI:deep)
+            // The serial index queue enqueues the matching book update first.
+            // Capture it after that update, including on the very first scan.
+            DispatchQueue.main.async { [weak self] in
+                guard let self,!request.isCancelled else {return}
+                let localBook=self.book,history=self.providers.history,available=self.services.native
+                UsageReview.queue.async {
+                    guard !request.isCancelled else {return}
+                    let ledger=ReviewLedger(book:localBook,providers:history,available:available,deepAPI:deep,range:range)
+                    let cancelled={request.isCancelled}
+                    var rows=autoreleasepool {read(cancelled)}
+                    guard !cancelled() else {return}
+                    let local=LocalUsageIndex(root:fm.homeDirectoryForCurrentUser,environment:ProcessInfo.processInfo.environment)
+                    rows+=autoreleasepool {local.facts(Set(history.keys),cancelled:cancelled)}
+                    guard !cancelled() else {return}
+                    let result=prepare(ledger.reconcile(rows))
+                    DispatchQueue.main.async {if !request.isCancelled {deliver(result)}}
+                }
+            }
+        }
+        #endif
+    }
     func taskFiles(_ job:Job,_ deliver:@escaping ([(URL,Int)])->Void) {
         if job.agent == .openAI {
             tokenQueue.async { [weak self] in deliver(self?.index.taskSources(job.id) ?? []) }
+        } else if book.taskFiles[job.id]==nil && (job.isGeminiCLI || job.isClaudeCode || job.isGravity) {
+            let total=tokens(for:job)
+            tokenQueue.async { [weak self] in deliver(self?.index.sessionFiles(for:job,total:total) ?? []) }
         } else {
             deliver(book.taskFiles[job.id].map{[($0,book.tokens(for:job) ?? 0)]} ?? [])
         }
@@ -1271,6 +1439,18 @@ final class Controller:NSObject,NSApplicationDelegate {
     func open(_ a:Agent) {
         show(.mini)
         if !testing {a.openApp()}
+    }
+    func reviewCompletion(_ job:Job) {
+        guard job.agent == .openAI,let thread=job.threadID,
+              let url=URL(string:"codex://threads/"+thread.uuidString.lowercased()),
+              let client=NSWorkspace.shared.urlForApplication(withBundleIdentifier:Agent.openAI.bundle) else {
+            open(job.agent)
+            return
+        }
+        show(.mini)
+        if !testing {
+            NSWorkspace.shared.open([url],withApplicationAt:client,configuration:NSWorkspace.OpenConfiguration())
+        }
     }
     func checkUltra() {
         guard !testing,let q=data.gemini,q.plan?.hasPrefix("Ultra")==true,let week=q.second else {return}
@@ -1308,7 +1488,7 @@ final class Controller:NSObject,NSApplicationDelegate {
     // Only the multi-day chart needs the account history. Switching filters
     // shares one in-flight request, with no background polling while closed.
     private func loadAccount() {
-        guard page == .tokens,services.native.contains(.openAI),providers.chartFilter==nil,span != .today,!readingAccount,Date()>=accountDue else {return}
+        guard page == .tokens,canvas.review.tab == .trend,services.native.contains(.openAI),providers.chartFilter==nil,span != .today,!readingAccount,Date()>=accountDue else {return}
         readingAccount=true
         LiveQuery.queue.async { [weak self] in
             let profile=autoreleasepool {LiveQuery.usage().flatMap{AccountTokens($0)}}
@@ -1452,7 +1632,7 @@ final class Controller:NSObject,NSApplicationDelegate {
                     return q?.primary != next?.primary || q?.week != next?.week || q?.plan != next?.plan ||
                         previous.timestamp(a).map{Int($0.timeIntervalSince1970/60)} != state.timestamp(a).map{Int($0.timeIntervalSince1970/60)}
                 }
-        case .tasks:
+        case .tasks,.pulse:
             needsPaint=previous.jobs != state.jobs || !events.isEmpty ||
                 (minuteChanged && !Calendar.current.isDateInToday(previousTime))
         case .tokens:
@@ -1494,7 +1674,10 @@ final class Controller:NSObject,NSApplicationDelegate {
     private func checkQuota(_ old:Snapshot) {
         for agent in Agent.allCases where services.native.contains(agent) {
             guard let q=data.quota(agent),-q.date.timeIntervalSinceNow<3600 else {continue}
-            for limit in [q.first,q.second].compactMap({$0}) where limit.left<=10 {
+            if let limit=overviewQuota(agent)?.limits(agent).first(where:{$0.minutes==300}) {
+                usageGuard.quota(.native(agent),left:limit.left,reset:limit.reset,at:q.date)
+            }
+            for limit in [q.first,q.second].compactMap({$0}) where limit.minutes != 300 && limit.left<=10 {
                 let key="alert-\(agent.rawValue)-\(limit.minutes)"
                 let mark="\(Int(limit.reset.timeIntervalSince1970))-\(limit.left==0 ? 0:10)"
                 if defaults.string(forKey:key) != mark {
@@ -1507,37 +1690,60 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
     private func refreshPermissionClients() {
         guard !testing else {return}
-        let enabled=visible.enabled
+        var clients=[pid_t:Agent]()
+        if visible.enabled {
+            for agent in Agent.allCases {
+                for app in agent.runningApps() where app.activationPolicy == .regular && !app.isTerminated {
+                    clients[app.processIdentifier]=agent
+                }
+            }
+        }
+        permissionObservers=permissionObservers.filter{clients[$0.key]==$0.value.agent}
         for agent in Agent.allCases {
-            let client=enabled ? agent.runningApps().first:nil
-            if permissionObservers[agent]?.pid==client?.processIdentifier {continue}
-            permissionObservers[agent]=nil
-            permissions[agent]=nil
-            guard let pid=client?.processIdentifier else {continue}
-            permissionObservers[agent]=PermissionObserver(agent,pid) { [weak self] list in
-                guard let self,self.permissionObservers[agent]?.pid==pid else {return}
-                self.permissions[agent]=list
+            permissions[agent]?.removeAll{clients[$0.pid] != agent}
+        }
+        for (pid,agent) in clients where permissionObservers[pid]==nil {
+            permissionObservers[pid]=PermissionObserver(agent,pid) { [weak self] list in
+                guard let self,self.permissionObservers[pid]?.agent==agent else {return}
+                self.permissions[agent,default:[]].removeAll{$0.pid==pid}
+                self.permissions[agent,default:[]].append(contentsOf:list)
                 self.syncAttention()
             }
         }
         syncAttention()
     }
     private func syncAttention() {
-        let front=foreground==exposed ? foreground:nil
+        let orbitActive=standalone && !testing && NSWorkspace.shared.frontmostApplication?.processIdentifier==getpid()
+        let front=foreground==exposed && !orbitActive ? foreground:nil
         let live=jobs
-        for (agent,observer) in permissionObservers {
-            if front==agent {permissions[agent]=nil}
-            observer.update(background:front != agent,jobs:live.filter{$0.agent==agent})
+        let frontPID=front==nil ? nil:NSWorkspace.shared.frontmostApplication?.processIdentifier
+        for (pid,observer) in permissionObservers {
+            let agent=observer.agent,background=front != agent || frontPID != pid
+            if !background {permissions[agent]?.removeAll{$0.pid==pid}}
+            observer.update(background:background,jobs:live.filter{$0.agent==agent})
         }
         var incoming=Agent.allCases.flatMap{permissions[$0] ?? []}.map(Attention.permission)
         for job in live where job.isGravity || job.isClaudeCode || (job.agent == .openAI && job.threadID != nil) {
-            if let key=job.questionID {incoming.append(.question(job,key))}
+            guard let primary=job.questionID else {continue}
+            for key in [primary]+job.otherQuestionIDs {
+                let item=Attention.question(job,key)
+                if !incoming.contains(item) {incoming.append(item)}
+            }
         }
         acknowledged.removeAll{!incoming.contains($0)}
-        incoming.removeAll{$0.agent==front || acknowledged.contains($0)}
-        guard incoming != waiting else {return}
+        deciding=deciding.filter{incoming.contains($0.value)}
+        let requests=incoming.filter{!deciding.values.contains($0)}
+        let inboxChanged=requests != inboxRequests
+        inboxRequests=requests
+        incoming.removeAll{item in
+            if acknowledged.contains(item) {return true}
+            if case .permission(let req)=item,!testing {return req.pid==frontPID}
+            return item.agent==front
+        }
+        guard incoming != waiting || inboxChanged else {return}
         let added=incoming.filter{!waiting.contains($0)}
         waiting=incoming
+        defer {syncDockBadge();if page == .tasks || page == .mini {resetFocus();redraw()}}
         queued.removeAll{if case .attention(let item)=$0 {return !incoming.contains(item)};return false}
         let urgent=added.map(Notice.attention)
         queued.insert(contentsOf:urgent,at:0)
@@ -1552,29 +1758,43 @@ final class Controller:NSObject,NSApplicationDelegate {
         }
     }
     func openRequest(_ item:Attention) {
-        guard waiting.contains(item) else {return}
-        acknowledged.append(item)
+        guard inboxRequests.contains(item) else {return}
+        if !acknowledged.contains(item) {acknowledged.append(item)}
         syncAttention()
         syncDockBadge()
         if !testing {item.reveal()}
     }
 
-    func decidePermission(_ request:PermissionRequest,approve:Bool) {
+    func decidePermission(_ request:PermissionRequest,approve:Bool,inPlaceFailure:(()->Void)?=nil) {
         let item=Attention.permission(request)
-        if waiting.contains(item) {acknowledged.append(item)}
+        guard !deciding.values.contains(item),inboxRequests.contains(item),request.canActInPlace,(approve ? request.allowControl:request.denyControl) != nil else {return}
+        if !acknowledged.contains(item) {acknowledged.append(item)}
+        let ticket=UUID()
+        deciding[ticket]=item
         syncAttention()
         if case .attention(let current)=notice,current==item {dismissBanner()}
         syncDockBadge()
         guard !testing else {return}
-        request.decide(approve) { ok in
-            if !ok {request.reveal()}
+        request.decide(approve) { [weak self] ok in
+            // A successful AX press is not confirmation from the client.
+            // Give the observer one fallback scan, then restore a request
+            // that is still outstanding. Never press a second time.
+            let restore={ [weak self] in
+                guard let self,self.deciding.removeValue(forKey:ticket)==item else {return}
+                self.acknowledged.removeAll{$0==item}
+                self.syncAttention()
+                if let inPlaceFailure {inPlaceFailure()} else if !ok {request.reveal()}
+            }
+            if ok {DispatchQueue.main.asyncAfter(deadline:.now()+4,execute:restore)}
+            else {restore()}
         }
     }
 
     @discardableResult
     func receiveInteractivePrompt(_ prompt:InteractivePrompt)->Bool {
-        guard interactivePrompts.count<8,!interactivePrompts.contains(where:{$0.id==prompt.id}) else {return false}
+        guard prompt.isPending(),interactivePrompts.count<8,!interactivePrompts.contains(where:{$0.id==prompt.id}) else {return false}
         interactivePrompts.insert(prompt,at:0)
+        defer {if page == .tasks {redraw()}}
         queued.insert(.interactive(prompt),at:0)
         if let current=notice,!current.urgent {
             queued.append(current)
@@ -1589,28 +1809,28 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
 
     func cancelInteractivePrompt(_ id:String) {
+        guard interactivePrompts.contains(where:{$0.id==id}) else {return}
+        defer {if page == .tasks || page == .mini {resetFocus();redraw()}}
         interactivePrompts.removeAll{$0.id==id}
         queued.removeAll{$0.interactive?.id==id}
         if notice?.interactive?.id==id {dismissBanner()}
-        else {resetFocus();redraw()}
         syncDockBadge()
     }
 
     func resolveInteractive(_ prompt:InteractivePrompt,decision:InteractivePrompt.Decision) {
-        interactivePrompts.removeAll{$0.id==prompt.id}
-        queued.removeAll{$0.interactive?.id==prompt.id}
-        taskPort.resolveInteractive(prompt.id,decision:decision)
-        if notice?.interactive?.id==prompt.id {dismissBanner()}
-        else {resetFocus();redraw()}
-        syncDockBadge()
+        guard interactivePrompts.contains(prompt),prompt.accepts(decision) else {return}
+        if prompt.isPending() {taskPort.resolveInteractive(prompt.id,decision:decision)}
+        cancelInteractivePrompt(prompt.id)
     }
 
     func replyToInteractive(_ prompt:InteractivePrompt) {
-        guard !testing else {resolveInteractive(prompt,decision:.reply("OK"));return}
-        pauseBannerAutoDismiss(true)
+        guard !testing,prompt.isPending(),interactivePrompts.contains(prompt),prompt.kind == .question else {return}
+        let paused=notice?.interactive==prompt
+        if paused {pauseBannerAutoDismiss(true)}
+        defer {if paused,notice?.interactive==prompt {pauseBannerAutoDismiss(false)}}
         let alert=NSAlert()
-        alert.messageText=prompt.displayName+" · "+prompt.headline
-        alert.informativeText=prompt.caption
+        alert.messageText=prompt.hookLabel+" · "+prompt.headline
+        alert.informativeText=([prompt.caption]+prompt.options).joined(separator:"\n")
         let field=NSTextField(frame:NSRect(x:0,y:0,width:320,height:24))
         field.placeholderString=tr("输入回答后按回车发送…","Type your reply…")
         alert.accessoryView=field
@@ -1623,7 +1843,6 @@ final class Controller:NSObject,NSApplicationDelegate {
             let answer=field.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             if !answer.isEmpty {resolveInteractive(prompt,decision:.reply(answer));return}
         }
-        pauseBannerAutoDismiss(false)
     }
 
     func showInteractivePrompt() {
@@ -1633,7 +1852,6 @@ final class Controller:NSObject,NSApplicationDelegate {
     }
 
     func pauseBannerAutoDismiss(_ paused:Bool) {
-        bannerHovered=paused
         guard !testing,let current=notice else {return}
         bannerTimer?.invalidate()
         bannerTimer=nil
@@ -1648,7 +1866,7 @@ final class Controller:NSObject,NSApplicationDelegate {
             if NSApp.dockTile.badgeLabel != nil {NSApp.dockTile.badgeLabel=nil}
             return
         }
-        let urgentCount=waiting.count+interactivePrompts.count+(pendingTurn != nil ? 1:0)
+        let urgentCount=inbox.count
         let count=urgentCount+(standaloneHidden ? unreadWhileMinimized:0)
         NSApp.dockTile.badgeLabel=count>0 ? String(count):nil
     }
@@ -1666,8 +1884,13 @@ final class Controller:NSObject,NSApplicationDelegate {
         display(queued.removeFirst())
     }
     private func display(_ message:Notice) {
+        if let pulse,pulse.full,testing || !standaloneHidden {
+            pulse.receive(message)
+            takeGalaxyAlerts()
+            pulse.refresh()
+            return
+        }
         notice=message
-        bannerHovered=false
         let bannerWidth:CGFloat=message.hasInlineActions ? 484:464
         if standalone && (page.expanded || standaloneHidden),let screen=presentation.screen {
             if alertPanel==nil {
@@ -1690,13 +1913,38 @@ final class Controller:NSObject,NSApplicationDelegate {
     private func stopStandaloneAlert() {
         guard let panel=alertPanel else {return}
         bannerTimer?.invalidate();bannerTimer=nil
-        bannerHovered=false
         panel.withdraw(alertView)
         alertPanel=nil;notice=nil
         syncDockBadge()
     }
     func dismissBanner() {
+        guard notice != nil else {return}
         if alertPanel != nil {stopStandaloneAlert();advance()}
         else {show(.mini);syncDockBadge()}
+    }
+}
+
+extension Controller {
+    func recapFees()->[ServiceCard:Double] {
+        var fees=[ServiceCard:Double]()
+        for card in services.cards {
+            #if VERIFY
+            fees[card]=suggestedFee(card)?.usd
+            #else
+            fees[card]=SubscriptionFees.value(card) ?? suggestedFee(card)?.usd
+            #endif
+        }
+        return fees
+    }
+    func suggestedFee(_ card:ServiceCard)->PlanFee? {
+        switch card {
+        case .native(let agent):
+            let badge=agent == .claude && (-60...900).contains(-visible.claudeTierDate.timeIntervalSinceNow) ? visible.claudeTier:nil
+            return PlanFee.native(agent,quota:data.quota(agent),sidebar:badge,gemini:agent == .antigravity ? data.quota(.gemini):nil)
+        case .provider(let id):
+            guard providers.problems[id]==nil,let reading=providers.readings[id],
+                  (-60...900).contains(-reading.date.timeIntervalSinceNow) else {return nil}
+            return PlanFee.provider(id,plan:reading.plan)
+        }
     }
 }

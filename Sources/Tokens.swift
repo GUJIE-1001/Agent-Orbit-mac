@@ -56,6 +56,18 @@ struct AccountTokens:Equatable {
 // Chat estimates and totals-only rollouts leave these buckets empty.
 struct NativeSplit:Codable,Equatable {
     var input=0,output=0
+    // Input includes cache reads. An absent read counter is not a measured zero.
+    static func gravityCounts(_ row:JSON)->(input:Int,output:Int,hit:Int?)? {
+        func count(_ key:String,optional:Bool=false)->Int? {
+            guard let raw=row[key],!(raw is NSNull) else {return optional ? 0:nil}
+            guard let value=raw as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(),
+                  let n=value as? Int,(0...1_000_000_000).contains(n) else {return nil}
+            return n
+        }
+        guard let input=count("input_tokens"),let output=count("output_tokens"),let hit=count("cache_read_tokens",optional:true),
+              input+output+hit>0 else {return nil}
+        return (input+hit,output,row["cache_read_tokens"] is NSNumber ? hit:nil)
+    }
     static func +(lhs:Self,rhs:Self)->Self {
         Self(input:lhs.input+rhs.input,output:lhs.output+rhs.output)
     }
@@ -172,6 +184,7 @@ struct GeminiLedger:Codable {
 
 struct TokenBook:Equatable {
     var hours=[Agent:[Int:Int]]()
+    var apiHours=[Agent:[Int:APITally]]()
     var splits=[Agent:[Int:NativeSplit]]()
     var turns=[String:Int]()
     var taskFiles=[String:URL]()
@@ -189,6 +202,29 @@ struct TokenBook:Equatable {
     var deepHours=[Int:ProviderBucket]()
     var codeHistory=[ResultEvent]()
     var indexedHistory:[ResultEvent] {gravityHistory+codeHistory}
+
+    // Called after cross-file message deduplication. Revisions and forks
+    // must not generate a second amount, even after archival.
+    fileprivate mutating func recordCode(_ call:ClaudeCall,at time:Int,recent:Date) {
+        if let output=call.deepOutput {
+            let event=ProviderEvent(id:ProviderEvent.deepID(call.id),date:call.at,total:call.amount,
+                input:call.amount-output,output:output,hit:call.cache?.hit,miss:call.cache?.miss,model:call.apiModel)
+            deepCalls.append(event)
+            deepHours[time,default:ProviderBucket()].add(event)
+        } else {
+            hours[.claude,default:[:]][time,default:0]+=call.amount
+            if let model=call.apiModel {
+                apiHours[.claude,default:[:]][time,default:APITally()].add(model:model,tokens:call.amount)
+            }
+            if let split=call.split {
+                splits[.claude,default:[:]][time]=(splits[.claude]?[time] ?? NativeSplit())+split
+            }
+            if let sample=call.cache {
+                caches[.claude,default:[:]][time]=(caches[.claude]?[time] ?? CacheSample())+sample
+            }
+            if call.at>=recent {codeTimes[call.at,default:0]+=call.amount}
+        }
+    }
 
     // Reuse the local calendar buckets, including 23/25-hour days. The
     // combined chart already contains this usage and must not add it again.
@@ -334,6 +370,27 @@ private func tokenNumber(_ raw:Any?)->Int? {
 
 struct CodexUsage {
     let total:Int,split:NativeSplit?,cache:CacheSample?
+
+    // Both the on-demand facts and the incremental meter price the same
+    // request. A larger cumulative jump might include other models.
+    static func rateModel(_ payload:JSON,amount:Int,turnModel:String?,lastTotal:Int?=nil)->String? {
+        let info=payload["info"] as? JSON
+        let last=info?["last_token_usage"] as? JSON
+        if let total=lastTotal ?? CodexUsage(last)?.total,total != amount {return nil}
+        if payload["model"]==nil && info?["model"]==nil && last?["model"]==nil {
+            guard let turnModel,!turnModel.isEmpty,turnModel.utf8.count<=200 else {return nil}
+            return turnModel
+        }
+        let names=[payload["model"] as? String,info?["model"] as? String,last?["model"] as? String,turnModel]
+        var first:String?,key:String?
+        for case let name? in names where !name.isEmpty && name.utf8.count<=200 {
+            let id=APIRates.canonical(name) ?? name.lowercased()
+            if let key,key != id {return nil}
+            if first==nil {first=name;key=id}
+        }
+        return first
+    }
+
     init?(_ raw:Any?) {
         guard let data=raw as? JSON else {return nil}
         let input=tokenNumber(data["input_tokens"]),output=tokenNumber(data["output_tokens"])
@@ -344,6 +401,50 @@ struct CodexUsage {
         split=calculated==sum ? NativeSplit(input:input ?? 0,output:output ?? 0):nil
         let hit=tokenNumber(data["cached_input_tokens"] ?? data["cache_read_input_tokens"])
         cache=CacheSample.measured(hit,input)
+    }
+}
+
+// A child uses its own turn_id for model selection, even when its tokens
+// belong to a parent's ledger turn. Keep upcoming IDs in memory only.
+private struct CodexAPIContext:Codable {
+    private var session:String?,active:String?
+    private var started=false
+    private var id:String?,nextID:String?,nextModel:String?
+    private enum CodingKeys:String,CodingKey {case session,active,started}
+
+    mutating func model(_ type:String,_ payload:JSON,row:JSON,ledgerTurn:String?)->String? {
+        let key=(payload["turn_id"] as? String).flatMap{!$0.isEmpty && $0.utf8.count<=256 ? $0:nil}
+        if started && id==nil {id=ledgerTurn}
+        if type=="token_count" {
+            if let key,key != id {return key==nextID ? nextModel:nil}
+            return active
+        }
+        let explicit=((payload["model"] ?? row["model"]) as? String).flatMap{!$0.isEmpty && $0.utf8.count<=200 ? $0:nil}
+        let model=APIRates.canonical(explicit)
+        switch type {
+        case "session_meta":
+            self=Self()
+            session=model
+            active=model
+        case "turn_context":
+            if started,let key,key != id {
+                if key != nextID {nextID=key;nextModel=session}
+                if explicit != nil {nextModel=model}
+            } else {
+                if let key,key != id {id=key;active=session}
+                if explicit != nil {active=model}
+            }
+        case "task_started":
+            if let key,key==nextID {active=nextModel}
+            else if key==nil || key != id {active=session}
+            if explicit != nil {active=model}
+            id=key;started=true;nextID=nil;nextModel=nil
+        case "task_complete","turn_aborted":
+            if key==nil || key==id {started=false;id=nil;active=session}
+            if key==nextID {nextID=nil;nextModel=nil}
+        default:break
+        }
+        return nil
     }
 }
 
@@ -368,8 +469,16 @@ struct MeterFile:Codable {
     var sessionKey:String?
     var agentRaw:String?
     var hours=[Int:Int](), turns=[String:Int]()
+    var apiVersion:String?
+    var apiHours:[Int:APITally]?
+    private var apiContext:CodexAPIContext?
 
-    @discardableResult mutating func record(_ n:Int,_ timestamp:Any?,cache sample:CacheSample?=nil,split:NativeSplit?=nil,only:String?=nil)->Date? {
+    fileprivate mutating func enablePricing(for agent:Agent) {
+        apiVersion=APIRates.version
+        if agent == .openAI && apiContext==nil {apiContext=CodexAPIContext()}
+    }
+
+    @discardableResult mutating func record(_ n:Int,_ timestamp:Any?,cache sample:CacheSample?=nil,split:NativeSplit?=nil,only:String?=nil,model:String?=nil)->Date? {
         guard n>0,n<1_000_000_000_000,
               let date=unix(timestamp),date.timeIntervalSince1970>0,
               date.timeIntervalSinceNow<300,
@@ -379,26 +488,38 @@ struct MeterFile:Codable {
         if let sample,sample.hit+sample.miss<=n {cache[t]=(cache[t] ?? CacheSample())+sample}
         if let split,split.input+split.output==n {splits[t]=(splits[t] ?? NativeSplit())+split}
         hours[t,default:0]+=n
+        if let model {
+            if apiHours==nil {apiHours=[:]}
+            apiHours?[t,default:APITally()].add(model:model,tokens:n)
+        }
         if let turn {turns[turn,default:0]+=n}
         if let count=gravitySteps {gravitySteps=count+1}
         return date
     }
 
-    mutating func codex(_ data:Data,only:String?=nil) {
-        guard data.count<16384,let obj=dict(data),obj["type"] as? String=="event_msg",
+    mutating func codex(_ data:Data,only:String?=nil,
+                        observed:(Date,Int,NativeSplit?,CacheSample?)->Void={_,_,_,_ in}) {
+        guard data.count<16384 || apiContext != nil,let obj=dict(data),let kind=obj["type"] as? String,
               let p=obj["payload"] as? JSON else {return}
+        let event=kind=="event_msg" ? (p["type"] as? String ?? ""):kind
+        let model=apiContext?.model(event,p,row:obj,ledgerTurn:turn)
+        guard kind=="event_msg",data.count<16384 else {return}
         switch p["type"] as? String {
         case "task_started":
             turn=(p["root_turn_id"] as? String) ?? (p["turn_id"] as? String)
         case "token_count":
             guard let info=p["info"] as? JSON else {return}
-            let last=CodexUsage(info["last_token_usage"])
+            let pricing=apiContext != nil,last=CodexUsage(info["last_token_usage"])
+            func rateModel(_ n:Int)->String? {
+                pricing ? CodexUsage.rateModel(p,amount:n,turnModel:model,lastTotal:last?.total):nil
+            }
             guard let cumulative=CodexUsage(info["total_token_usage"]) else {
                 // Some clients publish the last request before the running
                 // counter catches up. Advance that baseline exactly once.
                 guard info["total_token_usage"]==nil || info["total_token_usage"] is NSNull,
                       let last,let date=unix(obj["timestamp"]),date != lastOnlyAt,
-                      record(last.total,obj["timestamp"],cache:last.cache,split:last.split,only:only) != nil else {return}
+                      let recorded=record(last.total,obj["timestamp"],cache:last.cache,split:last.split,only:only,model:rateModel(last.total)) else {return}
+                if only==nil || only==turn {observed(recorded,last.total,last.split,last.cache)}
                 lastOnlyAt=date
                 if previous==nil {
                     previousSplit=last.split
@@ -417,32 +538,40 @@ struct MeterFile:Codable {
             let amount:Int
             if let prior=previous,total>prior {amount=total-prior}
             else {amount=last?.total ?? (previous == nil ? total:0)}
-            var split=amount==last?.total ? last?.split:nil
-            var sample=amount==last?.total ? last?.cache:nil
+            let request=amount==last?.total ? last:nil
+            var delta:NativeSplit?,deltaCache:CacheSample?
             if previous==nil,amount==total {
-                split=split ?? cumulative.split
-                sample=sample ?? cumulative.cache
+                delta=cumulative.split
+                deltaCache=cumulative.cache
             } else if let prior=previous,total>prior,let a=previousSplit,let b=cumulative.split,
                       b.input>=a.input,b.output>=a.output {
-                split=split ?? NativeSplit(input:b.input-a.input,output:b.output-a.output)
-                if sample==nil,let before=previousCache,let after=cumulative.cache {
-                    sample=CacheSample.measured(after.hit-before.hit,b.input-a.input)
+                delta=NativeSplit(input:b.input-a.input,output:b.output-a.output)
+                if let before=previousCache,let after=cumulative.cache {
+                    deltaCache=CacheSample.measured(after.hit-before.hit,b.input-a.input)
                 }
             }
-            record(amount,obj["timestamp"],cache:sample,split:split,only:only)
+            // Ledger buckets can aggregate several requests. Expose a split
+            // for per-call pricing only when the last request agrees with
+            // the increment and any independently measured components.
+            let split=request?.split ?? delta
+            let sample=request?.cache ?? deltaCache
+            if let date=record(amount,obj["timestamp"],cache:sample,split:split,only:only,model:rateModel(amount)),only==nil || only==turn {
+                let agrees=request != nil && (delta==nil || delta==split) && (deltaCache==nil || deltaCache==sample)
+                observed(date,amount,agrees ? split:nil,sample)
+            }
         default:break
         }
     }
 }
 
 // Bounded line reader. A partial write is retried from its line start on the next change.
-@discardableResult private func lines(_ handle:FileHandle,from offset:UInt64=0,limit:Int,
-                                     _ consume:(Data)->Void) throws -> UInt64 {
+@discardableResult func lines(_ handle:FileHandle,from offset:UInt64=0,limit:Int,
+                              cancelled:()->Bool={false},_ consume:(Data)->Void) throws -> UInt64 {
     var cursor=offset, complete=offset, partial=Data(), skip=false
     if offset>0 {try handle.seek(toOffset:offset)}
     // FileHandle may return autoreleased NSData. Drain it after each read,
     // including the read itself, even during a multi-gigabyte cold scan.
-    while let chunk=try autoreleasepool(invoking:{ try handle.read(upToCount:131072) }),!chunk.isEmpty {
+    while !cancelled(),let chunk=try autoreleasepool(invoking:{ try handle.read(upToCount:131072) }),!chunk.isEmpty {
         autoreleasepool {
             var lo=0
             while lo<chunk.count {
@@ -473,6 +602,8 @@ struct ArchivedSession:Codable,Equatable {
     var gravitySteps:Int?
     var codeCalls:[ClaudeCall]?
     var archivedAt:Date
+    var apiVersion:String?
+    var apiHours:[Int:APITally]?
     var totalTokens:Int {
         if let calls=codeCalls {return calls.reduce(0){$0+$1.amount}}
         return hours.values.reduce(0,+)
@@ -481,7 +612,7 @@ struct ArchivedSession:Codable,Equatable {
 
 final class TokenIndex {
     private(set) var revision:UInt64=0
-    private struct Source {
+    struct Source {
         let file:URL,agent:Agent,key:String,sessionKey:String
         let size:UInt64,stamp:Date
     }
@@ -489,6 +620,9 @@ final class TokenIndex {
     private var meters=[String:MeterFile]()
     private var archivedSessions=[String:ArchivedSession]()
     private var sources=[Source]()
+    // Called on the index queue. Swift's value snapshots let a separate reader
+    // inspect only these files without another directory walk or shared cursor.
+    func projectionSnapshot()->([Source],[String:MeterFile]) {(sources,meters)}
     private var active=[Int]()
     private var zone=TimeZone.current.identifier
     private var lastSave=Date.distantPast
@@ -587,6 +721,7 @@ final class TokenIndex {
         }
         // The two transcripts and their chunks contain the same model calls.
         // Select one stream per conversation across Antigravity and Antigravity IDE.
+        var conversations=Set<String>()
         for folder in [".gemini/antigravity/brain",".gemini/antigravity-ide/brain"] {
             let brain=root.appendingPathComponent(folder)
             if let dirs=try? fm.contentsOfDirectory(at:brain,includingPropertiesForKeys:nil,options:.skipsHiddenFiles) {
@@ -595,7 +730,7 @@ final class TokenIndex {
                     guard logs.resolvingSymlinksInPath().path==logs.path else {continue}
                     for name in ["transcript.jsonl","transcript_full.jsonl"] {
                         guard let src=source(logs.appendingPathComponent(name),.antigravity),src.size>0 else {continue}
-                        if seen.insert(src.key).inserted {result.append(src)}
+                        if conversations.insert(src.sessionKey).inserted,seen.insert(src.key).inserted {result.append(src)}
                         break
                     }
                 }
@@ -611,7 +746,7 @@ final class TokenIndex {
             return "codex:"+stem
         case .antigravity:
             let conv=u.pathComponents.dropLast(3).last ?? name
-            return "ag:"+conv
+            return "ag:"+conv.lowercased()
         case .gemini:
             let base=u.deletingPathExtension().lastPathComponent
             let bare=base.hasPrefix("session-") ? String(base.dropFirst(8)):base
@@ -625,6 +760,11 @@ final class TokenIndex {
             let hash=Data(SHA256.hash(data:Data((parent+"/"+stem).utf8)).prefix(12)).base64EncodedString()
             return "cc:"+hash
         }
+    }
+    // Older indexes used the original spelling of a conversation UUID.
+    // Normalize only this ledger key. Task IDs and file paths stay intact.
+    private static func archiveKey(_ key:String)->String {
+        key.hasPrefix("ag:") ? key.lowercased():key
     }
     private func source(_ u:URL,_ a:Agent)->Source? {
         guard let attr=try? fm.attributesOfItem(atPath:u.path),attr[.type] as? FileAttributeType == .typeRegular,
@@ -651,7 +791,12 @@ final class TokenIndex {
         if !archiveLoaded {
             if let archive,let data=try? Data(contentsOf:archive,options:.mappedIfSafe),
                let saved=try? PropertyListDecoder().decode([String:ArchivedSession].self,from:data) {
-                archivedSessions=saved
+                for (key,row) in saved {
+                    let logical=Self.archiveKey(key)
+                    if let prior=archivedSessions[logical],prior.totalTokens>row.totalTokens ||
+                        (prior.totalTokens==row.totalTokens && prior.archivedAt>=row.archivedAt) {continue}
+                    archivedSessions[logical]=row
+                }
             }
             archiveLoaded=true
         }
@@ -687,14 +832,15 @@ final class TokenIndex {
             for key in meters.keys.filter({!keys.contains($0)}) {
                 guard let old=meters.removeValue(forKey:key) else {continue}
                 guard archive != nil else {continue}
-                let logical=old.sessionKey ?? key
+                let logical=Self.archiveKey(old.sessionKey ?? key)
                 guard !liveSessionKeys.contains(logical) else {continue}
                 let hasData = !old.hours.isEmpty || (old.codeCalls?.isEmpty == false)
                 guard hasData else {continue}
                 let inferredAgent=old.agentRaw ?? Agent.allCases.first{key.hasPrefix($0.rawValue+"-")}?.rawValue
                 guard let agentRaw=inferredAgent else {continue}
                 let candidate=ArchivedSession(agent:agentRaw,hours:old.hours,splits:old.splits,cache:old.cache,
-                                              gravitySteps:old.gravitySteps,codeCalls:old.codeCalls,archivedAt:Date())
+                                              gravitySteps:old.gravitySteps,codeCalls:old.codeCalls,archivedAt:Date(),
+                                              apiVersion:old.apiVersion,apiHours:old.apiHours)
                 if let prior=archivedSessions[logical],prior.totalTokens>=candidate.totalTokens {continue}
                 archivedSessions[logical]=candidate
                 archiveDirty=true
@@ -702,32 +848,39 @@ final class TokenIndex {
             changed=before != meters.count || archiveDirty
         }
         let work=discover ? sources:updates.map{sources[$0]}
+        let calendar=Calendar.current
+        let midnight=calendar.startOfDay(for:Date())
+        let today=Int(midnight.timeIntervalSince1970)
+        // Backfill only live sources with today's usage. A rate-table change
+        // must not trigger a replay of the entire historical index.
+        func needsPricing(_ m:MeterFile,_ f:Source)->Bool {
+            guard m.apiVersion != APIRates.version,f.file.pathExtension != "zst" else {return false}
+            return (m.codeCalls?.last?.at ?? .distantPast)>=midnight || m.hours.keys.contains{$0>=today}
+        }
         for f in work {
             if let existing=meters[f.key],existing.size==f.size,existing.stamp==f.stamp,
                existing.gravitySteps==nil || existing.gravityTurns != nil,
-               f.agent != .claude || existing.codeCalls != nil {continue}
+               f.agent != .claude || existing.codeCalls != nil,!needsPricing(existing,f) {continue}
             scanned+=1
             changed=true
             if f.file.pathExtension=="zst" {archived.append(f);continue}
             do {
                 var m=MeterFile()
+                if let old=meters[f.key],old.size<f.size,old.apiVersion==APIRates.version,
+                   f.agent == .openAI || (f.agent == .claude && old.codeCalls != nil) {m=old}
+                m.enablePricing(for:f.agent)
                 if f.agent == .openAI {
-                    if let old=meters[f.key],old.size<f.size {m=old}
                     let input=try FileHandle(forReadingFrom:f.file)
                     defer {try? input.close()}
-                    let at=try lines(input,from:m.offset,limit:16384) { data in
-                        // Field order changes when clients rewrite JSONL.
-                        // Inspect the tail too without decoding every line.
-                        guard data.prefix(144).range(of:Self.event) != nil ||
-                              (data.count>144 && data.suffix(96).range(of:Self.event) != nil),
-                              data.range(of:Self.count) != nil || data.range(of:Self.start) != nil else {return}
-                        m.codex(data)
+                    // Context records can carry large instructions. Retain
+                    // only the canonical model and the old event size limit.
+                    let at=try lines(input,from:m.offset,limit:1024*1024) { data in
+                        if Self.meterLine(data) {m.codex(data)}
                     }
                     m.offset=at
                 } else if f.agent == .antigravity {
                     try readGravity(f.file,&m)
                 } else if f.agent == .claude {
-                    if let old=meters[f.key],old.size<f.size,old.codeCalls != nil {m=old}
                     var log=ClaudeLog(previous:m.codeCalls ?? [],start:m.codeStart)
                     let input=try FileHandle(forReadingFrom:f.file)
                     defer {try? input.close()}
@@ -757,29 +910,13 @@ final class TokenIndex {
         book.incomplete=failed
         var seenCode=Set<String>()
         let recent=Date().addingTimeInterval(-8*86400)
-        let calendar=Calendar.current
         for f in sources {
             guard let m=meters[f.key] else {continue}
             if let calls=m.codeCalls {
                 var tasks=[Date:(Date,Int,Bool)]()
                 for call in calls where seenCode.insert(call.id).inserted {
                     guard let hour=calendar.dateInterval(of:.hour,for:call.at)?.start else {continue}
-                    let time=Int(hour.timeIntervalSince1970)
-                    if let output=call.deepOutput {
-                        let event=ProviderEvent(id:ProviderEvent.deepID(call.id),date:call.at,total:call.amount,
-                            input:call.amount-output,output:output,hit:call.cache?.hit,miss:call.cache?.miss)
-                        book.deepCalls.append(event)
-                        book.deepHours[time,default:ProviderBucket()].add(event)
-                    } else {
-                        book.hours[.claude,default:[:]][time,default:0]+=call.amount
-                        if let split=call.split {
-                            book.splits[.claude,default:[:]][time]=(book.splits[.claude]?[time] ?? NativeSplit())+split
-                        }
-                        if let sample=call.cache {
-                            book.caches[.claude,default:[:]][time]=(book.caches[.claude]?[time] ?? CacheSample())+sample
-                        }
-                        if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
-                    }
+                    book.recordCode(call,at:Int(hour.timeIntervalSince1970),recent:recent)
                     let prior=tasks[call.start]
                     tasks[call.start]=(max(prior?.0 ?? call.at,call.at),(prior?.1 ?? 0)+call.amount,
                                        (prior?.2 ?? true) && call.observedStart)
@@ -806,6 +943,9 @@ final class TokenIndex {
                 }
             }
             book.caches[f.agent,default:[:]].merge(m.cache,uniquingKeysWith:+)
+            if m.apiVersion==APIRates.version,let prices=m.apiHours {
+                book.apiHours[f.agent,default:[:]].merge(prices,uniquingKeysWith:+)
+            }
             if !m.splits.isEmpty {book.splits[f.agent,default:[:]].merge(m.splits,uniquingKeysWith:+)}
             for (time,n) in m.hours {book.hours[f.agent,default:[:]][time,default:0]+=n}
             for (id,n) in m.turns {book.turns[id,default:0]+=n}
@@ -817,22 +957,7 @@ final class TokenIndex {
                 if let calls=saved.codeCalls {
                     for call in calls where seenCode.insert(call.id).inserted {
                         guard let hour=calendar.dateInterval(of:.hour,for:call.at)?.start else {continue}
-                        let time=Int(hour.timeIntervalSince1970)
-                        if let output=call.deepOutput {
-                            let event=ProviderEvent(id:ProviderEvent.deepID(call.id),date:call.at,total:call.amount,
-                                input:call.amount-output,output:output,hit:call.cache?.hit,miss:call.cache?.miss)
-                            book.deepCalls.append(event)
-                            book.deepHours[time,default:ProviderBucket()].add(event)
-                        } else {
-                            book.hours[.claude,default:[:]][time,default:0]+=call.amount
-                            if let split=call.split {
-                                book.splits[.claude,default:[:]][time]=(book.splits[.claude]?[time] ?? NativeSplit())+split
-                            }
-                            if let sample=call.cache {
-                                book.caches[.claude,default:[:]][time]=(book.caches[.claude]?[time] ?? CacheSample())+sample
-                            }
-                            if call.at>=recent {book.codeTimes[call.at,default:0]+=call.amount}
-                        }
+                        book.recordCode(call,at:Int(hour.timeIntervalSince1970),recent:recent)
                     }
                     continue
                 }
@@ -841,6 +966,9 @@ final class TokenIndex {
                     book.gravityHours.merge(saved.hours,uniquingKeysWith:+)
                 }
                 book.caches[agent,default:[:]].merge(saved.cache,uniquingKeysWith:+)
+                if saved.apiVersion==APIRates.version,let prices=saved.apiHours {
+                    book.apiHours[agent,default:[:]].merge(prices,uniquingKeysWith:+)
+                }
                 if !saved.splits.isEmpty {book.splits[agent,default:[:]].merge(saved.splits,uniquingKeysWith:+)}
                 for (time,n) in saved.hours {book.hours[agent,default:[:]][time,default:0]+=n}
             }
@@ -872,8 +1000,17 @@ final class TokenIndex {
         return book
     }
     private static let event=Data(#""event_msg""#.utf8)
-    private static let count=Data(#""token_count""#.utf8)
-    private static let start=Data(#""task_started""#.utf8)
+    private static let meterEvents=["token_count","task_started","task_complete","turn_aborted"].map{Data(("\""+$0+"\"").utf8)}
+    private static let contexts=[Data(#""session_meta""#.utf8),Data(#""turn_context""#.utf8)]
+    private static func meterLine(_ data:Data)->Bool {
+        // Field order changes when clients rewrite JSONL. Inspect the tail
+        // too without decoding every message, tool response or prompt.
+        func marked(_ key:Data)->Bool {
+            data.prefix(144).range(of:key) != nil || (data.count>144 && data.suffix(96).range(of:key) != nil)
+        }
+        if data.count<16384,marked(event) {return meterEvents.contains{data.range(of:$0) != nil}}
+        return contexts.contains(where:marked)
+    }
 
     private func unpack(_ files:[Source])->Bool {
         guard let helper else {return false}
@@ -914,7 +1051,7 @@ final class TokenIndex {
     private func readGravity(_ file:URL,_ m:inout MeterFile) throws {
         let input=try FileHandle(forReadingFrom:file)
         defer {try? input.close()}
-        var steps=[Int:(String,Int,Bool,CacheSample?,NativeSplit)](),starts=[Int:Date]()
+        var steps=[Int:(String,Int,Bool,CacheSample?,NativeSplit,String?)](),starts=[Int:Date]()
         // Updated steps replace earlier snapshots. Keep no conversation content.
         try lines(input,limit:1024*1024) {line in
             guard line.range(of:Self.gravityKey) != nil || line.range(of:Self.userKey) != nil,
@@ -923,19 +1060,9 @@ final class TokenIndex {
             if row["type"] as? String=="USER_INPUT",let date=unix(time) {starts[index]=date;return}
             guard row["source"] as? String=="MODEL",row["type"] as? String=="PLANNER_RESPONSE",
                   let model=row["model"] as? String,!model.isEmpty else {return}
-            func number(_ key:String,optional:Bool=false)->Int? {
-                guard let raw=row[key],!(raw is NSNull) else {return optional ? 0:nil}
-                guard let num=raw as? NSNumber,CFGetTypeID(num) != CFBooleanGetTypeID(),
-                      let n=num as? Int,(0...1_000_000_000).contains(n) else {return nil}
-                return n
-            }
-            guard let input=number("input_tokens"),let read=number("cache_read_tokens",optional:true),
-                  let out=number("output_tokens") else {return}
-            let total=input+read+out
-            if total>0 {
-                let sample=CacheSample.measured(read,read+input)
-                steps[index]=(time,total,row["status"] as? String=="ERROR",sample,NativeSplit(input:total-out,output:out))
-            }
+            guard let (input,out,hit)=NativeSplit.gravityCounts(row) else {return}
+            steps[index]=(time,input+out,row["status"] as? String=="ERROR",CacheSample.measured(hit,input),
+                          NativeSplit(input:input,output:out),APIRates.canonical(model))
         }
         // A user turn can span many model calls. System-only conversations
         // form one task. An edited step contributes only its last valid usage.
@@ -943,7 +1070,7 @@ final class TokenIndex {
         var turns=[MeterFile.GravityTurn](),boundary = -1
         for i in Set(starts.keys).union(steps.keys).sorted() {
             if starts[i] != nil {boundary=i}
-            guard let (time,n,failed,sample,split)=steps[i],let date=m.record(n,time,cache:sample,split:split) else {continue}
+            guard let (time,n,failed,sample,split,model)=steps[i],let date=m.record(n,time,cache:sample,split:split,model:model) else {continue}
             if turns.last?.index != boundary {
                 let start=min(starts[boundary] ?? date,date)
                 turns.append(.init(index:boundary,start:start,end:date,amount:n,failed:failed))
@@ -961,7 +1088,8 @@ final class TokenIndex {
     private static let inputKey=Data(#""user""#.utf8)
     struct GeminiSample {
         let at:Date,total:Int,cache:CacheSample?,split:NativeSplit?
-        init?(_ data:JSON,at:Date,headless:Bool) {
+        let apiModel:String?
+        init?(_ data:JSON,at:Date,headless:Bool,model:String?=nil) {
             let usage=(data["tokens"] ?? data["usageMetadata"]) as? JSON ?? data
             var invalid=false
             func value(_ names:String...)->Int? {
@@ -997,6 +1125,7 @@ final class TokenIndex {
             }
             guard let n=stated ?? measured.map({$0.input+$0.output}),n>0,n<1_000_000_000_000 else {return nil}
             self.at=at;total=n;cache=sample;split=measured
+            apiModel=APIRates.canonical(model ?? data["model"] as? String)
         }
     }
 
@@ -1011,7 +1140,7 @@ final class TokenIndex {
             } else if let stats=(item["stats"] ?? (item["result"] as? JSON)?["stats"]) as? JSON {
                 let at=time ?? f.stamp
                 let models=stats["models"] as? [String:JSON]
-                let rows=models?.values.compactMap{GeminiSample($0,at:at,headless:true)} ?? []
+                let rows=models?.compactMap{name,row in GeminiSample(row,at:at,headless:true,model:name)} ?? []
                 if !rows.isEmpty {summary=rows}
                 else if let row=GeminiSample(stats,at:at,headless:true) {summary=[row]}
             }
@@ -1030,7 +1159,7 @@ final class TokenIndex {
         }
         // The terminal summary may repeat the same model messages.
         func record(_ sample:GeminiSample) {
-            m.record(sample.total,sample.at.timeIntervalSince1970,cache:sample.cache,split:sample.split)
+            m.record(sample.total,sample.at.timeIntervalSince1970,cache:sample.cache,split:sample.split,model:sample.apiModel)
         }
         if seen.isEmpty {summary.forEach(record)} else {seen.values.forEach(record)}
     }

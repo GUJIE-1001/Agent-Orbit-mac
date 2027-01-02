@@ -47,12 +47,18 @@ extension LocalUsageIndex {
                      model:turn["primaryModelId"],input:turn["inputTokens"],output:turn["outputTokens"],read:turn["cachedReadTokens"])
     }
 
-    static func grokUsage(_ file:JSON)->[ProviderEvent] {
+    static func grokUsage(_ file:JSON,capture:LocalFactCapture?=nil)->[ProviderEvent] {
         var rows=[ProviderEvent](),seen=Set<String>()
         var counted=ProviderBucket()
+        var workspace=ProjectLocation()
+        if capture != nil {
+            workspace.update(file)
+            if let session=file["session"] as? JSON {workspace.update(session)}
+        }
         for turn in file["turns"] as? [JSON] ?? [] {
             guard let row=grokTurn(turn),seen.insert(row.id).inserted else {continue}
             rows.append(row)
+            capture?.record(row,row:turn,workspace:workspace)
             counted.add(row)
         }
         // Agent Host sometimes retains only a partial list of turns.
@@ -65,7 +71,10 @@ extension LocalUsageIndex {
         if let h=count(session["cachedReadTokens"]),counted.measured==rows.count,
            h>=counted.cache.hit,h-counted.cache.hit<=i-counted.input {hit=h-counted.cache.hit}
         if let delta=event("grok-session",id:file["sessionId"],at:at,model:session["primaryModelId"],
-                           input:i-counted.input,output:o-counted.output,read:hit) {rows.append(delta)}
+                           input:i-counted.input,output:o-counted.output,read:hit) {
+            rows.append(delta)
+            capture?.record(delta,path:workspace.path,start:nil,end:nil,write:nil,root:workspace.root)
+        }
         return rows
     }
 
@@ -329,9 +338,9 @@ extension LocalUsageIndex {
 }
 
 enum LocalUsageSQLite {
-    // Limit columns to the usage ledger. No session titles, paths, prompts,
-    // message bodies, credentials or provider metadata leave the database.
-    static func read(_ file:URL,provider:ProviderID) -> [ProviderEvent]? {
+    // The regular ledger never selects paths. Scratch analysis adds only
+    // explicit workspace fields and request timestamps, never chat bodies.
+    static func read(_ file:URL,provider:ProviderID,capture:LocalFactCapture?,cancelled:()->Bool) -> [ProviderEvent]? {
         var handle:OpaquePointer?
         let flags=SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_NOFOLLOW
         guard sqlite3_open_v2(file.path,&handle,flags,nil)==SQLITE_OK, let db=handle else {
@@ -340,6 +349,9 @@ enum LocalUsageSQLite {
         defer {sqlite3_close(db)}
         sqlite3_busy_timeout(db,75)
         sqlite3_exec(db,"PRAGMA trusted_schema=OFF",nil,nil,nil)
+        func has(_ table:String,_ column:String)->Bool {
+            sqlite3_table_column_metadata(db,"main",table,column,nil,nil,nil,nil,nil)==SQLITE_OK
+        }
         func query(_ sql:String,modern:Bool=false) -> [ProviderEvent]? {
             var raw:OpaquePointer?
             guard sqlite3_prepare_v2(db,sql,-1,&raw,nil)==SQLITE_OK, let stmt=raw else {return nil}
@@ -359,8 +371,19 @@ enum LocalUsageSQLite {
                 default:return nil
                 }
             }
+            func directory(_ column:Int32)->String? {
+                guard sqlite3_column_type(stmt,column)==SQLITE_TEXT,sqlite3_column_bytes(stmt,column)<=4096,
+                      let bytes=sqlite3_column_text(stmt,column) else {return nil}
+                let raw=String(bytes:UnsafeBufferPointer(start:bytes,count:Int(sqlite3_column_bytes(stmt,column))),encoding:.utf8)
+                // Some clients store a URI object. Validate the scheme and
+                // authority before extracting any apparent local path.
+                guard let raw,raw.first=="{",let object=dict(Data(raw.utf8)) else {return raw}
+                var location=ProjectLocation()
+                location.update(["workspace":object])
+                return location.path ?? ""
+            }
             var events=[ProviderEvent]()
-            while true {
+            while !cancelled() {
                 switch sqlite3_step(stmt) {
                 case SQLITE_DONE:return events
                 case SQLITE_ROW:
@@ -378,24 +401,35 @@ enum LocalUsageSQLite {
                         if let event=LocalUsageIndex.event("hermes",id:text(0),at:timestamp(1),model:text(2),
                             input:number(3),output:number(4),read:number(5),write:number(6),disjoint:true) {
                             events.append(event)
+                            capture?.record(event,path:nil,start:nil,end:nil,write:number(6))
                         }
                     } else if provider == .opencode {
                         if let event=LocalUsageIndex.measured("opencode",id:text(0),at:timestamp(1),model:text(2),
                             input:number(3),output:number(4),read:number(5),write:number(6),reasoning:number(7),
                             total:number(8),separate:true) {
                             events.append(event)
+                            capture?.record(event,path:directory(9),start:unix(timestamp(10)),end:unix(timestamp(11)),
+                                            write:number(6),root:directory(12))
                         }
                     } else if modern {
                         if let event=LocalUsageIndex.measured("glm",id:text(0),at:number(1),model:text(2),
                             input:number(3),output:number(4),read:number(5),write:number(6),reasoning:number(7),
-                            total:number(8),separate:true) {events.append(event)}
+                            total:number(8),separate:true) {
+                            events.append(event)
+                            capture?.record(event,path:nil,start:nil,end:nil,write:number(6))
+                        }
                     } else if let event=LocalUsageIndex.event(provider.rawValue,id:text(0),at:number(1),model:text(2),
                             input:number(3),output:number(4),read:number(5),write:number(6),disjoint:provider == .minimax) {
                         events.append(event)
+                        if provider == .cursor {
+                            capture?.record(event,path:directory(7),start:unix(timestamp(8)),end:unix(timestamp(9)),
+                                            write:number(6),root:directory(10))
+                        } else {capture?.record(event,path:nil,start:nil,end:nil,write:number(6))}
                     }
                 default:return nil
                 }
             }
+            return nil
         }
         if provider == .hermes {
             if let rows=query("""
@@ -415,6 +449,27 @@ enum LocalUsageSQLite {
                 """)
         }
         if provider == .opencode {
+            var extra=""
+            if capture != nil {
+                let linked=has("session","id") && has("message","session_id")
+                let session=linked && has("session","directory")
+                    ? "(SELECT directory FROM session WHERE session.id=message.session_id)" : "NULL"
+                let project=linked && has("session","project_id") && has("project","id") && has("project","worktree")
+                    ? "(SELECT p.worktree FROM session s JOIN project p ON p.id=s.project_id WHERE s.id=message.session_id)" : "NULL"
+                let workspace="""
+                    COALESCE(json_extract(data,'$.workspacePath'),json_extract(data,'$.workspace_path'),
+                             json_extract(data,'$.workspaceRoot'),json_extract(data,'$.workspace_root'),
+                             json_extract(data,'$.projectPath'),json_extract(data,'$.project_path'),
+                             json_extract(data,'$.workspace'))
+                    """
+                extra="""
+                    , COALESCE(json_extract(data,'$.path.cwd'),json_extract(data,'$.cwd'),
+                               json_extract(data,'$.working_directory'),json_extract(data,'$.workingDirectory'),\(workspace),\(session)),
+                      COALESCE(json_extract(data,'$.time.created'),time_created),json_extract(data,'$.time.completed'),
+                      COALESCE(NULLIF(json_extract(data,'$.path.root'),'/'),json_extract(data,'$.git.root'),
+                               json_extract(data,'$.projectRoot'),NULLIF(\(project),'/'),\(workspace))
+                    """
+            }
             return query("""
                 SELECT id,
                        COALESCE(json_extract(data,'$.time.completed'), time_updated, time_created),
@@ -424,7 +479,7 @@ enum LocalUsageSQLite {
                        json_extract(data,'$.tokens.cache.read'),
                        json_extract(data,'$.tokens.cache.write'),
                        json_extract(data,'$.tokens.reasoning'),
-                       json_extract(data,'$.tokens.total')
+                       json_extract(data,'$.tokens.total') \(extra)
                   FROM message
                  WHERE json_valid(data) AND json_extract(data,'$.role')='assistant'
                    AND json_type(data,'$.tokens')='object'
@@ -432,9 +487,22 @@ enum LocalUsageSQLite {
         }
         if provider == .cursor {
             // Optional read-only usage rows from Cursor chat store.db; never touches state.vscdb auth.
+            var extra=""
+            if capture != nil {
+                func columns(_ fields:[String])->String {
+                    let paths=fields.filter{has("messages",$0)}
+                    return paths.isEmpty ? "NULL":"COALESCE("+paths.joined(separator:",")+",NULL)"
+                }
+                let path=columns(["cwd","working_directory","workingDirectory","directory"])
+                let root=columns(["repo_root","project_root","workspace_root","workspace_path","workspacePath",
+                                  "workspace_uri","project_path","workspace"])
+                let start=has("messages","started_at") ? "started_at":"NULL"
+                let end=has("messages","completed_at") ? "completed_at":"NULL"
+                extra=", \(path), \(start), \(end), \(root)"
+            }
             return query("""
                 SELECT id, COALESCE(updated_at, created_at), model,
-                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+                       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens \(extra)
                   FROM messages
                  WHERE COALESCE(input_tokens,0)+COALESCE(output_tokens,0) > 0
                 """) ?? []

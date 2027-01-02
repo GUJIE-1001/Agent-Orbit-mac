@@ -1,7 +1,7 @@
 import AppKit
 
 // The strip stays under the pointer while the selected service opens beside
-// it. Both surfaces share a single window and one backing image.
+// it. The two surfaces share a window but draw independently.
 struct EdgeLayout {
     let size:NSSize,rail:NSRect,step:CGFloat,left:Bool
     let header:CGFloat,footer:CGFloat
@@ -9,7 +9,7 @@ struct EdgeLayout {
         self.left=left
         let rows=CGFloat(max(1,count))
         let tight=available<rows*55+278
-        header=tight ? 58:74
+        header=tight ? 66:78
         footer=tight ? 78:118
         step=min(74,floor((available-header-footer-92)/rows))
         let height=header+rows*step+footer
@@ -287,9 +287,10 @@ extension IslandView {
     }
     func edgeDock() {
         let p=controller.presentation
-        let cards=p.edgeCards,arrow=edgeArrow
-        if p.expanded {
-            drawRail(p.dock,cards)
+        let cards=p.edgeCards
+        let dock=p.expanded ? p.dock(count:cards.count):nil
+        if let dock {
+            drawRail(dock,cards)
         } else if p.edgeRetracted {
             edgeHandle()
         } else if p.edgePeek {
@@ -313,8 +314,8 @@ extension IslandView {
             }
             tap(bounds){[unowned self] in controller.presentation.toggleList()}
         }
-        if !arrow.isEmpty {
-            let gear=p.dock.settings
+        if let dock {
+            let gear=dock.settings,arrow=dock.arrow
             fill(gear,wash,12)
             symbol("gearshape",gear,sub,11,.semibold)
             tap(gear){[unowned self] in controller.show(.preferences)}
@@ -349,12 +350,13 @@ extension IslandView {
         let today=controller.usage(.today).count(nil)
         let x=rail.minX
         edgeGlass(rail,26,attached:true)
-        let compactHeader=dock.header<64
-        label(tr("今日","TODAY"),r(x+2,rail.minY+(compactHeader ? 6:9),68,13),9,.semibold,muted,.center)
-        label(edgeNumber(today),r(x+2,rail.minY+(compactHeader ? 18:22),68,17),12.5,.bold,text,.center,true)
-        tap(r(x,rail.minY,72,compactHeader ? 36:40)){[unowned self] in controller.presentation.toggleList()}
+        let compactHeader=dock.header<70
+        label(tr("今日","TODAY"),r(x+2,rail.minY+(compactHeader ? 4:7),68,12),9,.semibold,muted,.center)
+        label(edgeNumber(today),r(x+2,rail.minY+(compactHeader ? 15:19),68,17),12.5,.bold,text,.center,true)
+        todayAPILabel(in:r(x+2,rail.minY+(compactHeader ? 31:36),68,13),size:9,align:.center)
+        let memY=rail.minY+(compactHeader ? 45:52)
+        tap(r(x,rail.minY,72,memY-rail.minY)){[unowned self] in controller.presentation.toggleList()}
         if let m=controller.memory {
-            let memY=rail.minY+(compactHeader ? 37:44)
             let memBox=r(x+7,memY,58,19)
             let dot=m.pressure==4 ? rgb(0xFF908C):m.pressure==2 ? gold:mint
             fill(memBox,wash,9.5)
@@ -406,7 +408,7 @@ extension IslandView {
         return tr("\(mins/1440) 天前","\(mins/1440)d ago")
     }
     func syncEdgeDetail() {
-        guard edgeMini,let (item,dock,index)=edgeDetailSpec,let parent=layer else {
+        guard edgeMini,let (item,dock,index)=edgeDetailSpec,layer != nil else {
             edgeDetailLayer?.removeAllAnimations()
             edgeDetailLayer?.contents=nil
             edgeDetailLayer?.removeFromSuperlayer()
@@ -418,6 +420,7 @@ extension IslandView {
         }
         let data=EdgeSummary(controller,card:item,extras:true)
         let box=dock.detail(at:index,height:data.cardHeight)
+        detailUpdated=data.updated
         edgeDetailRect=box
         let left=controller.presentation.left
         edgeBridgeRect=left
@@ -426,37 +429,23 @@ extension IslandView {
         let renderBox=left
             ? r(box.minX-12,box.minY-1,box.width+13,box.height+2).integral
             : r(box.minX-1,box.minY-1,box.width+13,box.height+2).integral
-        let itemLayer=edgeDetailLayer ?? CALayer()
-        let changed=edgeDetailKey != item.key || itemLayer.superlayer !== parent
-        itemLayer.contentsScale=parent.contentsScale
-        itemLayer.frame=convertToLayer(renderBox)
-        itemLayer.contents=image(in:renderBox) {
+        edgeDetailLayer=detailPatch(edgeDetailLayer,renderBox,changed:edgeDetailKey != item.key) {
             self.edgeDetail(item,dock,index,data:data,box:box)
         }
-        if itemLayer.superlayer !== parent {parent.addSublayer(itemLayer)}
-        edgeDetailLayer=itemLayer
         edgeDetailKey=item.key
-        #if !VERIFY
-        if changed && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let fade=CABasicAnimation(keyPath:"opacity")
-            fade.fromValue=0;fade.toValue=1;fade.duration=0.14
-            fade.timingFunction=CAMediaTimingFunction(name:.easeOut)
-            itemLayer.add(fade,forKey:"detailFade")
-            if let pane=glass.detailPane?.layer {
-                pane.add(fade,forKey:"detailGlassFade")
-            }
-        }
-        #endif
+    }
+    func discardAnimation(_ root:CALayer?) {
+        guard let root else {return}
+        root.sublayers?.forEach(discardAnimation)
+        root.removeAllAnimations()
+        root.contents=nil
+        root.removeFromSuperlayer()
     }
     func syncEdgePeek() {
         guard edgeMini,let box=edgePeekBox,let parent=layer else {
-            if let peek=edgePeekLayer {
-                func stop(_ l:CALayer) {l.removeAllAnimations();l.contents=nil;l.sublayers?.forEach(stop)}
-                stop(peek)
-                peek.removeFromSuperlayer()
-                edgePeekLayer=nil
-                edgePeekSignature=""
-            }
+            discardAnimation(edgePeekLayer)
+            edgePeekLayer=nil
+            edgePeekSignature=""
             return
         }
         let signature=edgePeekCards.map(\.key).joined(separator:",")+"@\(Int(box.width))x\(Int(box.height))"
@@ -464,11 +453,7 @@ extension IslandView {
         if let existing=edgePeekLayer,existing.superlayer === parent,existing.frame==frame,edgePeekSignature==signature {
             return
         }
-        if let old=edgePeekLayer {
-            func stop(_ l:CALayer) {l.removeAllAnimations();l.sublayers?.forEach(stop)}
-            stop(old)
-            old.removeFromSuperlayer()
-        }
+        discardAnimation(edgePeekLayer)
         let root=CALayer()
         root.frame=frame
         root.masksToBounds=true
@@ -626,11 +611,6 @@ extension IslandView {
         let close=r(x+b-21,y,22,22)
         symbol("xmark",close,muted,10,.semibold)
         tap(close.insetBy(dx:-4,dy:-4)){[unowned self] in controller.presentation.selectEdge(nil)}
-        let subtitle=controller.contextText(item) ?? data.updated.map{tr("更新于 ","Updated ")+edgeAge($0)} ?? tr("本机记录","Local activity")
-        label(subtitle,r(x,y+24,b-95,16),11,.medium,muted)
-        if let speed=controller.liveText(item) {
-            rateLabel(speed,r(x+b-94,y+24,94,16),11,.right)
-        }
         y=box.minY+65
         if !data.limits.isEmpty {
             let width=data.limits.count>1 ? (b-14)/2:b
@@ -671,20 +651,23 @@ extension IslandView {
             label(cache,r(x+b-110,y,110,20),11,.semibold,ink,.right,true)
             y+=23
         }
+        detailTokenCells(item,data,in:r(x,y+5,b,60))
+    }
+
+    // Both the floating orb and dock show one service. Keep that selection
+    // when following its daily or monthly figure through to the chart.
+    func detailTokenCells(_ item:ServiceCard,_ data:EdgeSummary,in box:NSRect) {
+        let width=(box.width-8)/2
         for (i,n) in [data.today,data.month].enumerated() {
-            let cell=r(x+CGFloat(i)*(b+8)/2,y+5,(b-8)/2,56)
+            let cell=r(box.minX+CGFloat(i)*(width+8),box.minY,width,box.height)
             fill(cell,cardWell,11)
             label(i==0 ? tr("今日 Token","Today"):tr("本月 Token","This month"),
-                  r(cell.minX+12,cell.minY+7,cell.width-20,16),10.5,.medium,sub)
-            label(edgeNumber(n),r(cell.minX+12,cell.minY+23,cell.width-20,24),17,.semibold,text,.left,true)
-            tap(cell){[unowned self] in
-                controller.selectSpan(i==0 ? .today:.month)
-                controller.show(.tokens)
-                switch item {
-                case .native(let a):controller.selectAgent(a)
-                case .provider(let id):controller.selectProvider(id)
-                }
+                  r(cell.minX+11,cell.minY+4,width-18,14),10.5,.medium,sub)
+            label(edgeNumber(n),r(cell.minX+11,cell.minY+17,width-18,23),16,.semibold,text,.left,true)
+            if i==0 {
+                todayAPILabel(item,in:r(cell.minX+11,cell.minY+39,width-18,15),size:10)
             }
+            tap(cell){[unowned self] in choose(item,span:i==0 ? .today:.month)}
         }
     }
 }

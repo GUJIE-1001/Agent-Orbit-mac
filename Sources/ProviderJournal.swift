@@ -66,6 +66,7 @@ final class ProviderJournal {
     private func save() {
         if let storage,let data=encoded() {storage.set(data,forKey:Self.key)}
     }
+    var pendingItems:[ProviderTask] {active.filter{$0.state.waiting}}
     var pending:ProviderTask? {active.first{$0.state.waiting && !acknowledged.contains($0.id)}}
     func window(_ task:ProviderTask)->String? {windowIDs[task.id]}
     func acknowledge(_ task:ProviderTask) {

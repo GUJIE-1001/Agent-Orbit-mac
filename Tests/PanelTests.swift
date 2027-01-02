@@ -7,6 +7,12 @@ extension Controller {
             fflush(stdout)
             if !test {exit(2)}
         }
+        routingTests(check)
+        sessionTests(check)
+        planFeeTests(check)
+        recapGitTests(check)
+        orbitProfileTests(check)
+        guardTests(check)
         func shot(_ name:String,_ source:NSView?=nil) {
             // Capture the real layer tree, including scrollers and dynamic overlays.
             let view=source ?? canvas
@@ -109,6 +115,12 @@ extension Controller {
             }
         }
         book=sample
+        let baselineCount=usage(.today).count(nil),baselineAPI=pulseUsage()
+        book.hours[.openAI,default:[:]][Int(hour.timeIntervalSince1970),default:0]+=1000000
+        check(usage(.today).count(nil)==baselineCount.map{$0+1000000} && pulseUsage() != baselineAPI,
+              "usage and price refresh on the next local reading")
+        book=sample
+        check(usage(.today).count(nil)==baselineCount && pulseUsage()==baselineAPI,"replacing the ledger clears both summaries")
         indexed=true
         synced=true
         show(.mini)
@@ -191,6 +203,16 @@ extension Controller {
         check(presentation.selection == .native(.openAI) && canvas.w==394 && abs(priorPoint.x-currentPoint.x)<2 && abs(priorPoint.y-currentPoint.y)<2,"detail opens beside the stationary rail")
         canvas.updateLayer()
         check(canvas.edgeDetailLayer != nil && !canvas.edgeDetailRect.isEmpty && !canvas.edgeBridgeRect.isEmpty,"detail renders on its own layer with hover corridor")
+        let detailImage=(canvas.edgeDetailLayer?.contents as AnyObject?)
+        let railImage=(canvas.layer?.contents).map{$0 as! CGImage}
+        check(railImage?.width==Int(80*(canvas.layer?.contentsScale ?? 1)),"expanded rail skips the transparent backing behind detail")
+        output.preview(.openAI,output:780)
+        canvas.updateRate()
+        window.displayIfNeeded()
+        check((canvas.edgeDetailLayer?.contents as AnyObject?) === detailImage && detailImage != nil,
+              "changing speed preserves the selected detail image")
+        output.stop()
+        canvas.updateRate()
         // Verify hover dismiss & auto-collapse behavior
         presentation.pointerMovedInEdge(CGPoint(x:canvas.edgeBridgeRect.midX,y:canvas.edgeBridgeRect.midY),in:canvas)
         RunLoop.main.run(until:Date().addingTimeInterval(0.22))
@@ -404,6 +426,12 @@ extension Controller {
         check(presentation.orbSelection == .native(.antigravity) && canvas.w==482 && canvas.orbDetailLayer != nil,"hovering outer orb agent node shows liquid glass mini detail card")
         shot("112-OrbDetail")
         backdrop("112-SampleOrbDetail")
+        let orbImage=canvas.orbDetailLayer?.contents as AnyObject?
+        output.preview(.antigravity,output:140)
+        window.displayIfNeeded()
+        check((canvas.orbDetailLayer?.contents as AnyObject?) === orbImage && orbImage != nil && liveText(.native(.antigravity)) != nil,
+              "floating detail updates live statistics without repainting the full card")
+        output.preview(.openAI,output:780)
         show(.desk)
         check(page == .desk && canvas.w==392 && companion != nil && !window.frame.intersects(companion!.0.frame),
               "clicking orb core opens unified dashboard while keeping the Floating Orb visible beside it")
@@ -423,6 +451,21 @@ extension Controller {
         data.codex=twin
         shot("67-Window",canvas)
         backdrop("83-SampleWindow")
+        if let pill=canvas.memoryHit {
+            let at=CGPoint(x:pill.midX,y:pill.midY),old=detail
+            for _ in 0..<12 {canvas.updateRate()}
+            canvas.click(at)
+            check(detail != old,"repeated status updates keep one working memory button")
+            canvas.click(at)
+            output.preview(.openAI,output:780)
+            canvas.updateRate()
+            canvas.click(at)
+            check(detail==old && canvas.memoryHit==nil,"a live rate cannot trigger the old memory button")
+            output.stop()
+            canvas.updateRate()
+            check(canvas.memoryHit==pill,"memory button returns after live output ends")
+        } else {check(false,"missing memory button")}
+
         // Verify Liquid Glass Window legibility over a pure-white bright desktop background
         do {
             let layer=canvas.layer!
@@ -536,6 +579,8 @@ extension Controller {
         canvas.click(CGPoint(x:72,y:153))
         check(page == .tasks,"window sidebar opens tasks")
         shot("77-WindowTasks",canvas)
+        verifyPulse(folder,check,shot)
+        verifyWorkspace(folder,check,shot)
         if let item=taskItems(true).first {
             let total:Int
             switch item {
@@ -576,6 +621,17 @@ extension Controller {
             show(.tasks)
             _=presentation.windowShouldClose(presentation.main!)
             check(presentation.mode==prior && page == .mini && presentation.main==nil,"closing workspace restores "+prior.rawValue)
+        }
+        for entry in [DisplayMode.menu,.notch,.orb,.edge] {
+            switchDisplay(entry)
+            show(.desk)
+            if entry == .menu {presentation.setMenuExpanded(true)}
+            canvas.updateLayer()
+            let point=entry == .notch ? CGPoint(x:55+min(224,canvas.wing-95)+17,y:top/2):CGPoint(x:canvas.w-37,y:canvas.h-34)
+            canvas.click(point)
+            check(page == .pulse && pulse?.full==true && preferredDisplay==entry,"direct galaxy fullscreen from "+entry.rawValue)
+            pulse?.shrink()
+            check(pulse==nil && page == .mini && presentation.mode==entry,"galaxy exits to "+entry.rawValue)
         }
         openWorkspace()
         show(.preferences)
@@ -1124,6 +1180,9 @@ extension Controller {
         qJob.questionID=nil;data.jobs=[qJob];updateJobs()
         check(page == .mini && pendingRequest==nil,"an answer clears the banner immediately")
         qJob.questionID="call-next";data.jobs=[qJob];updateJobs()
+        click(230,top+40)
+        check(page == .banner && pendingRequest == .question(qJob,"call-next"),"a stale click cannot acknowledge an unseen question")
+        canvas.updateLayer()
         click(230,top+40)
         check(page == .mini && pendingRequest==nil,"click consumes only the current question")
         qJob.questionID="call-last";data.jobs=[qJob];updateJobs()

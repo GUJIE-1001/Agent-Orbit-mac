@@ -72,10 +72,6 @@ enum OrbitGlyph {
         return im
     }
 
-    static func providerImage(for id:ProviderID,size:CGFloat=64)->NSImage? {
-        bundledIcon(named:id.rawValue)
-    }
-
     static func antigravityImage()->NSImage {
         if let cached=cachedAntigravity {return cached}
         if let im=bundledIcon(named:"antigravity") {

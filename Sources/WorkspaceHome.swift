@@ -9,7 +9,6 @@ extension IslandView {
         let solid=NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
         if theme.isLight {
-            // Crisp elevated card (Metricable / Agri Farm / Wattbank): clean pure white with whisper elevation & hairline.
             let shadowAlpha:CGFloat = theme == .warm ? 0.038:0.042
             let shadowTint=theme == .warm ? rgb(0x1C1917,shadowAlpha):rgb(0x111827,shadowAlpha)
             let borderColor=theme == .warm ? rgb(0xE8E6DF):rgb(0xE6EBF2)
@@ -32,7 +31,6 @@ extension IslandView {
         switch theme {
         case .glass:
             if (wide || windowFrost) && !solid {
-                // Silky smooth, natural light frosted glass blending seamlessly with the acrylic shell (zero coarse grain).
                 cg.setFillColor(rgb(0x0A1322,0.14).cgColor)
                 cg.fill(box)
                 gradient(cg,[rgb(0xFFFFFF,0.045),rgb(0xFFFFFF,0.012),rgb(0x030812,0.045)],
@@ -42,7 +40,6 @@ extension IslandView {
                 cg.fill(box)
             }
         case .dark:
-            // Refined matte charcoal-slate card (SUBLY / Zigma).
             cg.setFillColor(rgb(0x1A1C20).cgColor)
             cg.fill(box)
             gradient(cg,[rgb(0x23262C,0.28),rgb(0x1A1C20,0.02),rgb(0x141619,0.16)],
@@ -86,7 +83,8 @@ extension IslandView {
             }
         }
         let updated=info.updated.map{tr("更新于 ","Updated ")+edgeAge($0)}
-        let description=controller.contextText(item) ?? updated ?? tr("本机记录","Local activity")
+        displayedContext=controller.contextText(item)
+        let description=displayedContext ?? updated ?? tr("本机记录","Local activity")
         label(description,r(box.minX+41,box.minY+21,box.width-78,16),11,.medium,muted)
         let refresh=r(box.maxX-28,box.midY-14,28,28)
         fill(refresh,wash,14)
@@ -125,7 +123,6 @@ extension IslandView {
             let rowRect=r(box.minX,box.minY+29+row*CGFloat(i),box.width,row-4)
             let y=rowRect.midY
             if s.running {
-                // Agri Farm soft semantic-tinted task card well + compact status pill
                 fill(rowRect,healthy.withAlphaComponent(isLightTheme ? 0.09:0.11),11)
                 fill(r(rowRect.minX+3,rowRect.minY+8,3,max(12,rowRect.height-16)),healthy,1.5)
             } else if i>0 && !info.sessions[i-1].running {
@@ -174,7 +171,8 @@ extension IslandView {
             let limit=p.fiveHour(card) ?? p.weekly(card) ?? p.otherLimit(card)
             let ringCenter=NSPoint(x:hero.minX+33,y:hero.midY)
             edgeRing(card,center:ringCenter,radius:19.5,remaining:limit?.left)
-            let textX=hero.minX+64,textW=hero.width-154
+            let statX=hero.maxX-94
+            let textX=hero.minX+64,textW=statX-textX-4
             label(card.name,r(textX,hero.minY+10,textW,19),14,.semibold)
             let spec=p.metric(card)
             let ink=limit?.left==0 ? gold:accent(card)
@@ -183,13 +181,13 @@ extension IslandView {
                 ? tr("\(controller.runningCount) 个任务进行中","\(controller.runningCount) running")
                 : (controller.contextText(card) ?? spec.1)
             label(foot,r(textX,hero.minY+48,textW,16),10.5,.medium,muted,.left,true)
-            tap(r(hero.minX,hero.minY,hero.width-90,hero.height)){[unowned self] in controller.openClient(card)}
+            tap(r(hero.minX,hero.minY,statX-hero.minX,hero.height)){[unowned self] in controller.openClient(card)}
 
-            let statX=hero.maxX-86
-            fill(r(statX,hero.minY+15,0.6,hero.height-30),rule)
-            label(tr("今日 Token","Today"),r(statX+8,hero.minY+14,70,15),10,.medium,muted,.right)
-            label(controller.tokensBusy ? "…":edgeNumber(day.count(nil)),r(statX+6,hero.minY+33,72,26),17,.semibold,text,.right,true)
-            tap(r(statX,hero.minY,86,hero.height)){[unowned self] in controller.presentation.setMenuExpanded(true)}
+            fill(r(statX,hero.minY+12,0.6,hero.height-24),rule)
+            label(tr("今日 Token","Today"),r(statX+6,hero.minY+8,78,15),10,.medium,muted,.right)
+            label(controller.tokensBusy ? "…":edgeNumber(day.count(nil)),r(statX+6,hero.minY+23,78,25),17,.semibold,text,.right,true)
+            todayAPILabel(in:r(statX+6,hero.minY+49,78,16),size:10,align:.right)
+            tap(r(statX,hero.minY,hero.maxX-statX,hero.height)){[unowned self] in controller.presentation.setMenuExpanded(true)}
         } else {
             orbitMark(r(hero.minX+20,hero.midY-14,28,28))
             label(tr("添加服务以开始监控","Add a service to monitor")+"  ›",r(hero.minX+58,hero.minY,hero.width-74,hero.height),13,.semibold,mint)
@@ -241,7 +239,8 @@ extension IslandView {
             symbol("memorychip",r(memTap.maxX-mw-17,y+11,14,18),tint,10.5)
             tap(memTap){[unowned self] in controller.toggleMemory()}
         }
-        label(controller.tokensBusy ? "…":edgeNumber(day.count(nil)),r(x+13,y+32,162,43),28,.semibold,text,.left,true)
+        label(controller.tokensBusy ? "…":edgeNumber(day.count(nil)),r(x+13,y+27,162,39),28,.semibold,text,.left,true)
+        todayAPILabel(in:r(x+14,y+67,162,16),size:11)
         let graph=r(hero.maxX-132,y+34,116,30)
         if week.count(nil) != nil {spark(week.values,in:graph,color:mint)}
         label(tr("近 7 天","7 days")+"  ›",r(graph.minX,y+67,graph.width,16),10,.medium,sub,.right)
@@ -283,29 +282,34 @@ extension IslandView {
         guard let item=inspected else {emptyServices(b);return}
         let info=EdgeSummary(controller,card:item)
         picker(b.minY)
-        let quota=r(b.minX,b.minY+47,b.width,155)
+        let cost=controller.cost(item)
+        let extra:CGFloat=cost==nil ? 0:15
+        let quota=r(b.minX,b.minY+47,b.width,155-extra)
         pane(quota)
         serviceTitle(item,info,in:r(quota.minX+15,quota.minY+11,quota.width-30,39))
-        let area=r(b.minX+13,quota.minY+53,b.width-26,92)
+        let area=r(b.minX+13,quota.minY+53,b.width-26,92-extra)
         allowanceRings(item,info,in:area)
         tap(area){[unowned self] in choose(item,span:.all)}
-        let link=r(b.minX,quota.maxY+11,b.width,67)
+        let link=r(b.minX,quota.maxY+11,b.width,67+extra)
         let metrics=[(tr("今日 Token","Today"),edgeNumber(info.today)),(tr("本月 Token","This month"),edgeNumber(info.month)),(tr("本月命中","Cache hits"),info.cache ?? "—")]
         pane(link)
         for (i,spec) in metrics.enumerated() {
             let side=link.width/3,x=link.minX+CGFloat(i)*side
-            if i>0 {fill(r(x,link.minY+15,0.6,37),rule)}
-            let cost=i==0 ? controller.cost(item):nil
-            let offset:CGFloat=cost==nil ? 0:-7
-            label(spec.0,r(x,link.minY+10+offset,side,18),11,.medium,sub,.center)
-            label(spec.1,r(x+3,link.minY+29+offset,side-6,25),spec.1.count>8 ? 12:16,.semibold,i==2 ? mint:text,.center,true)
-            if let cost {label(cost,r(x,link.minY+45,side,18),11,.semibold,mint,.center,true)}
+            if i>0 {fill(r(x,link.minY+15,0.6,link.height-30),rule)}
+            let y=link.minY+(i==0 ? 5:11+extra/2)
+            label(spec.0,r(x,y,side,16),11,.medium,sub,.center)
+            label(spec.1,r(x+3,y+16,side-6,23),spec.1.count>8 ? 12:16,.semibold,i==2 ? mint:text,.center,true)
+            if i==0 {
+                todayAPILabel(item,in:r(x+3,y+39,side-6,16),align:.center)
+                if let cost {label(tr("消费 ","Spent ")+cost,r(x+3,y+55,side-6,15),10.5,.semibold,mint,.center,true)}
+            }
             tap(r(x,link.minY,side,link.height)){[unowned self] in choose(item,span:i==0 ? .today:.month)}
         }
         recentRows(info,r(b.minX+5,link.maxY+14,b.width-10,max(58,b.maxY-link.maxY-14)))
     }
 
     func studioHome() {
+        routingPill()
         let b=workBody
         let gap:CGFloat=14
         let day=controller.usage(.today),week=controller.usage(.week)
@@ -354,7 +358,6 @@ extension IslandView {
         }
         if values.isEmpty {label(tr("暂无用量记录","No usage today"),mix,12,.medium,muted,.center)}
         else {
-            // Agri Farm Crop-Distribution inspired proportional multi-segment stacked summary bar
             let barW=right-36,barY=mix.minY+45
             let positive=values.filter{$0.1>0}
             if !positive.isEmpty {

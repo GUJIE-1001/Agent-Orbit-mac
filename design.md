@@ -2,7 +2,7 @@
 
 **English** · [简体中文](#简体中文) · [Visual references](docs/images/v3.1/) · [Start here](handoff.md)
 
-Reviewed 2027-01-02 · v3.1.0 (Build 33) release closeout: updated visual references to the 17 synthetic `docs/images/v3.1/` previews; all typography, 4-theme palette, grain-free acrylic frost, Dribbble Bento grid, column-focus HeatMap, and optical crystal 3D Skyline design specs remain unchanged from Phase 3h. Measurements are AppKit points and colors are sRGB.
+Reviewed 2027-01-02 · Build 38 keeps the 644 × 506 profile and 936 × 612 main window. The [v3.2 gallery](docs/images/v3.2/) uses simulated records and a dark backing for transparent glass. Compact previews are from v3.1. Dimensions are AppKit points unless marked as pixels.
 
 ## Visual identity
 
@@ -74,9 +74,46 @@ Sizes come from [Controller](Sources/Controller.swift), [Presentation](Sources/P
 
 Run `bash verify.sh` in a graphical Mac session. Check bright and dark backgrounds, accessibility settings, both languages, narrow screens, long labels, and 0, 1, 3, 4, and 12 services. Recheck temporary-window return and dock alignment. Inspect rendered views alongside the running app. A layer capture cannot reproduce all system glass effects. Use only simulated data for public images.
 
+### v3.2 Window · Build 38
+
+- **Shared visual rules**: All six new Window surfaces (`T1` By-Project breakdown, `T2` Subscription ROI & Smart Routing pill, `T3` Session X-Ray curve & 24h/7d Parallel Swimlane Timeline, `T4` Runaway Guard settings & alerts, `T5` Centralized Approval Inbox, `T6` Shareable Recap Card) MUST reuse the existing 14 pt Laws of UX Bento grid, 4-theme semantic tokens (`Liquid Glass` grain-free `0.14` smooth acrylic, `Light`, `Dark`, `Warm`), dark-ink light-surface `OrbitGlyph` tinting, and glow-free editorial chart aesthetic.
+- **Privacy & clarity**: `T2` displays “API price” beside the amount. Keep account billing separate. `T3` context/cache curves must render gaps honestly rather than interpolating missing turns; `T5` focused keyboard selection must show clear focus rings and never auto-trigger destructive actions; `T6` exported Retina PNG cards must fit cleanly without truncation in both languages and strip all private paths, titles, and account identifiers by default.
+
+| Surface | Build 38 geometry and interaction |
+| --- | --- |
+| [Overview](Sources/RoutingAdvisor.swift) and [Token](Sources/WorkspaceReview.swift) | The two-line recommendation uses the 32 pt header when at least 160 pt remain. The Token selector starts at x=286 with Trends, Projects and Value. Place “API price” below today’s local count in compact modes. Value has a 340 × 32 period switch, then an 8 pt gap and a 32 pt refresh button on the right. Show totals, fee, signed difference and ratio. Use “Shared” on both active Google rows. Omit unit rates, sources, method and approximation marks. Project and [Value](Sources/WorkspaceValue.swift) rows are 49 pt high. Tap a project for contributing services, or a fee cell to edit it. |
+| [Tasks](Sources/ParallelTime.swift) | List, 24h and 7 days share a 235 × 32 selector. Each lane uses 43 pt. The [inspector](Sources/TaskDetail.swift) fits within 588 × 468, up to 32 calls per page. Gaps remain visible. C marks recorded compaction. |
+| [Alerts](Sources/GuardSettings.swift) and [Inbox](Sources/ApprovalInbox.swift) | Four settings rows with 31 × 18 switches. Press a value to edit it. The inbox displays two or three 46 pt rows, with a tinted focus ring and position indicator. Only fully visible quick replies can submit text. Use Reply for longer options. |
+| [Profile](Sources/OrbitProfile.swift) | Two rows of 7 and 6 round avatars, one selection, a nickname of 1–20 characters and explicit confirmation. Click the top-left identity to edit. Thumbnails are decoded at up to 160 px. |
+| [Recap](Sources/WorkspaceRecap.swift) | A 152 × 34 sidebar item below Rankings at y=252. Services begin at y=363. A 385 × 32 period switch controls 7 days, 30 days, past year or all time. Preview and export occupy the left 43%. The right shows two rows of seven choices, highlights and automatic local Git progress. Place up to five distinct, usage-ranked logos at the lower left of the card. |
+| [Pulse Galaxy](Sources/PulseStage.swift) | Sidebar at y=290. A dark star field fills the right pane at (196, 38), 726 × 560 pt. Upper right shows today’s tokens, API price, live speed when known and a 32 pt full-screen toggle. Drag to rotate and double-click to reset. Esc restores the previous surface. The sidebar and four compact shortcuts share a spiral star icon. The embedded scene leaves all notifications to the standard notch banner. |
+| [Live signals](Sources/PulseSignal.swift) | In full screen a 17-strand branch extends into the parent’s quadrant over 0.42 s. A second beacon anchors floating actions on a soft scrim, 184 pt wide for permissions and 204 pt for editable questions. Red means permission, yellow means question. Both leave the central pulse and main link blue. Collapse without granting or cycle through pending requests. Only Send submits a reply. Preserve drafts by request when leaving and returning. |
+| [Status lights](Sources/PulseScene.swift) | On failure, the affected stream and node alternate red and yellow over a 1.5 s cycle. A completed node pulses green every 1.26 s with no panel. Click the node or label to review. Reduced motion uses steady lights. |
+| [Rendering](Sources/PulseSky.swift) | Cache the same star field for each viewport. Target 60 fps active on Metal, 30 in Low Power Mode, 10 idle, 6 in software. Reduce Motion checks data twice per second without continuous animation. Stop drawing when hidden. |
+| [Posters](Sources/RecapPoster.swift) | A 540 × 960 canvas exports at 1080 × 1920. Type in the top-left margin, show the selected period, then place dates, totals, milestones and model logos over a lower fade. Use only one full background at a time. Optional API price, 30-day multiple and Git counts start hidden. |
+| [Chart](Sources/RecapCard.swift) | Independent palette control. The 680 × 364 card renders at 1360 × 728 pixels. Align the heatmap to Monday. Keep one cell per day through a full leap year and label grouped cells for longer histories. The monthly multiple starts hidden. |
+
+The 72 pt rail uses an 80 pt backing image when its detail card is open. The extra pixels are transparent. Check both edges, the hover bridge and the card fade. Only the 16 pt status row changes on a rate update. The orb uses a 15 pt row. In the main window the memory click target follows its visible label. Pulse Galaxy draws text in small rectangles with the same type, positions and star field. Switching languages must update the totals even when the numbers stay fixed.
+
+The local fixture suite renders all four themes in both languages at 936 × 612 and produces 32 chart variants plus 26 bilingual posters in `build/verification/v38/`. Layer captures do not include system compositing. Live appearance and accessibility settings remain **待确认**.
+
 ## 简体中文
 
-2027-01-02 复核 · v3.1.0（Build 33）发版收尾：已同步更新模拟视觉参考至 `docs/images/v3.1/`（17 张全场景预览）；字体、全局 4 套主题、无颗粒 `0.14` 轻磨砂、Dribbble Bento 14 pt 网格、年度列聚焦热力图与半透明光学玻璃/琉璃 3D 天际线规范均沿用 Phase 3h 无变更。上方双语数值表是统一查阅入口。单位为 AppKit 点，颜色使用 sRGB，百分比表示不透明度。没有源码依据的值标为 **待确认**。
+2027-01-02 复核 · Build 38 沿用 644 × 506 首次资料窗口与 936 × 612 主窗口。[v3.2 预览](docs/images/v3.2/) 使用模拟数据，透明玻璃界面用深色衬底。小界面预览沿用 v3.1。尺寸单位为 AppKit 点，颜色使用 sRGB。
+
+- **概览与 Token**　双行建议使用 32 点顶栏，至少需要 160 点宽。Token 分段控件从 x=286 开始，保留趋势、按项目、订阅。小界面今日用量下方显示「API 价格」。订阅的周期选择器为 340 × 32，右隔 8 点为 32 点刷新键。显示总量、月费、差额和倍数。两个 Google 客户端同时有用量时标「共享」。不展示单价、来源、算法或近似符号。项目与订阅行高 49 点。点项目下钻，点月费编辑。
+- **任务**　列表、24 小时、7 天共用 235 × 32 分段控件，泳道行高 43 点。详情最大 588 × 468，每页最多 32 次调用。缺失留空，C 表示已记录的压缩。
+- **预警与收件箱**　四行规则使用 31 × 18 开关，点数值编辑。收件箱显示 2–3 行，每行 46 点，以描边和序号标识选中项。仅完整显示的选项可直接提交，长选项需进入回复框。
+- **资料**　7+6 两排圆头像单选，昵称 1–20 字符，主动确认后保存，侧栏左上角可改。缩略图最长边 160 像素。
+- **战报**　排行榜下方 y=252，入口 152 × 34，服务从 y=363 开始。周期选择器 385 × 32，近 7 天、近 30 天、近一年、全部。左侧 43% 预览与导出。右侧两排各七个选项，另有个人纪录和本机 Git 自动读取进度。卡片左下角按用量放至多五个不同图标。
+- **脉冲星河**　侧栏 y=290，深色星空铺满右侧 (196, 38) 起的 726 × 560 点。右上为今日用量、API 价格、有读数时的速度和 32 点全屏键。拖动旋转，双击复位，Esc 回原界面。侧栏和四个小界面共用旋臂星形图标。内嵌星河的通知走普通刘海浮窗。
+- **星河交互**　仅全屏从节点向同一象限延伸 17 股光丝，伸缩 0.42 秒。授权红、提问黄，中央恒星与主线保持原色。小光球旁用柔和暗底托住文字，授权宽 184 点，可编辑提问宽 204 点。可收起、点球重开或切换请求，选择答案只填草稿，点发送才提交。中途退回窗口保留对应请求的草稿。
+- **状态灯**　失败时对应主线和光球以 1.5 秒为周期红黄交替。完成后绿灯每 1.26 秒跳动一次，无额外弹窗，点球或旁边文字验收。减少动态时改为常亮。
+- **绘制**　按视口缓存原星空。Metal 活跃目标 60 帧，低电量 30、空闲 10、软件绘制 6。减少动态时每秒核对两次数据，隐藏停绘。
+- **竖版海报**　540 × 960 点导出 1080 × 1920 像素。左上留白排标题与周期，底部渐变放日期、用量、成就和模型图标。只缓存一张大图，金额、近 30 天月费倍数和 Git 数字默认隐藏。
+- **图表**　主题独立选择。680 × 364 点画布导出 1360 × 728 像素。热图从周一对齐，全年含闰年每日一格，跨年长历史合并时标明每格天数。月度倍数默认隐藏。
+- **局部绘制**　72 点侧栏展开详情时，底图只占 80 点宽，多余区域透明。复核两侧对齐、悬停通道与详情淡入。详情速率变化只重绘状态行，侧栏高 16 点，悬浮球高 15 点。主窗口的内存点击区跟随文字显隐。脉冲星河改用小块文字图层，字形、位置和星空不变。切换语言时，即使数值未变也要更新汇总文案。
+- **本轮核查**　主窗 936 × 612，四主题双语渲染，32 张图表与 26 张双语海报位于 `build/verification/v38/`。图层捕获不含系统合成，真实桌面材质与辅助设置效果 **待确认**。
 
 - **品牌与字体**　黑洞用于应用图标、待机星轨和临时主窗入口。待机只展示正在运行或有活跃任务的服务，按服务去重。文字跟随 macOS 系统字体，动态数字按需要使用等宽数字，中文由系统回退。字号、字重见上方 Typography 表。长数字优先缩写并保留单位。
 - **材质**　仅刘海从纯黑渐变到玻璃。其他三种形态用均匀的 `#050D19` 68% 底色，增加对比度时为 86%，降低透明度时为不透明的 `#17202A`。macOS 26 使用系统透明液态玻璃，旧系统用 HUD 毛玻璃。白色窗口上也必须看清次文字、日期和筛选项。

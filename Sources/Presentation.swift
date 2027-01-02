@@ -171,7 +171,7 @@ final class OrbitPresentation:NSObject,NSWindowDelegate {
             update()
         }
         if mode == .window {
-            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:796,height:354),
+            let host=OrbitDashboardWindow(contentRect:NSRect(x:0,y:0,width:796,height:354),
                               styleMask:[.titled,.closable,.miniaturizable,.fullSizeContentView],backing:.buffered,defer:false)
             host.title="Agent Orbit"
             host.appearance=NSAppearance(named:OrbitTheme.current.isLight ? .aqua:.darkAqua)
@@ -445,6 +445,7 @@ final class OrbitPresentation:NSObject,NSWindowDelegate {
             list.append(card)
         }
         let c=controller
+        add(c.pendingInteractive?.card)
         add(c.pendingRequest.map{.native($0.agent)})
         add(c.pendingTurn.map{.provider($0.provider)})
         let active=c.jobs.map{ServiceCard.native($0.agent)}+c.journal.active.map{.provider($0.provider)}
@@ -571,8 +572,9 @@ final class OrbitPresentation:NSObject,NSWindowDelegate {
             hover(false)
         }
     }
-    var dock:EdgeLayout {
-        EdgeLayout(count:edgeCards.count,available:(screen?.visibleFrame.height ?? 800)-12,
+    var dock:EdgeLayout {dock(count:edgeCards.count)}
+    func dock(count:Int)->EdgeLayout {
+        EdgeLayout(count:count,available:(screen?.visibleFrame.height ?? 800)-12,
                    fraction:fraction,left:left,detail:selection != nil)
     }
     var menuHeight:CGFloat {

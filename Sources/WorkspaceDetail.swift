@@ -2,7 +2,7 @@ import AppKit
 
 extension IslandView {
     func workColumn(_ index:Int)->NSRect {
-        let b=workBody
+        let b=taskBody
         if wide {
             let width=(b.width-14)/2
             return r(b.minX+CGFloat(index)*(width+14)+8,b.minY+49,width-16,b.height-58)
@@ -18,9 +18,10 @@ extension IslandView {
         return r(b.minX,b.minY+first+78,b.width,b.height-first-80)
     }
     func workspaceTasks() {
+        if wide {taskTabs();approvalInbox();if timeline.open {parallelPanel(taskBody);return}}
         for i in 0...1 {
             let frame=workColumn(i),recent=i==1
-            if wide {pane(r(frame.minX-8,workBody.minY,frame.width+16,workBody.height))}
+            if wide {pane(r(frame.minX-8,taskBody.minY,frame.width+16,taskBody.height))}
             let count=recent ? controller.recentCount:controller.runningCount
             let title=recent ? tr("最近结束","Recent"):tr("进行中","Running")
             let y=frame.minY-32
@@ -33,6 +34,7 @@ extension IslandView {
         }
     }
     func workspaceTokens() {
+        if wide {reviewTabs();if review.tab != .trend {reviewBody();return}}
         let b=workBody
         let a=controller.filter,span=controller.span,hub=controller.providers,id=hub.chartFilter
         let series=controller.usage(span,filtered:true,daily:chartStyle == .heat || chartStyle == .skyline)
@@ -40,7 +42,7 @@ extension IslandView {
         let busy=id==nil && ((controller.pendingAccount && (a==nil || a == .openAI)) || (controller.tokensBusy && !(a == .openAI && series.profile != nil)))
         let name=id?.name ?? a?.rawValue ?? tr("全部服务","All services")
         let title=busy ? "…":exact(total)
-        setAccessibilityLabel(span.label+" · "+name+" · "+title+" tokens")
+        var summary=span.label+" · "+name+" · "+title+" tokens"
         if !wide {picker(b.minY)}
         let headerY=b.minY+(wide ? 0:46)
         // Unified segmented pill control matching chartControls (Law of Similarity)
@@ -57,13 +59,19 @@ extension IslandView {
         let tag=series.profile != nil ? tr(" · 含账号"," · Profile"):""
         label(name+tag,r(b.minX+3,wide ? headerY:y,wide ? b.width-350:b.width,wide ? 32:19),wide ? 16:11.5,.semibold,sub)
         crispLabel(title,r(b.minX+1,y+(wide ? 0:19),b.width-(wide ? 261:114),wide ? 53:38),wide ? (title.count>17 ? 26:35):title.count>13 ? 18:25,.semibold,text,.left,true)
+        let showAPI = !wide && span == .today
+        if showAPI {
+            let card=id.map(ServiceCard.provider) ?? a.map(ServiceCard.native)
+            summary+=" · "+todayAPILabel(card,in:r(b.minX+3,y+53,b.width-4,15))
+        }
+        setAccessibilityLabel(summary)
         chartControls(at:r(b.maxX-(wide ? 256:112),y+(wide ? 6:20),wide ? 256:112,30))
         let provider=id.flatMap{series.providers[$0]}
         let hasSplit=(provider?.input ?? series.nativeInput) != nil && (provider?.output ?? series.nativeOutput) != nil
         let input=provider?.input ?? series.nativeInput ?? 0,output=provider?.output ?? series.nativeOutput ?? 0
         if hasSplit,input+output==total {
             label(tr("输入 ","Input ")+exact(input)+tr("    输出 ","    Output ")+exact(output),
-                  r(b.minX+3,y+55,b.width-4,17),wide ? 12:10.5,.medium,sub,.left,true)
+                  r(b.minX+3,y+(showAPI ? 67:55),b.width-4,17),wide ? 12:10.5,.medium,sub,.left,true)
         }
         let lower=r(b.minX,b.maxY-(wide ? 96:68),b.width,wide ? 96:68)
         pane(lower)

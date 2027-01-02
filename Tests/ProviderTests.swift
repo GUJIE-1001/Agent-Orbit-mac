@@ -45,6 +45,10 @@ struct ProviderTests {
     }
 
     static func main() throws {
+        func verify(_ ok:Bool,_ what:String) {precondition(ok,what);print("PASS",what)}
+        usageReviewTests(verify)
+        nativeFactsTests(verify)
+        localFactsTests(verify)
         PlanFetchTests.run()
         LocalUsageTests.run()
         ServiceInventoryTests.run()

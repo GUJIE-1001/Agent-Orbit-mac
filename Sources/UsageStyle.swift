@@ -53,7 +53,6 @@ extension IslandView {
                 if i==0 {
                     fill(r(graph.minX,cy,graph.width,0.7),rule)
                 } else {
-                    // Clean Wattbank/Metricable dashed reference gridlines
                     cg.saveGState()
                     cg.setStrokeColor(rule.withAlphaComponent(isLightTheme ? 0.65:0.45).cgColor)
                     cg.setLineWidth(0.75)
@@ -74,7 +73,22 @@ extension IslandView {
         else {columns(plot,peak:peak)}
     }
 
-    // Refined low-saturation tonal HeatMap (zero glow) with interactive week-column focus dimming.
+    private func months(_ dates:[Date],_ draw:(Int,Int,String)->Void) {
+        let c=Calendar.current
+        let names=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+        var start=0
+        let count=dates.count
+        while start<count {
+            let date=dates[start]
+            let parts=c.dateComponents([.month,.day],from:date)
+            let days=c.range(of:.day,in:.month,for:date)?.count ?? 30
+            let end=min(count,start+max(1,days-(parts.day ?? 1)+1))
+            let month=parts.month ?? 1
+            let name=Language.english && names.indices.contains(month-1) ? names[month-1]:String(month)+"月"
+            draw(start,end,name)
+            start=end
+        }
+    }
     private func heatMap(_ plot:Plot,_ grid:HeatGrid,_ peak:Int) {
         guard let cg=NSGraphicsContext.current?.cgContext else {return}
         let palette:[NSColor]
@@ -129,23 +143,13 @@ extension IslandView {
                     label(day,r(b.minX-26,cy-7,20,14),min(10,grid.step*1.6),.medium,muted,.right)
                 }
             }
-            let c=Calendar.current
-            let names=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-            var start=0,previous=plot.box.minX-16
-            let count=plot.series.dates.count
-            while start<count {
-                let date=plot.series.dates[start]
-                let parts=c.dateComponents([.month,.day],from:date)
-                let days=c.range(of:.day,in:.month,for:date)?.count ?? 30
-                let end=min(count,start+max(1,days-(parts.day ?? 1)+1))
+            var previous=plot.box.minX-16
+            months(plot.series.dates) { start,end,name in
                 let x=(grid.cell(start).midX+grid.cell(end-1).midX)/2
                 if x-previous>=32 && x<=plot.box.maxX-12 {
-                    let month=parts.month ?? 1
-                    let name=Language.english && names.indices.contains(month-1) ? names[month-1]:String(month)+"月"
                     label(name,r(x-16,y,32,16),10,.medium,sub,.center)
                     previous=x
                 }
-                start=end
             }
         } else {
             let n=plot.series.values.count-1
@@ -164,15 +168,11 @@ extension IslandView {
         }
     }
 
-    // 3D Isometric Optical Glass / Faceted Glazed Crystal Skyline (zero fuzzy glow):
-    // Translucent chamfered glass prisms with internal optical core, angled specular reflections,
-    // double-beveled crystal crowns, floor caustics, and crisp glass ridge highlights.
     private func skyline3D(_ plot:Plot,_ sky:SkylineGrid) {
         guard let cg=NSGraphicsContext.current?.cgContext else {return}
         let theme=OrbitTheme.current
         let light=theme.isLight
 
-        // Frosted optical glass baseplate with subtle etched coordinate grid
         let p00=CGPoint(x:sky.origin.x,y:sky.origin.y)
         let p10=CGPoint(x:sky.origin.x+CGFloat(sky.columns)*sky.ux,y:sky.origin.y+CGFloat(sky.columns)*sky.uy)
         let p11=CGPoint(x:p10.x+CGFloat(sky.rows)*sky.vx,y:p10.y+CGFloat(sky.rows)*sky.vy)
@@ -181,7 +181,6 @@ extension IslandView {
         cg.beginPath();cg.addLines(between:[p00,p10,p11,p01]);cg.closePath()
         let plateFill:NSColor = theme == .warm ? rgb(0xE8EFE6,0.55):theme == .light ? rgb(0xE5ECF6,0.55):theme == .dark ? rgb(0x1F2229,0.62):rgb(0x122238,0.34)
         cg.setFillColor(plateFill.cgColor);cg.fillPath()
-        // Fine etched glass coordinate grid
         cg.setStrokeColor((light ? rgb(0x475569,0.11):rgb(0xB8D8FF,0.09)).cgColor)
         cg.setLineWidth(0.5)
         let colStep=max(1,sky.columns>20 ? 4:1)
@@ -196,7 +195,6 @@ extension IslandView {
             cg.move(to:a);cg.addLine(to:b)
         }
         cg.strokePath()
-        // Crisp glass slab front thickness edge
         cg.beginPath();cg.addLines(between:[p00,p10,p11,p01]);cg.closePath()
         cg.setStrokeColor((light ? rgb(0x64748B,0.22):rgb(0xCFE8FF,0.20)).cgColor)
         cg.setLineWidth(0.8);cg.strokePath()
@@ -214,9 +212,6 @@ extension IslandView {
             CGPoint(x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t)
         }
 
-        // Theme-tailored glazed crystal / optical glass material palettes:
-        // Glass: glacial cyan-sapphire crystal · Light: architectural azure crystal
-        // Dark: smoked amber-quartz glass · Warm: celadon jade glaze (青玉琉璃)
         let order=sky.drawOrder(shown:plot.shown)
         for i in order {
             let v=plot.series.values[i]
@@ -242,7 +237,6 @@ extension IslandView {
             let leftTop:NSColor,leftBot:NSColor,rightTop:NSColor,rightBot:NSColor,crown:NSColor,coreTint:NSColor,edgeSpec:NSColor
             switch theme {
             case .warm:
-                // Celadon jade glaze (青玉琉璃): translucent botanical sage-jade with champagne highlights
                 leftTop=(rgb(0x82C68A).blended(withFraction:t*0.60,of:rgb(0xD8F2D6)) ?? rgb(0x9AD8A0)).withAlphaComponent(glassAlpha)
                 leftBot=(rgb(0x3D7A48).blended(withFraction:t*0.35,of:rgb(0x63A66C)) ?? rgb(0x478852)).withAlphaComponent(glassAlpha*0.86)
                 rightTop=(rgb(0x4B8B56).blended(withFraction:t*0.45,of:rgb(0x8DC792)) ?? rgb(0x579962)).withAlphaComponent(glassAlpha*0.90)
@@ -251,7 +245,6 @@ extension IslandView {
                 coreTint=rgb(0xF2FBE8,0.34+0.22*t)
                 edgeSpec=rgb(0xFFFFFF,0.72)
             case .light:
-                // Architectural clear cobalt crystal
                 leftTop=(rgb(0x6B9CF2).blended(withFraction:t*0.58,of:rgb(0xCBE4FF)) ?? rgb(0x8CB8FA)).withAlphaComponent(glassAlpha)
                 leftBot=(rgb(0x2E5BB8).blended(withFraction:t*0.38,of:rgb(0x5386E4)) ?? rgb(0x3B6FD0)).withAlphaComponent(glassAlpha*0.86)
                 rightTop=(rgb(0x3E6EC8).blended(withFraction:t*0.42,of:rgb(0x7BA9F4)) ?? rgb(0x4B7BD4)).withAlphaComponent(glassAlpha*0.90)
@@ -260,7 +253,6 @@ extension IslandView {
                 coreTint=rgb(0xEBF6FF,0.34+0.22*t)
                 edgeSpec=rgb(0xFFFFFF,0.76)
             case .dark:
-                // Smoked amber-terracotta quartz glass (琥珀烟晶琉璃)
                 leftTop=(rgb(0xC97654).blended(withFraction:t*0.62,of:rgb(0xF6D2B2)) ?? rgb(0xE09A76)).withAlphaComponent(glassAlpha)
                 leftBot=(rgb(0x5E3125).blended(withFraction:t*0.38,of:rgb(0x9C533D)) ?? rgb(0x723C2D)).withAlphaComponent(glassAlpha*0.78)
                 rightTop=(rgb(0x854635).blended(withFraction:t*0.48,of:rgb(0xCF8362)) ?? rgb(0x9D5641)).withAlphaComponent(glassAlpha*0.84)
@@ -269,7 +261,6 @@ extension IslandView {
                 coreTint=rgb(0xFFE9C9,0.32+0.26*t)
                 edgeSpec=rgb(0xFFF2E2,0.56+0.22*t)
             case .glass:
-                // Glacial cyan-sapphire optical crystal (冰蓝琉璃)
                 leftTop=(rgb(0x5299C8).blended(withFraction:t*0.65,of:rgb(0xCBEFFF)) ?? rgb(0x80C8EA)).withAlphaComponent(glassAlpha)
                 leftBot=(rgb(0x1E426E).blended(withFraction:t*0.42,of:rgb(0x3E7BA6)) ?? rgb(0x285684)).withAlphaComponent(glassAlpha*0.76)
                 rightTop=(rgb(0x30638E).blended(withFraction:t*0.52,of:rgb(0x7EC4E8)) ?? rgb(0x4580AD)).withAlphaComponent(glassAlpha*0.82)
@@ -345,25 +336,15 @@ extension IslandView {
 
         // Isometric baseline labels (months for annual/all, dates/hours for shorter spans)
         if sky.weekly {
-            let c=Calendar.current
-            let names=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-            var start=0,lastX:CGFloat = -1000
-            let count=plot.series.dates.count
-            while start<count {
-                let date=plot.series.dates[start]
-                let parts=c.dateComponents([.month,.day],from:date)
-                let days=c.range(of:.day,in:.month,for:date)?.count ?? 30
-                let end=min(count,start+max(1,days-(parts.day ?? 1)+1))
+            var lastX:CGFloat = -1000
+            months(plot.series.dates) { start,end,name in
                 let col=(sky.coords(start).col+sky.coords(end-1).col)/2
                 let anchor=sky.baseCenter(col:col,row:sky.rows-1)
                 let lx=anchor.x,ly=min(plot.box.maxY-14,anchor.y+sky.vy*0.75+4)
                 if lx-lastX>=30 && lx>=plot.box.minX+12 && lx<=plot.box.maxX-14 {
-                    let month=parts.month ?? 1
-                    let name=Language.english && names.indices.contains(month-1) ? names[month-1]:String(month)+"月"
                     label(name,r(lx-16,ly,32,14),9.5,.medium,muted,.center)
                     lastX=lx
                 }
-                start=end
             }
         } else {
             let n=max(1,plot.series.values.count-1)
@@ -383,7 +364,6 @@ extension IslandView {
         }
     }
 
-    // Clean architectural Bar chart with subtle ghost columns (Agri Farm / Metricable style — zero glow).
     func columns(_ plot:Plot,peak:Int) {
         guard let cg=NSGraphicsContext.current?.cgContext else {return}
         let step=plot.box.width/CGFloat(plot.series.values.count)
@@ -394,7 +374,6 @@ extension IslandView {
             let pt=plot.point(i)
             let x=pt.x-width/2,y=min(plot.box.maxY-1,pt.y)
             let h=plot.box.maxY-y
-            // Subtle full-height ghost slot behind each bar
             if plot.series.values.count<=31 {
                 fill(r(x,plot.box.minY,width,plot.box.height),ghostColor,min(6,width/2))
             }

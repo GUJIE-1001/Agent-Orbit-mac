@@ -15,7 +15,7 @@
 | [Sources/Workspace.swift](../../Sources/Workspace.swift) · [WorkspaceHome.swift](../../Sources/WorkspaceHome.swift) · [WorkspaceDetail.swift](../../Sources/WorkspaceDetail.swift) | 独立窗口 Bento 看板（14 pt Laws of UX 网格）、顶栏内存胶囊与详情页 |
 | [Sources/OrbitGlass.swift](../../Sources/OrbitGlass.swift) | 四层原生液态玻璃渲染与全局四套主题（液态玻璃、浅色、深色、暖色） |
 | [Sources/IslandView.swift](../../Sources/IslandView.swift) · [TaskList.swift](../../Sources/TaskList.swift) · [TaskDetail.swift](../../Sources/TaskDetail.swift) | Retina 绘制、局部更新、点击区域、任务列表与单轮分项明细 |
-| [Sources/Permission.swift](../../Sources/Permission.swift) · [SignalUI.swift](../../Sources/SignalUI.swift) | 原地权限审批按钮、Codex 选择题回复与独立浮层提醒 |
+| [Sources/Permission.swift](../../Sources/Permission.swift) · [SignalUI.swift](../../Sources/SignalUI.swift) | 经核验的原地审批按钮、Codex 提问跳转与独立浮层提醒 |
 | [Sources/Tokens.swift](../../Sources/Tokens.swift) · [Archive.cjs](../../Sources/Archive.cjs) · [ClaudeTokens.swift](../../Sources/ClaudeTokens.swift) | 会话增量索引、压缩归档读取、已删会话留存与 Claude 用量归属 |
 | [Sources/Chart.swift](../../Sources/Chart.swift) · [UsageStyle.swift](../../Sources/UsageStyle.swift) · [OutputRate.swift](../../Sources/OutputRate.swift) | 趋势/柱状图、年度悬停聚焦热力图、3D 光学玻璃天际线与实时 `tok/s` / `tok/min` |
 | [Sources/LocalUsage.swift](../../Sources/LocalUsage.swift) · [LocalUsageRecords.swift](../../Sources/LocalUsageRecords.swift) | OpenCode、Hermes、OpenClaw、WorkBuddy、Cursor、Kimi、Copilot 等多端本机会话解析 |
@@ -36,6 +36,7 @@
 | [Sources/IdleNotch.swift](../../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../../OrbitArt.swift) | 实体刘海待机悬停、菜单栏动态图标、按主题自适应的浅/深色墨迹图标与光环底图 |
 | [Icon.swift](../../Icon.swift) · [Assets/](../../Assets/) | 应用图标生成与 19 项服务官方标识 |
 | [Tests/](../../Tests/) | Swift、界面回归、性能剖析、JavaScript 与 Python 测试 |
+| [docs/images/v3.2/](../images/v3.2/) | 脉冲星河、项目、并行时间轴、订阅与战报的双语模拟截图 |
 | [docs/images/v3.1/](../images/v3.1/) | 用模拟数据渲染的 v3.1 五种形态、四套主题、热力图、玻璃天际线与排行榜 |
 
 ## 主应用
@@ -76,7 +77,11 @@ Build 25 只从本机日志、转发和手动导入补充用量。Key 仅查余�
 
 权限识别复用辅助功能授权。每个正在运行的客户端有一个观察器，后台收到的事件合并处理，窗口遍历在串行低优先级队列执行。启动时额外复查一次，只有后台任务或已知请求存在时才每 3 秒补查。每次最多检查 5 个窗口，每窗最多 210 个节点。权限按钮要在邻近的控件组中形成配对，单独的「允许」或通用的「确认 / 取消」不会触发。客户端版本、语言或控件结构变化可能影响识别。
 
-点击时重新检查控件与原窗口的归属，恢复最小化窗口并定位请求。可用的会话链接仅由已校验的会话 UUID 构造，参见 [Codex](https://learn.chatgpt.com/docs/reference/commands?shortcut-platform=windows&surface=web) 与 [Claude](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link) 的链接说明。不会按下授权按钮。
+主窗收件箱需验证重绘前更换请求会拦截旧点击和按键。主动接入的 CLI 回复、Codex 提问跳转与专用回答框分开测。在图形会话执行 `bash test.sh --ax`，用隔离窗口验证文档、线程、问题、控件或原草稿变化会阻止原地操作。`Tests/WorkspaceTests.swift` 使用隔离样例验证混合请求、四主题双语和独立剪贴板 PNG 导出。在 `build/verification/v38/` 检查四个时段、13 款双语海报、图表与头像编辑器。Git 测试只用临时仓库和模拟作者。核对战报周期变化只触发一次本地扫描，按用量展示至多五个图标。单独验证四个订阅日历周期和共享 Google 月费。
+
+[星河测试](../../Tests/PulseTests.swift)覆盖五个模拟客户端与 1–19 个节点的分支定位。检查内嵌时走刘海提醒，全屏接管待办，按 Esc 后同一待办只交回一次且草稿保留。核对红黄分支朝向各自象限、故障灯只影响对应主线、点绿灯验收不影响其他请求。截图读取同一 Metal 绘制过程的离屏纹理。实际提交画面、可见性节流和系统菜单仍须通过真实窗口核查。禁止为测试批准真实请求。`bash verify.sh --profile --workspace --review` 在 30 次切页后追加三轮各 5,000 行的报表测试。
+
+点击时重新检查控件与原窗口的归属，恢复最小化窗口并定位请求。可用的会话链接仅由已校验的会话 UUID 构造，参见 [Codex](https://learn.chatgpt.com/docs/reference/commands?shortcut-platform=windows&surface=web) 与 [Claude](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link) 的链接说明。仅当用户明确点击或在聚焦主窗按快捷键时，才可操作经复核的一次性允许或拒绝按钮。含义不明确的控件仅支持跳转。
 
 Codex 复用任务文件变更通知，增量处理进行中的记录。每次最多读取末尾 256 KiB，跳过未写完的行。识别 `request_user_input` 和 `request_user_input_async`，异步接收回执不会清除请求。匹配到实际回答、请求失败或对应轮次结束后撤下提醒。程序在提问很久后才启动，或一次写入超过读取范围，可能漏掉较早的请求。
 
@@ -95,6 +100,8 @@ Codex 复用任务文件变更通知，增量处理进行中的记录。每次�
 菜单栏可以按用户顺序固定三个读数。折叠边栏根据速度调整高度，展开后只更新速度区图层。主窗口隐藏或最小化后暂停图表和榜单更新，任务观察仍运行。检查恢复窗口后能重新读取最新数据。榜单来源与刷新频率见[排行榜](Rankings.md)。
 
 ### 边缘停靠的开销
+
+`bash verify.sh --profile --edge --rates` 在侧栏选中一个服务，连续模拟 120 次输出速率变化，逐次提交绘制。比较准备完成后的进程 CPU 时间和峰值物理内存。
 
 `bash verify.sh --profile --edge` 在不可见的独立程序中生成 12 个服务。先测单图标待机，再测展开详情，连续切换 24 次后测收回状态。每段静止 5 秒，CPU 列为自上一行起累计的进程时间，单位毫秒。用量与任务均为模拟记录，测试不启动真实监控。比较实际使用时应另行采样已安装的主进程，记录开始和结束时的窗口状态，分开报告待机与交互区间。
 

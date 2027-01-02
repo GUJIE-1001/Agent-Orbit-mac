@@ -31,11 +31,12 @@ final class ServiceList {
     var visible:ArraySlice<ServiceCard> {cards.dropFirst(start).prefix(3)}
     var chartItems:ArraySlice<ServiceCard> {cards.dropFirst(chartStart).prefix(3)}
     var limit:Int {max(0,cards.count-3)}
-    var native:Set<Agent> {Set(cards.compactMap{if case .native(let a)=$0 {return a};return nil})}
+    private(set) var native=Set<Agent>()
     private var persistent=false
     init() {
         #if VERIFY
-        inventory.native=Set(Agent.allCases)
+        native=Set(Agent.allCases)
+        inventory.native=native
         cards=Agent.allCases.map(ServiceCard.native)
         #elseif !ORBIT_TASK_TEST
         persistent=true
@@ -87,6 +88,7 @@ final class ServiceList {
             ordered=rank.map{$0.card}
         }
         guard ordered != cards else {return false}
+        self.native=native
         cards=ordered
         start=min(start,limit)
         chartStart=min(chartStart,limit)
@@ -97,9 +99,4 @@ final class ServiceList {
         if i<chartStart || i>=chartStart+3 {chartStart=min(i,limit)}
     }
     func openHome() {start=0;frozen=false}
-    func focusHome(_ card:ServiceCard) {
-        guard let i=cards.firstIndex(of:card) else {return}
-        start=min(i,limit)
-        frozen=start>0
-    }
 }

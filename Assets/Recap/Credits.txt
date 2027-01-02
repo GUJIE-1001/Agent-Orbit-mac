@@ -1,0 +1,9 @@
+Agent Orbit · Illustration credits / 插画署名
+
+Character references include ZipZipPipe’s AI personifications. The GPT avatar is the original image supplied by the project owner. Twelve other avatars and thirteen poster backgrounds were generated from visual references. These illustrations are unofficial. The project owner confirmed permission to publish this collection with Agent Orbit.
+
+角色参考包含 ZipZipPipe 的《AI 娘化》系列。GPT 头像沿用项目方提供的原图，另 12 款头像和 13 张海报背景参考角色形象生成。插画均为非官方作品，项目方已确认可随 Agent Orbit 公开发布。
+
+Source collection https://www.pixiv.net/artworks/148186519
+Baidu ERNIE https://selinlee.github.io/ai-moe-atlas/zh/characters/zipzippipe-ernie/
+Tencent Hunyuan https://selinlee.github.io/ai-moe-atlas/zh/characters/zipzippipe-hunyuan/

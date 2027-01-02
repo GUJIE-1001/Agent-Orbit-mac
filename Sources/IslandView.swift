@@ -36,7 +36,7 @@ final class IslandView:NSView {
     var menuMorphTime=0.0
     var menuGestureLocked=false
     var menuStartedAtBottom=true
-    var workspace:Bool {controller.presentation.mode != .notch && (page == .desk || page == .tasks || page == .tokens)}
+    var workspace:Bool {controller.presentation.mode != .notch && (page == .desk || page == .tasks || page == .tokens || page == .pulse)}
     var wide:Bool {workspace && controller.presentation.mode == .window}
     private var addTracking:NSTrackingArea?
     private var edgeTracking:NSTrackingArea?
@@ -44,6 +44,7 @@ final class IslandView:NSView {
     var edgeDetailRect=NSRect.zero
     var edgeBridgeRect=NSRect.zero
     var edgeDetailSpec:(ServiceCard,EdgeLayout,Int)?
+    var detailUpdated:Date?
     var edgeDetailLayer:CALayer?
     var edgeDetailKey:String?
     var edgePeekBox:NSRect?
@@ -69,6 +70,13 @@ final class IslandView:NSView {
     }
     let alertOnly:Bool
     let companionRail:Bool
+    let timeline=TimelineState()
+    let advisor=RoutingAdvisor()
+    let review=UsageReview()
+    var inboxSelection:InboxItem?,displayedSelection:InboxItem?,displayedPrompt:InboxItem?
+    var displayedInbox=[InboxItem]()
+    var displayedInboxHeight:CGFloat=0
+    var guardOpen=false
     var rankingOpen=false
     var connectionOffset=0
     lazy var rankings=RankingStore()
@@ -231,8 +239,6 @@ final class IslandView:NSView {
         case .warm:return rgb(0x1C1917,0.048)
         }
     }
-    // Primary focal accent decoupled cleanly per theme:
-    // Glass: cool mint · Light: Metricable Cobalt · Dark: SUBLY Coral-Terracotta · Warm: Agri Farm Botanical Leaf Green
     var mint:NSColor {
         switch OrbitTheme.current {
         case .glass:return rgb(0x68E3D8)
@@ -241,7 +247,6 @@ final class IslandView:NSView {
         case .warm:return rgb(0x3DA62B)
         }
     }
-    // Semantic positive/running status color
     var healthy:NSColor {
         switch OrbitTheme.current {
         case .glass:return rgb(0x5EEAD4)
@@ -250,7 +255,6 @@ final class IslandView:NSView {
         case .warm:return rgb(0x45B22E)
         }
     }
-    // Secondary / attention / scheduled emphasis accent
     var gold:NSColor {
         switch OrbitTheme.current {
         case .glass:return rgb(0xFFCA7D)
@@ -355,6 +359,7 @@ final class IslandView:NSView {
     override func mouseDown(with event:NSEvent) {
         hideTip()
         let p=convert(event.locationInWindow,from:nil)
+        guard isCurrentGesture(at:p,clicks:event.clickCount) else {needsDisplay=true;return}
         if orbMini {
             let core=controller.presentation.orbCoreCenter(in:bounds.size)
             if hypot(p.x-core.x,p.y-core.y)<=34 {
@@ -403,11 +408,13 @@ final class IslandView:NSView {
     func click(_ p:CGPoint) {
         if (window as? TopPanel)?.closing==true {return}
         if drawnPage != page || drawnSize != bounds.size || targets.isEmpty || needsDisplay {updateLayer()}
+        if memoryHit?.contains(p)==true {controller.toggleMemory();return}
         if !workspace && strip.hit(p) {return}
         for (r,action) in targets.reversed() where r.contains(p) {action();return}
     }
     override func rightMouseDown(with event:NSEvent) {controller.show(.preferences)}
     override func resetCursorRects() {
+        if let memoryHit {addCursorRect(memoryHit,cursor:.pointingHand)}
         if !workspace {strip.cursors()}
         for (rect,_) in targets {addCursorRect(rect,cursor:.pointingHand)}
     }
@@ -499,6 +506,9 @@ final class IslandView:NSView {
                        decode:nil,shouldInterpolate:false,intent:.defaultIntent)
     }
 
+    var displayedContext:String?
+    var memoryHit:NSRect?
+    var hidesMemory:Bool {wide && (review.tab == .recap || page == .pulse)}
     private var memoryLayer:CALayer?
     private var rateLayer:CALayer?
     private var totalsLayer:CALayer?
@@ -521,31 +531,59 @@ final class IslandView:NSView {
         CATransaction.commit()
         return item
     }
+    func detailPatch(_ current:CALayer?,_ box:NSRect,changed:Bool,orb:Bool=false,_ paint:()->Void)->CALayer? {
+        let added=current?.superlayer !== layer
+        let item=patch(current,box,paint)
+        if orb {item?.zPosition=4}
+        #if !VERIFY
+        if (changed || added) && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let fade=CABasicAnimation(keyPath:"opacity")
+            fade.fromValue=0;fade.toValue=1;fade.duration=0.14
+            fade.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            item?.add(fade,forKey:"detailFade")
+            if !orb {glass.detailPane?.layer?.add(fade,forKey:"detailGlassFade")}
+        }
+        #endif
+        return item
+    }
     var railRateBox:NSRect?
     func updateRate(rendered:Bool=false) {
-        if orbMini {
-            guard controller.presentation.orbRingVisible,let box=orbRateBox,drawnPage==page,drawnSize==bounds.size else {
+        if edgeMini || orbMini {
+            let orb=orbMini
+            let visible=orb ? controller.presentation.orbRingVisible:controller.presentation.expanded
+            guard visible,let box=orb ? orbRateBox:railRateBox,drawnPage==page,drawnSize==bounds.size else {
                 memoryLayer?.removeFromSuperlayer();memoryLayer=nil
+                rateLayer?.removeFromSuperlayer();rateLayer=nil
+                if !orb && !rendered {needsDisplay=true}
                 return
             }
-            memoryLayer=patch(memoryLayer,box){self.paintOrbHud(box)}
-            memoryLayer?.zPosition=3
-            return
-        }
-        if edgeMini {
-            guard controller.presentation.expanded,let box=railRateBox,drawnPage==page,drawnSize==bounds.size else {
-                memoryLayer?.removeFromSuperlayer()
-                memoryLayer=nil
-                if !rendered {needsDisplay=true}
+            memoryLayer=patch(memoryLayer,box){orb ? self.paintOrbHud(box):self.paintRailRate(box)}
+            memoryLayer?.zPosition=orb ? 3:0
+            guard let card=orb ? orbDetailSpec?.0:edgeDetailSpec?.0 else {
+                rateLayer?.removeFromSuperlayer();rateLayer=nil
                 return
             }
-            if !rendered && controller.presentation.selection != nil {needsDisplay=true;return}
-            memoryLayer=patch(memoryLayer,box){self.paintRailRate(box)}
+            let rect=orb ? orbDetailRect:edgeDetailRect
+            let area=orb ? r(rect.minX+15,rect.minY+36,rect.width-30,15):r(rect.minX+16,rect.minY+38,rect.width-32,16)
+            rateLayer=patch(rateLayer,area) {
+                let font:CGFloat=orb ? 10.5:11,width:CGFloat=orb ? 84:94
+                let subtitle=controller.contextText(card) ?? detailUpdated.map{tr("更新于 ","Updated ")+edgeAge($0)} ?? tr("本机记录","Local activity")
+                label(subtitle,r(area.minX,area.minY,area.width-(orb ? 86:95),area.height),font,.medium,muted)
+                if let speed=controller.liveText(card) {rateLabel(speed,r(area.maxX-width,area.minY,width,area.height),font,.right)}
+            }
+            rateLayer?.zPosition=orb ? 5:1
+            if rendered,let fade=(orb ? orbDetailLayer:edgeDetailLayer)?.animation(forKey:"detailFade") {rateLayer?.add(fade,forKey:"detailFade")}
             return
         }
         guard page.dashboard,drawnPage==page else {return}
         if workspace {
-            memoryLayer=patch(memoryLayer,speedRect){self.speedBadge()}
+            if !rendered && wide && page == .desk && !rankingOpen && inspected.flatMap(controller.contextText) != displayedContext {
+                needsDisplay=true
+            }
+            let previous=memoryHit
+            if hidesMemory {memoryHit=nil;memoryLayer?.removeFromSuperlayer();memoryLayer=nil}
+            else {memoryLayer=patch(memoryLayer,speedRect){self.speedBadge()}}
+            if !rendered && previous != memoryHit {window?.invalidateCursorRects(for:self)}
         } else if controller.presentation.mode == .notch {
             if rendered {updateMemory()}
             updateNotchRate()
@@ -593,6 +631,7 @@ final class IslandView:NSView {
     }
     private func clearPatches() {
         strip.reset()
+        memoryHit=nil
         hideTip()
         memoryLayer?.contents=nil;memoryLayer?.removeFromSuperlayer();memoryLayer=nil
         rateLayer?.contents=nil;rateLayer?.removeFromSuperlayer();rateLayer=nil
@@ -641,8 +680,14 @@ final class IslandView:NSView {
         desktop?.removeFromSuperlayer()
         desktop=nil
     }
-    func releaseSurface() {
+    func releaseReview() {
+        review.reset();advisor.reset();timeline.reset();inboxSelection=nil;displayedSelection=nil
+        displayedInbox=[];displayedInboxHeight=0;displayedPrompt=nil
+        targets.removeAll()
         taskDetail?.removeFromSuperview()
+    }
+    func releaseSurface() {
+        releaseReview()
         orbitBox=nil;syncOrbit()
         glass.remove()
         clearPatches()
@@ -650,14 +695,15 @@ final class IslandView:NSView {
         if let old=addTracking {removeTrackingArea(old);addTracking=nil}
         columns.forEach{$0.removeFromSuperview()};columns.removeAll()
         probe?.removeFromSuperview();probe=nil
-        targets.removeAll();edgeCells.removeAll();drawnPage=nil
+        edgeCells.removeAll();drawnPage=nil
         chart=nil;window?.acceptsMouseMovedEvents=false
         layer?.removeAnimation(forKey:"tab")
         releaseDesktop()
         layer?.contents=nil
     }
     func prepareLists() {
-        if page != .tasks {
+        if page != .tasks || !wide {inboxSelection=nil;displayedSelection=nil}
+        if page != .tasks || (wide && timeline.open) {
             taskDetail?.removeFromSuperview()
             columns.forEach{$0.removeFromSuperview()};columns.removeAll()
         } else {
@@ -715,6 +761,8 @@ final class IslandView:NSView {
     var chartStyle=UsageStyle(rawValue:defaults.integer(forKey:"orbit.chart.style")) ?? .line
     #endif
     private func render(into layer:CALayer) {
+        displayedInbox=[];displayedInboxHeight=0;displayedPrompt=nil
+        displayedContext=nil
         targets.removeAll(keepingCapacity:true)
         edgeCells.removeAll(keepingCapacity:true)
         drawnPage=page
@@ -738,7 +786,6 @@ final class IslandView:NSView {
             item.backgroundColor=glassInk.cgColor
             item.contentsScale=layer.contentsScale
             item.frame=layer.bounds
-            // GPU-composited directional top-leading glass/material rim (0 ms CPU on tab switches).
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || !OrbitTheme.current.isTranslucent {
                 let theme=OrbitTheme.current
                 let rim=desktopRim ?? {
@@ -786,7 +833,16 @@ final class IslandView:NSView {
             item.displayIfNeeded()
         } else {
             releaseDesktop()
-            layer.contents=image(in:bounds,paintPage)
+            // The detail, pointer and rate labels already have separate layers.
+            // Avoid backing the transparent part of the expanded window.
+            if edgeMini && controller.presentation.expanded && w>80 {
+                let left=controller.presentation.left
+                layer.contentsGravity=left ? .left:.right
+                layer.contents=image(in:r(left ? 0:w-80,0,80,h),paintPage)
+            } else {
+                layer.contentsGravity = .resize
+                layer.contents=image(in:bounds,paintPage)
+            }
         }
     }
     fileprivate func paintPage() {
@@ -807,6 +863,7 @@ final class IslandView:NSView {
         }
         switch page {
         case .mini:if edgeMini {edgeDock()} else if orbMini {drawOrb()} else {mini()}
+        case .pulse:break // window only, hosted in its own animated subview
         case .desk:header();overview()
         case .tasks:header();tasks()
         case .tokens:header();tokens()
@@ -835,7 +892,6 @@ final class IslandView:NSView {
         switch theme {
         case .glass:
             let color: (Int,CGFloat)->NSColor={hex,alpha in rgb(hex,solid ? 1:alpha)}
-            // Notch special optical transition: pure black camera bezel smoothly blending into macOS 26 Liquid Glass.
             let lowerAlpha:CGFloat = { if #available(macOS 26,*) {return 0.22}; return 0.43 }()
             let midAlpha:CGFloat = { if #available(macOS 26,*) {return 0.34}; return 0.56 }()
             gradient(cg,[.black,.black,color(0x020408,0.92),color(0x070D17,0.58),color(0x0A1220,midAlpha),color(0x0D1524,lowerAlpha)],
@@ -857,7 +913,6 @@ final class IslandView:NSView {
                      [0,stop,0.55,0.82,1],CGPoint(x:0,y:0),CGPoint(x:w*0.85,y:h))
             cg.restoreGState()
         case .light:
-            // Pure black top bezel merges with physical MacBook notch; crisp light body begins cleanly below.
             gradient(cg,[rgb(0xF7F9FC),rgb(0xF4F6FA),rgb(0xEEF2F7)],
                      [0,0.52,1],CGPoint(x:0,y:top),CGPoint(x:0,y:h))
             cg.saveGState()
@@ -880,7 +935,7 @@ final class IslandView:NSView {
         cg.restoreGState()
     }
     private func mini() {
-        if let id=controller.providerFocus,controller.pendingRequest == nil {miniProvider(id);return}
+        if let id=controller.providerFocus,controller.pendingRequest == nil,controller.pendingInteractive==nil {miniProvider(id);return}
         let a=controller.focus,q=snapshot.quota(a)
         let limit=q?.limits(a).first
         let jobs=controller.jobs
@@ -937,7 +992,7 @@ final class IslandView:NSView {
     private func header() {
         if controller.presentation.mode != .notch {connectionsHeader();return}
         let pad:CGFloat=43
-        let width=min(224,wing-pad-19)
+        let width=min(224,wing-pad-52)
         let bar=r(pad+12,(top-30)/2,width,30)
         let barText=NSColor.white,barSub=rgb(0xE9EFFB,0.88),barRule=rgb(0xFFFFFF,0.16),barMint=rgb(0x70E6DC)
         fill(bar,rgb(0x151518),12)
@@ -957,6 +1012,7 @@ final class IslandView:NSView {
             }
         }
         orbitShortcut(r(26,(top-22)/2,22,22),darkSurface:true)
+        pulseShortcut(r(bar.maxX+3,(top-28)/2,28,28),ink:barSub)
         let gear=r(w-pad-67,0,33,top)
         let close=r(w-pad-31,0,34,top)
         if page != .providers {
@@ -1027,6 +1083,32 @@ final class IslandView:NSView {
             if limit.left>0 {fill(r(x,y+56,width*CGFloat(limit.left)/100,3),limit.left<=10 ? gold:mint,1.5)}
         }
     }
+    // Keep the API equivalent separate from the provider's actual spend.
+    // The narrowest surface is the 72-point edge rail.
+    @discardableResult
+    func todayAPILabel(_ card:ServiceCard? = nil,in box:NSRect,size:CGFloat=10.5,align:NSTextAlignment = .left)->String {
+        let value=controller.todayAPIValue(card)
+        let line=tr("API 价格 ","API price ")+(value ?? "—")
+        var points=size
+        if box.width<100 {
+            let font=NSFont.monospacedDigitSystemFont(ofSize:size,weight:.medium)
+            let width=(line as NSString).size(withAttributes:[.font:font]).width
+            points=min(size,size*(box.width-2)/max(1,width))
+        }
+        label(line,box,points,.medium,value==nil ? muted:sub,align,true)
+        return line
+    }
+    func cardToday(_ item:ServiceCard,_ tokens:String,known:Bool,x:CGFloat,y:CGFloat,width:CGFloat,cost:String?=nil) {
+        fill(r(x,y,width,0.65),rule)
+        let row=y+(cost==nil ? 3:1)
+        label(tr("今日 Token","Tokens today"),r(x,row,width-93,20),12,.medium,sub)
+        label(tokens,r(x+width-104,row,104,20),15,.semibold,known ? text:muted,.right,true)
+        todayAPILabel(item,in:r(x,row+20,width,14),align:.right)
+        if let cost {
+            label(tr("今日消费","Spent today"),r(x,row+34,width-95,17),11,.medium,sub)
+            label(cost,r(x+width-117,row+34,117,17),12,.semibold,mint,.right,true)
+        }
+    }
     private func drawCards(_ day:TokenSeries) {
         let cards=controller.services.cards
         if cards.isEmpty {
@@ -1064,13 +1146,10 @@ final class IslandView:NSView {
                     allowance(limit,x,y+(single ? 76:61+CGFloat(j)*55),width,single:single)
                 }
             }
-            fill(r(x,y+170,width,0.65),rule)
-            label(tr("今日 Token","Tokens today"),r(x,y+179,width-93,22),12,.medium,sub)
             tap(r(x-5,y+54,width+10,112)){[unowned self] in controller.open(a)}
-            tap(r(x-5,y+173,width+10,36)){[unowned self] in controller.selectAgent(a);controller.selectSpan(.today);controller.show(.tokens)}
-
+            tap(r(x-5,y+170,width+10,40)){[unowned self] in controller.selectAgent(a);controller.selectSpan(.today);controller.show(.tokens)}
             let amount=day.count(a)
-            label(controller.tokensBusy ? "…":million(amount),r(x+width-104,y+178,104,24),15,.semibold,amount==nil ? muted:text,.right,true)
+            cardToday(item,controller.tokensBusy ? "…":million(amount),known:amount != nil,x:x,y:y+170,width:width)
         }
     }
     private func overview() {
@@ -1084,11 +1163,12 @@ final class IslandView:NSView {
     private func drawTotals(_ day:TokenSeries) {
         let y=top+235
         let title=day.totals.count+day.providers.count<controller.services.cards.count ? tr("今日已记录","Recorded today"):tr("今日合计","Today")
-        label(title,r(49,y+11,196,16),11,.medium,sub)
+        label(title,r(49,y+5,196,16),11,.medium,sub)
         let amount=controller.tokensBusy ? "…":exact(day.count(nil))
         let fontSize:CGFloat=amount.count>11 ? 19:22
-        let m=label(amount,r(48,y+28,162,28),fontSize,.medium,text,.left,true)
-        label("tokens",r(54+m,y+32,48,22),11.5,.medium,sub)
+        let m=label(amount,r(48,y+20,162,27),fontSize,.medium,text,.left,true)
+        label("tokens",r(54+m,y+24,48,22),11.5,.medium,sub)
+        todayAPILabel(in:r(49,y+47,196,15))
         let series=controller.usage(.week)
         if series.count(nil) != nil {spark(Array(series.values.prefix(series.shown)),in:r(w-355,y+22,156,25),color:mint)}
     }
@@ -1104,10 +1184,9 @@ final class IslandView:NSView {
         crispLabel(tr("完成","Done"),close,13,.medium,notchTopSub,.right)
         tap(close){[unowned self] in controller.closeSettings()}
         if isWindow {
-            // Unified frosted card backing makes Window Settings crisp on bright backgrounds
-            // while preserving the exact shared structure of every other mode.
             pane(r(16,top+6,w-32,h-top-20),radius:16,windowFrost:true)
         }
+        if guardOpen {guardSettings();return}
         let y=top+19
         label(tr("语言","Language"),r(x,y,120,34),14,.medium)
         let box=r(w-x-182,y,182,34)
@@ -1132,7 +1211,6 @@ final class IslandView:NSView {
             label(mode.title,r(b.minX+2,b.minY+28,b.width-4,19),modes.count>4 && Language.english ? 10.5:12,.medium,ink,.center)
             tap(b){[unowned self] in controller.switchDisplay(mode)}
         }
-        // Global Appearance / Theme selector across all 5 modes
         label(tr("界面风格","Appearance"),r(x,y+150,w-2*x,19),12,.medium,sub)
         let themes=OrbitTheme.allCases
         let themeW=(w-x*2-CGFloat(themes.count-1)*6)/CGFloat(themes.count)
@@ -1147,11 +1225,16 @@ final class IslandView:NSView {
             tap(b){[unowned self] in controller.chooseTheme(theme)}
         }
         fill(r(x,y+228,w-x*2,0.7),rule)
-        let connections=r(x,y+234,w-x*2,34)
+        let connections=r(x,y+234,(w-x*2-14)/2,34)
         symbol("square.grid.2x2",r(x,connections.minY,18,34),mint,13)
         label(tr("服务与用量","Connections"),r(x+27,connections.minY,190,34),13.5,.medium)
         symbol("chevron.right",r(connections.maxX-16,connections.minY,16,34),sub,11)
         tap(connections){[unowned self] in controller.providerSettings()}
+        let alerts=connections.offsetBy(dx:connections.width+14,dy:0)
+        symbol("bell.badge",r(alerts.minX,alerts.minY,18,34),gold,13)
+        label(tr("用量预警","Usage alerts"),r(alerts.minX+27,alerts.minY,alerts.width-49,34),13.5,.medium)
+        symbol("chevron.right",r(alerts.maxX-16,alerts.minY,16,34),sub,11)
+        tap(alerts){[unowned self] in guardOpen=true;needsDisplay=true}
         let custom=controller.presentation.mode == .menu
         if custom {
             label(tr("菜单栏显示","Menu bar"),r(x,y+272,w-2*x,19),12,.medium,sub)
@@ -1178,6 +1261,7 @@ final class IslandView:NSView {
         tap(bounds){[unowned self] in controller.dismissBanner()}
         switch notice {
         case .attention(let item):
+            displayedPrompt = .desktop(item)
             logo(item.agent,36,y+6,30,item.codex)
             if case .permission(let req)=item,req.canActInPlace {
                 label(item.name+"  ·  "+item.headline,r(79,y-2,w-258,20),12.5,.semibold,gold)
@@ -1205,13 +1289,14 @@ final class IslandView:NSView {
                 tap(bounds){[unowned self] in controller.openRequest(item)}
             }
         case .interactive(let prompt):
+            displayedPrompt = .hook(prompt)
             switch prompt.card {
             case .native(let a):logo(a,36,y+6,30,prompt.source=="codex")
             case .provider(let id):providerLogo(id,36,y+6,30)
             case nil:orbitMark(r(36,y+6,30,30))
             }
             if prompt.kind == .permission {
-                label(prompt.displayName+"  ·  "+prompt.headline,r(79,y-2,w-240,20),12.5,.semibold,gold)
+                label(prompt.hookLabel+"  ·  "+prompt.headline,r(79,y-2,w-240,20),12.5,.semibold,gold)
                 label(prompt.caption,r(79,y+18,w-240,28),14.5,.semibold)
                 let allowBox=r(w-164,y+7,68,30)
                 let denyBox=r(w-90,y+7,62,30)
@@ -1222,9 +1307,9 @@ final class IslandView:NSView {
                 label(tr("拒绝","Deny"),denyBox,12.5,.semibold,rgb(0xFF9AA4),.center)
                 tap(denyBox){[unowned self] in controller.resolveInteractive(prompt,decision:.deny)}
             } else {
-                let choices=Array(prompt.options.prefix(2))
+                let choices=prompt.visibleOptions(limit:2,width:prompt.options.count==1 ? 112:56,size:12)
                 let rightReserve:CGFloat=choices.isEmpty ? 156:208
-                label(prompt.displayName+"  ·  "+prompt.headline,r(79,y-2,w-rightReserve-84,20),12.5,.semibold,gold)
+                label(prompt.hookLabel+"  ·  "+prompt.headline,r(79,y-2,w-rightReserve-84,20),12.5,.semibold,gold)
                 label(prompt.caption,r(79,y+18,w-rightReserve-84,28),14,.semibold)
                 if choices.isEmpty {
                     let replyBox=r(w-154,y+7,68,30)
@@ -1259,6 +1344,7 @@ final class IslandView:NSView {
             label(job.displayTitle,r(79,y+17,w-213,29),15,.semibold)
             label(million(controller.tokens(for:job)),r(w-128,y+16,90,30),15,.semibold,text,.right,true)
             tap(r(30,y-4,w-60,55)){[unowned self] in controller.open(job.agent)}
+        case .guardAlert(let alert):guardBanner(alert,y:y)
         case .low(let a,let quota):
             logo(a,36,y+3,29)
             let title=a.rawValue+" · "+quota.label+tr("仅剩 \(quota.left)%"," · \(quota.left)% left")

@@ -10,6 +10,7 @@ struct TokenTests {
         try checkClaudeTokens(check)
         let root=URL(fileURLWithPath:fm.currentDirectoryPath).appendingPathComponent("build/.tokens-"+UUID().uuidString)
         defer {try? fm.removeItem(at:root)}
+        try checkAPIIndex(root.appendingPathComponent("api"),check)
         try checkOutputRate(root.appendingPathComponent("live"),check:check)
         let cache=root.appendingPathComponent("test.plist")
         let file=root.appendingPathComponent(".codex/sessions/2026/12/rollout-one.jsonl")
@@ -279,6 +280,102 @@ struct TokenTests {
             check(warm.series(.all).count(nil) ?? 0 >= book.series(.all).count(nil) ?? 0,"live warm load")
         }
     }
+    private static func checkAPIIndex(_ root:URL,_ check:(Bool,String)->Void) throws {
+        let cache=root.appendingPathComponent("test.plist"),archive=root.appendingPathComponent("archive.plist")
+        let at=Calendar.current.dateInterval(of:.hour,for:Date())!.start
+        let time=Int(at.timeIntervalSince1970)
+        func index()->TokenIndex {TokenIndex(root:root,cache:cache,archive:archive)}
+        @discardableResult func write(_ relative:String,_ rows:[JSON]) throws -> URL {
+            let file=root.appendingPathComponent(relative)
+            try fm.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
+            var data=Data()
+            for row in rows {
+                data+=try JSONSerialization.data(withJSONObject:row,options:.sortedKeys)
+                data.append(10)
+            }
+            try data.write(to:file)
+            return file
+        }
+        func count(_ total:Int?,_ last:Int?=nil,_ model:String?=nil,at stamp:Int?=nil)->JSON {
+            var info=JSON()
+            if let total {info["total_token_usage"]=["total_tokens":total]}
+            if let last {info["last_token_usage"]=["total_tokens":last]}
+            info["model"]=model
+            return ["type":"event_msg","timestamp":stamp ?? time,"payload":["type":"token_count","info":info]]
+        }
+        func context(_ turn:String,_ model:String)->JSON {
+            ["type":"turn_context","payload":["turn_id":turn,"model":model,"cwd":"/private/fixture-location"]]
+        }
+        func start(_ turn:String)->JSON {
+            ["type":"event_msg","payload":["type":"task_started","turn_id":turn,"root_turn_id":"parent"]]
+        }
+        let codex=try write(".codex/sessions/rollout-price.jsonl",[
+            context("child-one","openai/gpt-5.4"),start("child-one"),count(100,100),count(100,100),
+            context("child-two","gpt-5.5"),count(120),start("child-two"),count(140,20),
+            count(nil,10),count(nil,10),count(150,10),count(180,10),count(200,20,"gpt-5.4")])
+        try write(".codex/sessions/rollout-old.jsonl",[count(8,8,at:time-2*86400)])
+        func code(_ id:String,_ model:String?,_ usage:JSON)->JSON {
+            var message:JSON=["id":id,"usage":usage]
+            message["model"]=model
+            return ["type":"assistant","timestamp":time,"message":message]
+        }
+        let calls=[code("a","anthropic/claude-sonnet-4-6",["input_tokens":30]),code("a",nil,["output_tokens":20]),
+                   code("b","deepseek-v4-pro",["input_tokens":10,"output_tokens":9]),
+                   code("c","fixture-unknown-model",["input_tokens":5]),
+                   code("d","claude-sonnet-4-6",["input_tokens":2]),code("d","claude-opus-4-6",["output_tokens":3])]
+        try write(".claude/projects/demo/main.jsonl",calls)
+        try write(".claude/projects/demo/fork.jsonl",calls)
+        let direct:JSON=["type":"gemini","id":"message","timestamp":time,"model":"gemini-2.5-flash","tokens":["total":20]]
+        let stats:JSON=["timestamp":time,"stats":["models":["gemini-2.5-pro":["total":40]]]]
+        try write(".gemini/tmp/demo/chats/session-one.jsonl",[direct,direct,stats])
+        try write(".gemini/tmp/demo/chats/session-two.jsonl",[stats,stats])
+        var step:JSON=["step_index":1,"type":"PLANNER_RESPONSE","source":"MODEL","created_at":ISO8601DateFormatter().string(from:at),
+                       "input_tokens":8,"output_tokens":2,"model":"gemini-2.5-pro"]
+        let first=step
+        step["model"]="claude-opus-4-6"
+        try write(".gemini/antigravity/brain/"+UUID().uuidString+"/.system_generated/logs/transcript.jsonl",[first,step])
+        let book=index().read()
+        func matches(_ value:APITally?,_ n:Int,_ peakSum:Double)->Bool {
+            value?.priced==n && abs((value?.dollars ?? -1)*1e6-peakSum)<0.00001
+        }
+        check(book.turns["parent"]==200 && matches(book.apiHours[.openAI]?[time],150,120*15+30*30),
+              "Codex prices known total-only increments by child turn, excluding repeats, model conflicts and ambiguous jumps")
+        check(book.hours[.claude]?[time]==60 && matches(book.apiHours[.claude]?[time],50,50*15) &&
+              matches(book.deepHours[time]?.api,19,19*3.96) && book.deepCalls.first?.model=="deepseek-v4-pro",
+              "Claude streaming snapshots and forks price once with DeepSeek routed separately")
+        check(matches(book.apiHours[.gemini]?[time],60,20*2.5+40*10) &&
+              matches(book.apiHours[.antigravity]?[time],10,10*25),
+              "Gemini model summaries, direct messages and edited Antigravity steps use the selected records only")
+        let saved=try Data(contentsOf:cache)
+        check(["openai/gpt-5.4","child-two","fixture-location","fixture-unknown-model","anthropic/claude-sonnet-4-6"]
+            .allSatisfy{saved.range(of:Data($0.utf8))==nil},"price cache stores no raw aliases, child context IDs, unknown names or paths")
+        var legacy=try PropertyListSerialization.propertyList(from:saved,format:nil) as! [String:JSON]
+        for key in Array(legacy.keys) {
+            for field in ["apiVersion","apiContext","apiHours"] {legacy[key]?[field]=nil}
+            if var old=legacy[key]?["codeCalls"] as? [JSON] {
+                for i in old.indices {old[i]["apiModel"]=nil}
+                legacy[key]?["codeCalls"]=old
+            }
+        }
+        try PropertyListSerialization.data(fromPropertyList:legacy,format:.binary,options:0).write(to:cache)
+        let upgraded=index(),refilled=upgraded.read()
+        check(upgraded.scanned==6 && refilled.apiHours==book.apiHours && refilled.hours==book.hours,
+              "legacy index backfills today's six active files once without reading yesterday's session")
+        let warm=index()
+        check(warm.read().apiHours==book.apiHours && warm.scanned==0,"warm pricing restores without rescanning")
+        let file=try FileHandle(forWritingTo:codex)
+        try file.seekToEnd()
+        try file.write(contentsOf:JSONSerialization.data(withJSONObject:count(210,10))+Data([10]))
+        try file.close()
+        let appended=warm.read(full:false)
+        check(warm.scanned==1 && matches(appended.apiHours[.openAI]?[time],160,120*15+40*30),
+              "resumed Codex cursor retains its canonical model and prices the new increment once")
+        try fm.removeItem(at:codex)
+        let retained=warm.read()
+        check(retained.apiHours==appended.apiHours && retained.hours==appended.hours,
+              "pruned sessions retain API tallies without duplicating live usage")
+    }
+
     private static func checkNativeDetails(_ root:URL,at:Date,stamp:String,check:(Bool,String)->Void) throws {
         func write(_ file:String,_ rows:[JSON])throws {
             let url=root.appendingPathComponent(file)

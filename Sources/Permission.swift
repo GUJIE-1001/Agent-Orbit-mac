@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CryptoKit
 
 // Only actionable controls count. Never classify the text of a conversation,
 // a generic OK/Cancel dialog, or the mere presence of a running job.
@@ -46,6 +47,44 @@ enum PermissionControl {
         return v.contains("always") || v.contains("始终") || v.contains("一律") || v.contains("30 day") || v.contains("30 天")
     }
 
+    // Recognition is broader than authorization. Session, conversation,
+    // persistent and generic confirmation options may identify a dialog,
+    // but must never become Orbit's one-time Allow action.
+    struct Label:Equatable {
+        let kind:PermissionControl
+        let text:String
+        let button:Bool
+        var once:Bool {
+            guard button else {return false}
+            switch kind {
+            case .allow,.proceed:return true
+            case .specific:
+                return ["allow once","allow this time","allow just once","approve once",
+                        "允许一次","允許一次","仅允许一次","僅允許一次","仅本次允许",
+                        "仅允许这一次","允许这一次","批准一次"].contains(text)
+            case .action:return ["allow this action","允许此操作","允許這項操作"].contains(text)
+            default:return false
+            }
+        }
+        init?(_ texts:[String],agent:Agent,enabled:Bool?,button:Bool) {
+            guard enabled != false,texts.allSatisfy({$0.utf8.count<=180}) else {return nil}
+            let values=texts.map{$0.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()}
+                .filter{!$0.isEmpty}
+            guard let text=values.first(where:{PermissionControl.match($0,for:agent) != nil}),
+                  let key=PermissionControl.match(text,for:agent) else {return nil}
+            kind=key;self.text=text
+            // An AXHelp or description can contradict a short visible title.
+            // Ambiguous and disabled controls cannot be pressed.
+            self.button=button && enabled==true && values.allSatisfy{$0==text}
+        }
+    }
+    static func pair(_ labels:[Label])->(allow:Int,deny:Int)? {
+        let allow=labels.indices.filter{labels[$0].once}
+        let deny=labels.indices.filter{labels[$0].button && labels[$0].kind.isDeny}
+        guard allow.count==1,deny.count==1,matches(Set(labels.map(\.kind))) else {return nil}
+        return (allow[0],deny[0])
+    }
+
     static func matches(_ keys:Set<Self>)->Bool {
         if keys.contains(.deny) && !keys.isDisjoint(with:[.allow,.specific,.option,.action]) {return true}
         if keys.contains(.cancel) && !keys.isDisjoint(with:[.allow,.specific]) {return true}
@@ -64,7 +103,11 @@ struct PermissionRequest:Equatable {
     let allowControl:AXUIElement?
     let denyControl:AXUIElement?
     var label:String {title.isEmpty || defaults.bool(forKey:"private") ? agent.rawValue:title}
-    var canActInPlace:Bool {allowControl != nil || denyControl != nil}
+    fileprivate var group:AXUIElement?
+    fileprivate var allowLabel:PermissionControl.Label?,denyLabel:PermissionControl.Label?
+    fileprivate var webArea:AXUIElement?
+    fileprivate var windowTag:Data?,pageTag:Data?
+    var canActInPlace:Bool {allowControl != nil && denyControl != nil}
 
     init(agent:Agent,pid:pid_t,window:AXUIElement,control:AXUIElement,link:URL?,title:String,
          allowControl:AXUIElement?=nil,denyControl:AXUIElement?=nil) {
@@ -75,7 +118,10 @@ struct PermissionRequest:Equatable {
 
     static func ==(a:Self,b:Self)->Bool {
         a.agent==b.agent && a.pid==b.pid && CFEqual(a.window,b.window) &&
-            CFEqual(a.control,b.control) && a.title==b.title
+            CFEqual(a.control,b.control) && a.title==b.title && a.group==b.group &&
+            a.allowControl==b.allowControl && a.denyControl==b.denyControl &&
+            a.allowLabel==b.allowLabel && a.denyLabel==b.denyLabel &&
+            a.webArea==b.webArea && a.windowTag==b.windowTag && a.pageTag==b.pageTag
     }
 
     // Construct a navigation-only URL from a trusted app route and UUID.
@@ -100,13 +146,13 @@ struct PermissionRequest:Equatable {
     func decide(_ approve:Bool,completion:@escaping(Bool)->Void) {
         guard let target=approve ? allowControl:denyControl,
               let app=NSRunningApplication(processIdentifier:pid),
-              agent.matches(bundleIdentifier:app.bundleIdentifier,name:app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent),
+              agent.matches(bundleIdentifier:app.bundleIdentifier),
               AXIsProcessTrusted() else {
             DispatchQueue.main.async {completion(false)}
             return
         }
         PermissionObserver.queue.async {
-            guard PermissionScan.isLiveControl(target,expectedApprove:approve,in:window,agent:agent) else {
+            guard !app.isTerminated,PermissionScan.isLiveDecision(self,approve:approve),!app.isTerminated else {
                 DispatchQueue.main.async {completion(false)}
                 return
             }
@@ -145,6 +191,16 @@ struct PermissionRequest:Equatable {
 enum Attention:Equatable {
     case permission(PermissionRequest)
     case question(Job,String)
+
+    static func ==(lhs:Self,rhs:Self)->Bool {
+        switch (lhs,rhs) {
+        case let (.permission(a),.permission(b)):return a==b
+        case let (.question(a,x),.question(b,y)):
+            return a.agent==b.agent && a.id==b.id && a.threadID==b.threadID && x==y &&
+                a.codexQuestion==b.codexQuestion
+        default:return false
+        }
+    }
 
     var agent:Agent {
         switch self {
@@ -200,26 +256,52 @@ enum Attention:Equatable {
 // Scan a bounded tail of each window, on a utility queue. Descend into
 // containers only. In particular do not query AXValue on message text.
 enum PermissionScan {
+    // A client can reuse controls while navigating between tasks. Bind each
+    // request to the actual AX documents, independently of navigation hints.
+    // Never retain their raw URLs, query strings or stable cross-launch IDs.
+    private static let key=SymmetricKey(size:.bits256)
+    private static func documentTag(_ raw:CFTypeRef?)->Data? {
+        guard let value=(raw as? URL)?.absoluteString ?? raw as? String,!value.isEmpty else {return nil}
+        return Data(HMAC<SHA256>.authenticationCode(for:Data(value.utf8),using:key))
+    }
+    private static func sameDocument(_ request:PermissionRequest)->Bool {
+        documentTag(Access.attr(request.window,kAXDocumentAttribute))==request.windowTag &&
+            documentTag(request.webArea.flatMap{Access.attr($0,"AXURL")})==request.pageTag
+    }
     private static let controls:Set<String>=[kAXButtonRole,kAXRadioButtonRole,kAXPopUpButtonRole,"AXMenuButton"]
     private static let containers:Set<String>=[kAXWindowRole,kAXSheetRole,kAXGroupRole,kAXScrollAreaRole,
         kAXSplitGroupRole,kAXListRole,kAXRowRole,"AXWebArea","AXDialog","AXRadioGroup","AXTabGroup"]
     private static let attributes=[kAXEnabledAttribute,kAXDescriptionAttribute,kAXTitleAttribute,kAXHelpAttribute] as CFArray
-    private static func labelWithText(_ node:AXUIElement,_ agent:Agent)->(PermissionControl,String)? {
+    private static func label(_ node:AXUIElement,_ agent:Agent,role:String)->PermissionControl.Label? {
         var values:CFArray?
         guard AXUIElementCopyMultipleAttributeValues(node,attributes,[],&values) == .success,
-              let list=values as? [Any],list.first as? Bool != false else {return nil}
-        for case let text as String in list.dropFirst() {
-            if let key=PermissionControl.match(text,for:agent) {return (key,text)}
+              let list=values as? [Any] else {return nil}
+        return PermissionControl.Label(list.dropFirst().compactMap{$0 as? String},agent:agent,
+                                       enabled:list.first as? Bool,button:role==kAXButtonRole)
+    }
+    static func isLiveDecision(_ request:PermissionRequest,approve:Bool)->Bool {
+        guard let parent=request.group,let allow=request.allowControl,let deny=request.denyControl,
+              let yes=request.allowLabel,let no=request.denyLabel,!CFEqual(allow,deny),
+              let current=read(request.agent,request.pid,[]),current.contains(request) else {return false}
+        // Both buttons must still have the exact same immediate parent, PID,
+        // owning window and labels. Check the selected button last.
+        let buttons=approve ? [(deny,no),(allow,yes)]:[(allow,yes),(deny,no)]
+        for (node,expected) in buttons {
+            var owner:pid_t=0
+            guard AXUIElementGetPid(node,&owner) == .success,owner==request.pid,
+                  let actual=Access.attr(node,kAXParentAttribute),CFEqual(parent,actual),
+                  belongs(node,to:request.window),Access.text(node,kAXRoleAttribute)==kAXButtonRole,
+                  label(node,request.agent,role:kAXButtonRole)==expected else {return false}
         }
-        return nil
+        return sameDocument(request)
     }
-    private static func label(_ node:AXUIElement,_ agent:Agent)->PermissionControl? {
-        labelWithText(node,agent)?.0
+    static func isLive(_ request:PermissionRequest)->Bool {
+        let control=request.control
+        let role=Access.text(control,kAXRoleAttribute)
+        return controls.contains(role) && label(control,request.agent,role:role) != nil &&
+            belongs(control,to:request.window) && sameDocument(request)
     }
-    static func isLiveControl(_ control:AXUIElement,expectedApprove:Bool,in expectedWindow:AXUIElement,agent:Agent)->Bool {
-        guard controls.contains(Access.text(control,kAXRoleAttribute)),
-              let (key,_)=labelWithText(control,agent),
-              expectedApprove ? key.isApprove:key.isDeny else {return false}
+    private static func belongs(_ control:AXUIElement,to expectedWindow:AXUIElement)->Bool {
         guard let window=Access.attr(control,kAXWindowAttribute) else {return false}
         if CFEqual(window,expectedWindow) {return true}
         guard CFGetTypeID(window)==AXUIElementGetTypeID() else {return false}
@@ -228,41 +310,20 @@ enum PermissionScan {
               let parent=Access.attr(sheet,kAXParentAttribute) else {return false}
         return CFEqual(parent,expectedWindow)
     }
-    static func isLive(_ request:PermissionRequest)->Bool {
-        let control=request.control
-        guard controls.contains(Access.text(control,kAXRoleAttribute)),label(control,request.agent) != nil else {return false}
-        guard let window=Access.attr(control,kAXWindowAttribute) else {return false}
-        if CFEqual(window,request.window) {return true}
-        guard CFGetTypeID(window)==AXUIElementGetTypeID() else {return false}
-        let sheet=unsafeBitCast(window,to:AXUIElement.self)
-        guard Access.text(sheet,kAXRoleAttribute)==kAXSheetRole,
-              let parent=Access.attr(sheet,kAXParentAttribute) else {return false}
-        return CFEqual(parent,request.window)
-    }
-    private static func children(_ node:AXUIElement)->[AXUIElement] {
+    private static func children(_ node:AXUIElement,restricted:inout Set<AXUIElement>)->[AXUIElement] {
         var count=0,items:CFArray?
         guard AXUIElementGetAttributeValueCount(node,kAXChildrenAttribute as CFString,&count) == .success,count>0,
               AXUIElementCopyAttributeValues(node,kAXChildrenAttribute as CFString,max(0,count-32),min(count,32),&items) == .success else {return []}
-        return items as? [AXUIElement] ?? []
+        let children=items as? [AXUIElement] ?? []
+        if children.count != count {restricted.insert(node)}
+        return children
     }
     private struct Scope {
-        var keys=Set<PermissionControl>()
+        let webArea:AXUIElement?
+        let title:String
+        var nodes=[AXUIElement]()
+        var labels=[PermissionControl.Label]()
         var anchor:AXUIElement?
-        var allowControl:AXUIElement?,allowScore=0
-        var denyControl:AXUIElement?,denyScore=0
-        mutating func record(_ node:AXUIElement,_ key:PermissionControl,_ raw:String) {
-            if key.isApprove {
-                let score:Int
-                if key == .specific && !PermissionControl.isAlwaysAllow(raw) {score=4}
-                else if key == .allow || key == .proceed {score=3}
-                else if key == .confirm {score=2}
-                else {score=1}
-                if score>allowScore {allowControl=node;allowScore=score}
-            } else if key.isDeny {
-                let score = key == .deny ? 3 : key == .decline ? 2 : 1
-                if score>denyScore {denyControl=node;denyScore=score}
-            }
-        }
     }
     static func read(_ agent:Agent,_ pid:pid_t,_ jobs:[Job],prior:[PermissionRequest]=[])->[PermissionRequest]? {
         let root=Access.app(pid)
@@ -270,46 +331,65 @@ enum PermissionScan {
         var prompts=[PermissionRequest]()
         let clock=ProcessInfo.processInfo,deadline=clock.systemUptime+0.25
         for window in windows.prefix(5) {
-            var stack:[(AXUIElement,[AXUIElement],URL?,String)]=[(window,[],nil,"")]
-            var scopes=[AXUIElement:Scope]()
+            var stack:[(AXUIElement,AXUIElement?,Int,AXUIElement?,String)]=[(window,nil,0,nil,"")]
+            var scopes=[AXUIElement:Scope](),order=[AXUIElement](),restricted=Set<AXUIElement>()
             var count=0
-            while let (node,parents,document,title)=stack.popLast(),count<210,clock.systemUptime<deadline {
+            while count<210,clock.systemUptime<deadline,let (node,parent,depth,area,title)=stack.popLast() {
                 count+=1
                 let role=Access.text(node,kAXRoleAttribute)
+                // A separate remember/scope selector may change the meaning
+                // of a generic Allow. Leave that whole group to the client.
+                if let parent,[kAXCheckBoxRole,kAXRadioButtonRole,kAXPopUpButtonRole,"AXMenuButton"].contains(role) {
+                    restricted.insert(parent)
+                }
                 if controls.contains(role) || role=="AXHeading" {
-                    guard let (key,rawText)=labelWithText(node,agent),role != "AXHeading" || key == .action else {continue}
-                    // Accept sibling controls and a few layers of wrapping,
-                    // never a pair taken from separate windows or distant cards.
-                    for parent in parents.suffix(3).reversed() {
-                        var scope=scopes[parent] ?? Scope()
-                        scope.keys.insert(key)
-                        if role != "AXHeading" {
-                            scope.anchor=node
-                            scope.record(node,key,rawText)
-                        }
-                        scopes[parent]=scope
-                        guard let anchor=scope.anchor,PermissionControl.matches(scope.keys) else {continue}
-                        let name=title.isEmpty ? Access.text(window,kAXTitleAttribute):title
-                        let link=PermissionRequest.destination(agent,document:document,title:name,jobs:jobs)
-                        let caption=[agent.rawValue,"ChatGPT","Gemini","Antigravity","Claude"].contains(name) ? "":
-                            String(name.prefix(90)).replacingOccurrences(of:"\n",with:" ")
-                        prompts.append(PermissionRequest(agent:agent,pid:pid,window:window,control:anchor,link:link,
-                                                         title:caption,allowControl:scope.allowControl,denyControl:scope.denyControl))
-                        break
+                    guard let parent,let match=label(node,agent,role:role),
+                          role != "AXHeading" || match.kind == .action else {continue}
+                    // Finish each direct sibling group before picking actions.
+                    // Bubbling button labels into a common ancestor could join
+                    // a denial on one card to the approval on another.
+                    if scopes[parent]==nil {
+                        order.append(parent)
+                        scopes[parent]=Scope(webArea:area,title:title)
                     }
-                    if prompts.last.map({CFEqual($0.window,window)})==true {break}
-                } else if containers.contains(role) && parents.count<30 {
+                    scopes[parent]?.nodes.append(node)
+                    scopes[parent]?.labels.append(match)
+                    if role != "AXHeading",scopes[parent]?.anchor==nil {scopes[parent]?.anchor=node}
+                } else if containers.contains(role) && depth<30 {
                     let web=role=="AXWebArea"
-                    let route=web ? Access.attr(node,"AXURL") as? URL:document
                     let name=web ? Access.text(node,kAXTitleAttribute):title
-                    let branch=parents+[node]
-                    for child in children(node) {stack.append((child,branch,route,name))}
+                    for child in children(node,restricted:&restricted) {stack.append((child,node,depth+1,web ? node:area,name))}
                 }
             }
-            // Only keep an earlier card on an incomplete traversal of its own window.
-            if !stack.isEmpty,(count>=210 || clock.systemUptime>=deadline),
-               !prompts.contains(where:{CFEqual($0.window,window)}),
-               let old=prior.first(where:{CFEqual($0.window,window)}),isLive(old) {prompts.append(old)}
+            restricted.formUnion(stack.compactMap{$0.1})
+            var windowName:String?
+            for group in order {
+                guard let scope=scopes[group],let anchor=scope.anchor,
+                      PermissionControl.matches(Set(scope.labels.map(\.kind))) else {continue}
+                if scope.title.isEmpty,windowName==nil {windowName=Access.text(window,kAXTitleAttribute)}
+                let name=scope.title.isEmpty ? (windowName ?? ""):scope.title
+                let page=scope.webArea.flatMap{Access.attr($0,"AXURL")}
+                let link=PermissionRequest.destination(agent,document:page as? URL,title:name,jobs:jobs)
+                let caption=[agent.rawValue,"ChatGPT","Gemini","Antigravity","Claude"].contains(name) ? "":
+                    String(name.prefix(90)).replacingOccurrences(of:"\n",with:" ")
+                let pair=restricted.contains(group) ? nil:PermissionControl.pair(scope.labels)
+                var item=PermissionRequest(agent:agent,pid:pid,window:window,control:anchor,link:link,title:caption,
+                                           allowControl:pair.map{scope.nodes[$0.allow]},denyControl:pair.map{scope.nodes[$0.deny]})
+                item.group=group
+                item.webArea=scope.webArea
+                item.windowTag=documentTag(Access.attr(window,kAXDocumentAttribute))
+                item.pageTag=documentTag(page)
+                item.allowLabel=pair.map{scope.labels[$0.allow]}
+                item.denyLabel=pair.map{scope.labels[$0.deny]}
+                prompts.append(item)
+            }
+            if !stack.isEmpty {
+                // A bounded scan may miss an earlier group in the same window.
+                for old in prior where CFEqual(old.window,window) {
+                    guard clock.systemUptime<deadline else {break}
+                    if let group=old.group,scopes[group]==nil,isLive(old) {prompts.append(old)}
+                }
+            }
         }
         return prompts
     }

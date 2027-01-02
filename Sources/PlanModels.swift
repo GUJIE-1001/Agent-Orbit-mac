@@ -57,9 +57,11 @@ struct ProviderBucket: Equatable {
     var input=0, output=0, requests=0, measured=0
     var cache=CacheSample()
     var dailyTokens=0
+    var api=APITally()
     mutating func add(_ event: ProviderEvent) {
         if event.id.hasPrefix("statement:d:") {dailyTokens+=event.total}
         tokens+=event.total
+        api.add(model:event.model,tokens:event.total)
         requests+=1
         if let n=event.input { input+=n }
         if let n=event.output { output+=n }
@@ -70,7 +72,8 @@ struct ProviderBucket: Equatable {
     }
     static func +(a:Self,b:Self)->Self {
         Self(tokens:a.tokens+b.tokens,input:a.input+b.input,output:a.output+b.output,
-             requests:a.requests+b.requests,measured:a.measured+b.measured,cache:a.cache+b.cache,dailyTokens:a.dailyTokens+b.dailyTokens)
+             requests:a.requests+b.requests,measured:a.measured+b.measured,cache:a.cache+b.cache,dailyTokens:a.dailyTokens+b.dailyTokens,
+             api:a.api+b.api)
     }
 
     // A statement can repeat an entire day or hour of individual requests.

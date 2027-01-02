@@ -20,6 +20,8 @@ if [[ ! -f build/Orbit.icns || Icon.swift -nt build/Orbit.icns ]]; then
 fi
 /bin/cp -X build/Orbit.icns "$app/Resources/AppIcon.icns"
 /bin/cp -X Assets/Lobe-LICENSE.txt "$app/Resources/Lobe-LICENSE.txt"
+/bin/cp -X Assets/Recap/Credits.txt "$app/Resources/Illustration-Credits.txt"
+/bin/cp -X Assets/Recap/recap-*.jpg Assets/Avatars/avatar-*.{jpg,png} "$app/Resources/"
 /bin/cp -X Sources/Archive.cjs "$app/Resources/Archive.cjs"
 if [[ ! -f build/Orbit.png || OrbitArt.swift -nt build/Orbit.png ]]; then
     /usr/bin/xcrun swift -module-cache-path "$PWD/build/Modules" OrbitArt.swift build/Orbit.png

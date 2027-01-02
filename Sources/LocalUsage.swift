@@ -104,7 +104,7 @@ final class LocalUsageIndex {
 
     // Only descend into known client session directories. Skip symlinks,
     // artifacts and unrelated project content, especially copied worktrees.
-    private func files(_ folder:URL, depth:Int, snapshots:Bool=false, _ accepts:(URL)->Bool) -> [URL] {
+    private func findFiles(_ folder:URL, depth:Int, snapshots:Bool, cancelled:()->Bool, _ accepts:(URL)->Bool) -> [URL] {
         let keys:Set<URLResourceKey>=[.isSymbolicLinkKey,.isRegularFileKey,.isDirectoryKey]
         guard (try? folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false,
               folder.resolvingSymlinksInPath().path==folder.standardizedFileURL.path,
@@ -112,6 +112,7 @@ final class LocalUsageIndex {
                                          options:[.skipsHiddenFiles,.skipsPackageDescendants]) else {return []}
         var found=[URL]()
         for case let file as URL in iterator {
+            if cancelled() {return []}
             guard let values=try? file.resourceValues(forKeys:keys), values.isSymbolicLink != true
             else {iterator.skipDescendants(); continue}
             if values.isDirectory==true {
@@ -126,6 +127,31 @@ final class LocalUsageIndex {
 
     func read(_ provider:ProviderID) -> [ProviderEvent] {
         lock.lock(); defer {lock.unlock()}
+        return read(provider,capture:nil,cancelled:{false})
+    }
+
+    // On-demand readers never touch the shared cursor, retained history or
+    // archive writer. Drop each scratch index as soon as its provider is done.
+    func facts(_ providers:Set<ProviderID>,cancelled:()->Bool)->[UsageFact] {
+        var result=[UsageFact]()
+        for id in ProviderID.allCases where providers.contains(id) {
+            guard !cancelled() else {return []}
+            let capture=LocalFactCapture()
+            let scratch=LocalUsageIndex(root:root,environment:environment)
+            let rows=scratch.read(id,capture:capture,cancelled:cancelled)
+            for row in rows {
+                guard !cancelled() else {return []}
+                result.append(capture.fact(row,provider:id))
+            }
+        }
+        return cancelled() ? []:result
+    }
+
+    private func read(_ provider:ProviderID,capture:LocalFactCapture?,cancelled:()->Bool) -> [ProviderEvent] {
+        func files(_ folder:URL,depth:Int,snapshots:Bool=false,_ accepts:(URL)->Bool)->[URL] {
+            guard !cancelled() else {return []}
+            return findFiles(folder,depth:depth,snapshots:snapshots,cancelled:cancelled,accepts)
+        }
         loadArchiveIfNeeded()
         let previous=cache[provider] ?? [:]
         var current=[URL:Entry]()
@@ -149,7 +175,7 @@ final class LocalUsageIndex {
             return root.appendingPathComponent(".local/share/opencode",isDirectory:true)
         }
         func scan(_ file:URL, companion:URL?=nil, lines:Bool=false) {
-            guard let stamp=Stamp(file) else {return}
+            guard !cancelled(),let stamp=Stamp(file) else {return}
             let extra=companion.flatMap(Stamp.init)
             let old=previous[file]
             if let old, stamp==old.stamp, extra==old.companion {
@@ -166,7 +192,7 @@ final class LocalUsageIndex {
             }
             switch file.pathExtension {
             case "sqlite","db":
-                guard let rows=LocalUsageSQLite.read(file, provider:provider) else {
+                guard let rows=LocalUsageSQLite.read(file,provider:provider,capture:capture,cancelled:cancelled) else {
                     current[file]=old // transient lock; retry next time
                     return
                 }
@@ -179,7 +205,7 @@ final class LocalUsageIndex {
                     return
                 }
                 if lines {
-                    guard Self.readLines(file,provider:provider,old:old,into:&entry) else {
+                    guard Self.readLines(file,provider:provider,old:old,into:&entry,capture:capture,cancelled:cancelled) else {
                         current[file]=old
                         return
                     }
@@ -187,10 +213,11 @@ final class LocalUsageIndex {
                     autoreleasepool {
                         guard let json=Self.json(file) else {return}
                         if provider == .grok {
-                            entry.events=Self.grokUsage(json)
+                            entry.events=Self.grokUsage(json,capture:capture)
                         } else if provider == .opencode {
                             if let event=Self.opencodeMessage(json,id:file.deletingPathExtension().lastPathComponent) {
                                 entry.events=[event]
+                                capture?.record(event,row:json)
                             }
                         } else if let event=Self.harness(json,id:file.deletingPathExtension().lastPathComponent) {
                             entry.events=[event]
@@ -337,6 +364,7 @@ final class LocalUsageIndex {
             }
         default: break
         }
+        guard !cancelled() else {return []}
         cache[provider]=current
         var archiveDirty=false
         if archiveURL != nil {
@@ -428,7 +456,8 @@ final class LocalUsageIndex {
 
     // Append-only streams: verify the previous end before resuming. Never
     // retain a plaintext fragment of a prompt or a partial final line.
-    private static func readLines(_ file:URL,provider:ProviderID,old:Entry?,into entry:inout Entry) -> Bool {
+    private static func readLines(_ file:URL,provider:ProviderID,old:Entry?,into entry:inout Entry,
+                                  capture:LocalFactCapture?,cancelled:()->Bool) -> Bool {
         let fd=open(file.path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK)
         guard fd>=0 else {return false}
         let stream=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
@@ -458,17 +487,48 @@ final class LocalUsageIndex {
                 : provider == .copilot ? Data("usage".utf8) : nil
             let buddy=provider == .workbuddy ? "workbuddy":(file.pathComponents.contains(".codebuddy") ? "codebuddy":"workbuddy")
             let sessionDir=file.deletingLastPathComponent().lastPathComponent
+            var cursorSession=LocalFactCapture.CursorSession()
+            var workspace=ProjectLocation()
+            let header=capture != nil && (provider == .copilot || provider == .openclaw)
+                ? Data((provider == .copilot ? #""session.start""#:#""session""#).utf8):nil
             func parse(_ line:Data)->[ProviderEvent] {
-                guard line.range(of:needle) != nil || extra.map({line.range(of:$0) != nil})==true else {return []}
+                let metered=line.range(of:needle) != nil || extra.map({line.range(of:$0) != nil})==true
+                if provider == .cursor,let capture {
+                    guard let json=dict(line) else {return []}
+                    let event=metered ? Self.line(json,provider:provider):nil
+                    cursorSession.observe(json,event:event,capture:capture)
+                    return event.map{[$0]} ?? []
+                }
+                if let header,line.range(of:header) != nil,let row=dict(line),
+                   row["type"] as? String == (provider == .copilot ? "session.start":"session") {
+                    workspace=ProjectLocation()
+                    if let data=row["data"] as? JSON {
+                        if let context=data["context"] as? JSON {workspace.update(context)}
+                        workspace.update(data)
+                    }
+                    workspace.update(row)
+                }
+                guard metered else {return []}
                 if ide {return Self.buddyReport(line).map{[$0]} ?? []}
                 guard let json=dict(line) else {return []}
-                if provider == .tencent || provider == .workbuddy {return Self.buddy(json,client:buddy).map{[$0]} ?? []}
-                if unified {return Self.grokInference(json).map{[$0]} ?? []}
-                if provider == .copilot {return Self.copilotLine(json,session:sessionDir)}
-                return Self.line(json,provider:provider).map{[$0]} ?? []
+                if provider == .copilot {
+                    let rows=Self.copilotLine(json,session:sessionDir)
+                    if let capture,json["type"] as? String != "session.shutdown" {
+                        for event in rows {capture.record(event,row:json["data"] as? JSON ?? json,workspace:workspace)}
+                    }
+                    return rows
+                }
+                let sample:ProviderEvent?
+                if provider == .tencent || provider == .workbuddy {sample=Self.buddy(json,client:buddy)}
+                else if unified {sample=Self.grokInference(json)}
+                else {sample=Self.line(json,provider:provider)}
+                guard let event=sample else {return []}
+                capture?.record(event,row:unified ? json["ctx"] as? JSON ?? json:json,workspace:workspace)
+                return [event]
             }
             var pending=Data(), skip=false, position=entry.offset
             while let chunk=try autoreleasepool(invoking:{try stream.read(upToCount:256*1024)}), !chunk.isEmpty {
+                guard !cancelled() else {return false}
                 var cursor=chunk.startIndex
                 while cursor<chunk.endIndex {
                     let end=chunk[cursor...].firstIndex(of:10) ?? chunk.endIndex

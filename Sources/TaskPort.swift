@@ -27,6 +27,17 @@ struct InteractivePrompt:Equatable {
     let options:[String]
     let createdAt:Date
 
+    func isPending(at now:Date=Date())->Bool {
+        (0...180).contains(now.timeIntervalSince(createdAt))
+    }
+    func accepts(_ decision:Decision)->Bool {
+        switch decision {
+        case .allow,.deny:return kind == .permission
+        case .reply(let text):return kind == .question && !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+        case .open,.cancelled:return true
+        }
+    }
+
     var card:ServiceCard? {
         switch source {
         case "codex","chatgpt","openai":return .native(.openAI)
@@ -107,13 +118,19 @@ final class TaskPort {
     deinit {stop()}
 
     func resolveInteractive(_ id:String,decision:InteractivePrompt.Decision,now:Date=Date()) {
-        guard pendingInteractive.removeValue(forKey:id) != nil else {return}
-        resolvedInteractive[id]=(decision,now)
+        guard Thread.isMainThread else {return}
         pruneInteractive(now:now)
+        guard let prompt=pendingInteractive[id],prompt.accepts(decision) else {return}
+        pendingInteractive[id]=nil
+        resolvedInteractive[id]=(decision,now)
     }
 
-    private func pruneInteractive(now:Date) {
-        pendingInteractive=pendingInteractive.filter{now.timeIntervalSince($0.value.createdAt)<=180}
+    func pruneInteractive(now:Date) {
+        let expired=pendingInteractive.values.filter{!$0.isPending(at:now)}
+        for item in expired {
+            pendingInteractive[item.id]=nil
+            interactiveCancelled?(item.id)
+        }
         resolvedInteractive=resolvedInteractive.filter{now.timeIntervalSince($0.value.at)<=60}
     }
 
@@ -152,6 +169,7 @@ final class TaskPort {
         pruneInteractive(now:now)
         guard pendingInteractive.count<8,
               let id=obj["id"] as? String,id.utf8.count==36,UUID(uuidString:id) != nil,
+              pendingInteractive[id]==nil,resolvedInteractive[id]==nil,
               let source=(obj["source"] as? String)?.lowercased(),Self.allowedSources.contains(source),
               let kindRaw=obj["kind"] as? String,let kind=InteractivePrompt.Kind(rawValue:kindRaw) else {return false}
         let title:String

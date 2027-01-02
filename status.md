@@ -2,15 +2,16 @@
 
 **English** · [简体中文](#简体中文) · [Start here](handoff.md)
 
-Reviewed 2027-01-02 · Released v3.1.0 (Build 33) on GitHub: cleaned today's phase1–3 local test packages, passed `test.sh` (333) + `verify.sh` (312) = 645 checks with 0 warnings, packaged `build/releases/v3.1.0/` (`Agent-Orbit-macOS-arm64.dmg`, `Agent-Orbit-Gemini-macOS-arm64.zip`, `SHA256SUMS.txt`), cleanly overwrote & launched `/Applications/Agent Orbit.app`, updated bilingual READMEs & 17 synthetic previews (`docs/images/v3.1/`), pushed `main`, and published the GitHub Release `v3.1.0`.
+Reviewed 2027-01-02 · v3.2.0 Build 38 is installed. The Apple silicon DMG and optional Chrome companion 1.4.4 passed local package checks.
 
 ## Completed
 
 | Milestone | Evidence and scope |
 | --- | --- |
+| [v3.2.0, build 38](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v3.2.0) | Pulse Galaxy, project and subscription reports, alerts and illustrated recaps. macOS 14+ on Apple silicon. Ad hoc signed, without Apple notarization. [Previews](docs/images/v3.2/) |
 | [v3.1.0, build 33](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v3.1.0) | Apple silicon, macOS 14+, Chrome companion 1.4.4. Ad hoc signed (`codesign --verify --deep --strict` passed). Installed over `/Applications/Agent Orbit.app`, temporary phase1–3 test packages removed, bilingual READMEs + 17 synthetic `docs/images/v3.1/` previews + English repo docs updated, pushed to `origin/main`, and published GitHub Release `v3.1.0` with DMG, Chrome companion ZIP, and `SHA256SUMS.txt`. [App metadata](Info.plist) · [extension manifest](Browser/GeminiBridge/manifest.json) |
 | [v3.0.0, build 32](https://github.com/GUJIE-1001/Agent-Orbit-mac/releases/tag/v3.0.0) | Release tag `f43be9d`. Apple silicon, macOS 14+, Chrome companion 1.4.4. Ad hoc signed, without Apple notarization. [App metadata](Info.plist) · [extension manifest](Browser/GeminiBridge/manifest.json) |
-| Product | Four modes, temporary dashboard return, active-first ordering, quota and balance cards, task alerts, per-task details, recent output, daily heatmap, and model rankings. See the [verification matrix](docs/AgentCapabilities.md) for per-client limits. |
+| Product | Five modes, temporary dashboard return, active-first ordering, quota and balance cards, task alerts, per-task details, recent output, daily heatmap, and model rankings. See the [verification matrix](docs/AgentCapabilities.md) for per-client limits. |
 | Public presentation | At handoff start, local `main` and the last fetched `origin/main` both pointed to `edafce4`. The [English README](README.md), [Chinese README](README.zh-CN.md), nine paired guides, and [seven simulated previews](docs/images/v3/) followed the release. They did not move its tag. All four public release descriptions were updated. |
 | Continuity | Six root records established and synchronized through Phases 1–3. `agents.md` updated per owner decision `A1` to authorize explicit user-clicked in-place approval/reply controls. |
 | Phase 1 (local) | Split `Agent.antigravity` from Gemini + embedded `Gemini.app` CodeMode detection (`GeminiMode` AX + activity fallback); fixed Edge Dock hover-dismiss/auto-collapse, idle slim lip + transparent Gargantua Black Hole hover peek, spring animations, and stacked 2-line rate labels; fixed dynamic Menu Bar icon switching. |
@@ -24,15 +25,82 @@ Reviewed 2027-01-02 · Released v3.1.0 (Build 33) on GitHub: cleaned today's pha
 | Phase 3g Floating Orb Desktop Activity, Laws of UX Grid, 3D Skyline & Global 4-Theme System (local) | Fixed Floating Orb active/idle detection (`orbWorking` uses true live 10s streaming/jobs without 60s burn-tail stickiness; `orbDesktopVisible` tracks on-screen non-minimized agent windows across all displays via `WindowVisibility`, expanding & highlighting active desktop agents like standalone `Antigravity.app` between turns and cleanly retracting to the 58 pt Black Hole sphere when all agents are minimized/idle); removed the straight core connecting tail on selected Orb nodes in favor of a clipped multi-layer luminous ambient halo. Aligned Window layout strictly to `lawsofux.com` principles (uniform 14 pt outer margins & gutters, exact top `y=38` and bottom `h-14` alignment between left sidebar and right cards), unified Token segmented navigation, and unified Window Settings inside a crisp card. |
 | Phase 3h Dribbble Bento Layout, Smooth Grain-Free Acrylic, Column-Focus HeatMap, Optical Crystal Skyline & Light/Dark/Warm Themes (local) | Completely removed visible pixel noise (`frostGrainImage`) from Liquid Glass secondary panels (`pane`), dialing them to silky smooth `rgb(0x0A1322, 0.14)` + whisper top-down sheen so they blend naturally with the clear acrylic shell. Upgraded Window Bento layout globally across all 4 themes (inspired by `Agri Farm Operations Dashboard`, `Wattbank`, `Metricable`, `Vocalyn`, `SUBLY`, `Zigma`): left-edge accent bar & elevated active sidebar pills, idle Mac Memory top-right header pill, card header icons + semantic status pills, Agri-Farm tinted running task cards with `ACTIVE`/`进行中` chips, icon-in-chip service headers with plan pills, and multi-segment proportional stacked bar + `%` shares in `Today's activity`. Wrapped Rankings Row 2 (`RankingField`) inside a matching `segmentedBar` + `segmentedPill` container for clear readability. Removed all neon glow/bloom effects from Line, Bars, HeatMap, and 3D Skyline; added dashed horizontal gridlines & ghost bar slots; desaturated HeatMap into refined theme-tailored tonal ramps with interactive annual week-column hover focus (hovered column stays 100%, other columns dim to 24%); upgraded 3D Isometric Skyline to translucent chamfered optical glass / crystal prisms (`冰蓝琉璃` / `澄蓝玻璃` / `琥珀烟晶琉璃` / `青玉琉璃`) with etched baseplate grid, floor caustics, internal optical core spines, angled specular reflections, and double-faceted crystal crowns. Replaced `.obsidian` with Dribbble-calibrated `.warm` (Agri Farm peach→cream→sage ambient canvas + botanical green accents) alongside `.glass` (default), `.light` (Metricable cobalt), and `.dark` (SUBLY matte `#111214` graphite + coral-terracotta). |
 
-## In progress and open questions
+## Build history and open questions
 
-- **Active product work** — `v3.1.0` (Build 33) is installed in `/Applications/Agent Orbit.app` and published to GitHub (`main` + Release `v3.1.0`). Monitoring live feedback.
-- **Unresolved / Live verification needed (待确认)** —
+### v3.2 · Build 38 · 2027-01-02 · Installation and release checks
+
+- **Upgrade** · With the owner’s approval, quit Build 37, saved private rollback copies under the ignored build directory, swapped bundles atomically and opened the installed app. SQLite integrity passed. All prior rows were byte-identical. No preference keys were lost. Only the Antigravity reading refreshed. The v2 index matched. Python could not decode a sentinel date, so Swift checked that every previous v3 entry remained and each hourly count was at least its prior value.
+- **Package** · The owner confirmed publication of all 26 illustrations. Updating the credits changed the resource seal and embedded signature. The rebuilt main executable matched the installed program up to its Mach-O signature. The CLI, illustrations and other resources matched. The mounted image passed strict signature, application link and metadata checks. DMG SHA-256 `47cb0c4ef68b3730517cf354deaa6cde1837220df6a99c507c2e6d1b53af7050`. The companion matches v3.1.0.
+
+### Build 38 · Pre-installation tests
+
+- **Scope** · Removed unused helpers, merged Antigravity counter validation and reused short usage summaries. Updated the status rows independently, limited transparent backing images and avoided full-window refreshes for memory changes. Report grouping now uses indices and per-report price lookups. Pricing rules, saved records, sampling and motion targets are unchanged.
+- **Validation** · Apple M5, macOS 26.5.2. `bash test.sh --ax` passed 429 checks including 15 isolated Accessibility checks. Optimized `bash verify.sh` passed 706. The first UI test failed to compile due to an optional CGImage cast. A second build was interrupted by a simultaneous source edit. Fixed the test and reran both suites. Comparing language captures caught a stale English Pulse label. Its language now invalidates text even at fixed totals. All 26 posters, 32 chart cards and 7 Pulse images matched Build 37 byte for byte.
+- **Profiles** · Compared with Build 37, 120 Edge Dock rate changes used 1964.29 → 62.98 ms CPU and 58.56 → 27.88 MiB peak. After removing redundant cursor invalidations and repeated live-service lookups, 30 tab switches used 1401.26 → 1366.74 ms and 51.06 → 50.72 MiB peak. Three 5,000-row report cycles took 880.64 → 834.05 ms. These are three-run medians. Across seven runs of the rapid four-mode test, median CPU cost rose 1.1% (2546.80 → 2574.91 ms). Collapsed edge idle CPU was 0.36 → 0.47 ms in five seconds over two runs. See `build/v3.2-b38/comparison.csv` for all scenarios. These synthetic runs measure process CPU time and physical footprint. The 100,000-record calculation fixture used simplified dependencies. Median reconciliation fell from 139.5 to 24.6 ms and peak footprint from 93.8 to 41.6 MiB over three runs.
+- **Pulse** · Two short Metal runs per state with five synthetic nodes at 2220 × 1442 pixels in a nonactivating window. Median working footprint fell from 166.4 to 132.3 MiB and pending permission from 231.5 to 191.5 MiB. Both builds presented about 60 fps with p95 at 16.67 ms and no hidden draws. One 62.5 ms interval occurred in Build 38. The rendering comparison preceded the label language fix. Long-session behavior with real clients remains **待确认**.
+- **Artifacts** · Verified arm64 version, deep strict ad hoc signature and 26 bundled illustrations after extraction. `build/v3.2-b38/Agent-Orbit-v3.2.0-b38.zip` SHA-256 `ba6d4db162abbdc9c2be9b431251a54bf82e89aef5005bd503105b8872d6df75`. The separate source text ZIP contains 90 losslessly verified files. The app archive is 1,452 bytes smaller and the executable is 496 bytes larger. No installation, commit, push or release.
+
+### v3.2 · Build 37 · 2027-01-02 · Prior baseline
+
+- **Local upgrade** · With owner approval, quit the running Build 36 test instance normally and backed up preferences, SQLite and both token indices. Atomically swapped Build 35 in Applications for the verified Build 37 bundle. Keep the previous app and private backups under `build/v3.2-b37/upgrade-*/` out of all packages. Confirmed one process from the installed path, strict deep signature, bundle match and expanded Edge Dock.
+- **Retention** · After launch SQLite integrity passed and all original samples, daily totals and sync rows matched. The v2 index matched byte for byte. The v3 index refreshed. Native decoding confirmed every prior hourly session amount and call count was retained or increased. The first preference check could not seek a pipe. Reading its bytes succeeded. All prior preference keys remained and only the Gemini and Antigravity quota caches changed.
+
+- **[Pulse Galaxy](Sources/PulseStage.swift)** · [D46](decisions.md) moves all in-scene interactions to full screen. Normal windows use the notch banner. Test coverage includes quadrant placement for 1–19 agents, a second beacon, same-agent request switching, Esc and draft restoration, stale actions, and three independent review lights. Positive Antigravity quota fractions below 0.5% no longer round to zero.
+- **Fixtures** · Apple silicon macOS 26.5.2. `bash test.sh --ax` passed 427 checks including 15 isolated Accessibility checks. Optimized `bash verify.sh` passed 697 checks. No compiler warnings. Checked the bilingual gallery in `build/verification/v37/`, all 26 poster and 32 chart dimensions, and 525 decoded frames of the 17.5 s, 1440 × 900, 30 fps silent fixture video at `build/v3.2-b37/Pulse-Galaxy.mp4`. No real approval, reply or live client jump.
+- **Display** · See `build/v3.2-b37/perf/summary.csv` for Metal presentation timestamps with five synthetic agents. The 120 Hz screen used 1800 × 1169 points and 2220 × 1442 Metal pixels. Excluded an early double-start of the test driver. The final test covered a live full-screen window with and without a simulated Claude permission. Esc restored the host, pending permission returned once, and hidden windows stopped drawing. Each 3.6–3.8 s run measured about 30 fps on Build 36 and 60 fps on final Build 37, including while awaiting permission. P95 dropped from 33.33 to 16.67 ms. Process CPU varied from 2.82–10.09% of one core on 36 to 3.39–10.90% on final 37. Real client targeting and sustained power remain **待确认**.
+- **Package** · `build/v3.2-b37/Agent-Orbit-v3.2.0-b37.zip`, SHA-256 `d5873257f269945c37a309658f6d8c366a6a60ad4f2914dc643622712b4b1e9a`. Verified the extracted arm64 app with deep strict signature checks and compared 26 illustration files byte for byte. Ad hoc signed and installed locally. No commit, push or release.
+
+### v3.2 · Build 36 · 2027-01-02
+
+- **Scope** · [D43–D45](decisions.md) cover the API price label, calendar ranges, shared Google fee, automatic local Git, five ranked logos and Pulse Galaxy. The [snapshot](Sources/APIRates.swift) now covers 131 IDs from 13 brands. Checked 130 output rates against the source notes plus ERNIE 5.1 converted from CNY. Multi-model clients without identifiable models use a reference. This comparison can differ substantially from billing.
+- **Fixtures** · On Apple silicon macOS 26.5.2, `bash test.sh --ax` passed 426 checks including 15 isolated Accessibility checks. Optimized `bash verify.sh` passed 666 checks. No compiler warnings. Early tests exposed rapid month switching and blank Metal layer captures. Corrected the stale selection check and captured the same render pass offscreen. Verified 26 posters at 1080 × 1920 and 32 chart PNGs at 1360 × 728 across themes and languages under `build/verification/v36/`.
+- **Display** · An isolated AppKit exercise used the actual CAMetalLayer and full-screen code with five synthetic agents. Observed 28 window submissions in 1 s and 33 full-screen submissions in 1.15 s. Escape restored the host and menu settings. No submissions during the hidden check. These brief observations do not establish sustained performance. The 8-second fixture video in `build/v3.2-b36/Pulse-Galaxy.mp4` decoded all 240 frames. No real approval or reply. Live client layouts, exact usage coverage and sustained power remain **待确认**.
+- **Package** · `build/v3.2-b36/Agent-Orbit-v3.2.0-b36.zip`, SHA-256 `2d370533a9f1c9dddd606a43324b1c81313f45d49aa98f3b2baa8c8e5d0a6565`. The extracted arm64 app passed deep strict verification and matched all 26 illustration assets. Ad hoc signed, local only. No installation, commit, push or release. Keep the Build 35 backup and current settings intact.
+
+### v3.2 · Build 35 · 2027-01-02 · Previous installation
+
+- **Local installation** · With owner approval, quit the running Build 34 test instance normally, backed up Build 33, preferences, SQLite and the token index, then atomically replaced `/Applications/Agent Orbit.app` with the verified Build 35 package. The installed bundle matched the tested app and passed strict deep signature checks. Keep the private backup in ignored `build/v3.2-b35/upgrade-*/` out of distributable files.
+- **Live checks** · Confirmed the installed process, first-launch profile window and subsequent main window. At first launch the database and token index were byte-identical to their backups. After refresh, SQLite integrity and all prior sample rows passed. The native plist reader confirmed every previous hourly session count was retained or increased after Python could not parse a sentinel date. All previous preference keys remain. Recency and service caches refreshed, and the post-launch chart selection was left intact. No comparison to remote billing was made.
+
+- Local follow-up to T1, T2 and T6. Cross-tool folder roots and aliases, US personal plan suggestions with overrides, daily compact estimates and standalone Recap are connected. The [price snapshot](Sources/APIRates.swift) has 108 model IDs from 11 providers. All recorded tokens count. Service and catalog maximums can substantially overstate API costs. Pricing is a comparison at current rates, not a billing record.
+- [Local profile](Sources/OrbitProfile.swift) requires an avatar and nickname before a normal first launch. Original GPT bytes match the supplied PNG. Twelve other portraits and 13 full-page backgrounds are bundled. The three early drafts are excluded. [Credits](Assets/Recap/Credits.txt) are bundled. See D48 for the subsequent publication decision.
+- macOS 26.5.2 arm64 · `bash test.sh && bash verify.sh` passed **394 + 580 = 974** fixture checks with no compiler warnings. Isolated Git histories, profile edits, 4 themes, both languages, deadlines, private pasteboard and saved PNGs were exercised. An early preview combined annual project data with a 30-day example. That fixture now uses one period, with a regression assertion. A separate local AppKit exercise covered first-launch cancellation, confirmation and edit cancellation. No real identity, live client or approval was used.
+- `build/verification/v35/index.html` links the bilingual sample gallery. Checked 26 poster PNGs at 1080 × 1920 and 32 chart PNGs at 1360 × 728. `build/v3.2-b35/energy-preview.html` is an offline mockup tested separately with WebKit and simulated interactions. It is not in the app.
+- `build/v3.2-b35/Agent-Orbit-v3.2.0-b35.zip` · 16 MiB ZIP, 18 MiB unpacked. SHA-256 `71c2c3e9b008f1ba13dbea2f4bdb452789ba0ed6a2c9a6bb1410c4f5a7a2bc28`. The extracted app passed strict deep signature verification and all 26 assets matched source. Ad hoc signing only. No commit, push or public release.
+- Git uses Command Line Tools or Xcode Git and matching author email in ordinary local repositories under the home directory. Limits are 128 paths, 32 repositories, 50,000 commits per query and six seconds total. Results can be partial. Missing tracking branches, unsupported clones or stale refs limit coverage. Live account accuracy, native save dialog and long-term effects remain **待确认**.
+
+### v3.2 · Build 34 · 2027-01-02 · Historical baseline
+
+Implemented T1–T6 in order. The checkout and Git root matched the designated AgentIsland directory. Only the five handoff records had edits at the start. Preserved those edits. No installation, commit, push or publication.
+
+- The final `bash test.sh && bash verify.sh` run on macOS 26.5.2 passed **375 + 466** checks with no compiler warnings. A separate [offscreen Accessibility fixture](Tests/PermissionFixture.swift) passed **9** more checks. Total **850**. Real client approvals were never sent.
+- [Workspace fixtures](Tests/WorkspaceTests.swift) cover four themes and both languages, five alert destinations including a hidden Window, stale gestures, concurrent requests, data release and 32 exported PNG variants. The same export matched byte for byte with private fields removed, and the isolated pasteboard matched the saved file. No system clipboard or live save panel was used.
+- Early runs were interrupted by edits during compilation and a sandboxed AppKit launch failed. The new stale-click check also rejected an old test that clicked before display. The updated regression checks both the rejected gesture and a successful click after display. The complete rerun passed in a graphical session.
+- The ad hoc signed arm64 ZIP `build/v3.2-b34/Agent-Orbit-v3.2.0-b34.zip` is 2.7 MiB. The extracted app is 4.3 MiB. `codesign --verify --deep --strict` passed. No notarization. SHA-256 `e8a038750d66edd4b00b52d8eece91209d7a5be5b8b950a164438dad2554286d`. Local logs are in `build/v3.2-b34/` and the optional local preview gallery is `build/verification/v32/index.html`.
+
+| Task | Scope | Implementation | Status |
+| --- | --- | --- | --- |
+| **T1 · Project / Repo Attribution** | Extract normalized local workspace/`cwd` from existing parsers (Claude Code, Codex, Antigravity, OpenCode, Cursor, Gemini CLI), group unknown paths as `Unassigned`, and add a "By Project" breakdown (tokens, cache hit rate, contributing agents, drill-down) inside Standalone Window. | [NativeFacts](Sources/NativeFacts.swift), [LocalUsageFacts](Sources/LocalUsageFacts.swift), [UsageReview](Sources/UsageReview.swift), [WorkspaceReview](Sources/WorkspaceReview.swift) | Local · tested |
+| **T2 · Subscription Value & Smart Routing Advisor** | Optional local monthly subscription fee inputs + transparent versioned public-API pricing table (`ModelPricing.swift`) computing reference API-equivalent value & ROI multiplier (marking unpriced models honestly); plus live-quota × reset-countdown × `RankingStore` routing hint bar in Window Overview. | [ModelPricing](Sources/ModelPricing.swift), [WorkspaceValue](Sources/WorkspaceValue.swift), [RoutingAdvisor](Sources/RoutingAdvisor.swift), [RankingStore](Sources/RankingStore.swift) | Local · tested |
+| **T3 · Session X-Ray & Parallel Swimlane Timeline** | Lazy on-demand Session X-Ray view (per-turn context fill % curve + cache-hit/cache-miss spikes flagging `/compact` points) and 24h/7d multi-agent horizontal swimlane timeline with wall-clock overlap ("parallel time saved"). Release session data immediately on close. | [SessionAnalysis](Sources/SessionAnalysis.swift), [SessionChart](Sources/SessionChart.swift), [TaskDetail](Sources/TaskDetail.swift), [ParallelTime](Sources/ParallelTime.swift) | Local · tested |
+| **T4 · Runaway Token & Context Guard** | Configurable local guardrails in Settings (single-turn spike, context % threshold, low 5h quota, sustained `tok/min` duration) evaluated cheaply on existing events with per-rule cooldowns; fires alert & jump action across all modes (never kills client processes). | [UsageGuard](Sources/UsageGuard.swift), [GuardSettings](Sources/GuardSettings.swift), [OutputRate](Sources/OutputRate.swift) | Local · tested |
+| **T5 · Centralized Approval Inbox** | Top-of-Tasks inbox inside Standalone Window queuing all concurrent desktop AX permissions, Codex questions, and `orbit-task --wait` CLI hook prompts with inline controls and focused-window keyboard shortcuts (`↑/↓`, `⌘↩` Allow, `⌘⌫` Deny). Strictly user-triggered only. | [ApprovalInbox](Sources/ApprovalInbox.swift), [Permission](Sources/Permission.swift), [Codex](Sources/Codex.swift), [TaskPort](Sources/TaskPort.swift) | Local · tested |
+| **T6 · Privacy-Safe Shareable Recap Card** | Export/Copy Retina PNG recap card (`This Week` / `This Month` / `Year` / `All Time`) across all 4 themes with totals, streak, top model/service mix, cache hit rate, optional ROI multiple, and calendar heatmap. Strips all project paths, task titles, emails, and org IDs by default. | [Recap](Sources/Recap.swift), [RecapCard](Sources/RecapCard.swift), [WorkspaceRecap](Sources/WorkspaceRecap.swift) | Local · tested |
+
+- **Unresolved / Live verification needed (待确认)**
+  - Validate real project metadata, current fee and model coverage, ranking cache age, focused shortcuts, native save dialog and alerts with the actual Window minimized. The tests use isolated data. An unlocatable, compressed or removed log can contribute to Unassigned. The inspector reads the parent trace only, up to 512 MiB JSONL or 16 MiB Gemini JSON and 32,768 calls. Missing source data stays unavailable.
+  - Desktop discovery retains the existing bounded scans (up to five windows, 210 nodes per window per pass). The local CLI port accepts up to eight pending hooks. Limited AX trees, missing events and long gaps in log coverage may hide requests.
   - Live macOS Accessibility verification of embedded `Gemini.app` CodeMode switching, desktop AX in-place Allow/Deny press, Antigravity local `language_server` Connect-RPC, and live client logs for Hermes / OpenClaw / OpenCode / Cursor / Copilot remain **待确认** on real running clients (fixture tests all pass).
   - Codex account days vs local counts discrepancy remains **待确认** (keep one source per period; never sum both).
   - Post-v3.1.0 live-desktop memory/CPU baseline over real workloads remains **待确认**.
 
 ## Performance evidence
+
+Build 35 · One optimized `bash verify.sh --profile --workspace --review` run on synthetic data. After 30 page switches the peak physical footprint was **51.22 MiB**, with **34.61 MiB** closed. Each of three 5,000-row reviews included a full poster and a chart export. Peak footprint reached **85.75 MiB**. After closing each review, readings were **56.86, 58.92 and 58.83 MiB**. Final idle CPU was **0.16 ms over 2.00 s**. The state-release checks passed, but the footprint remained above the pre-review reading. The prior workload lacked portrait rendering. These figures exclude live log reads, GPU and WindowServer.
+
+Two optimized, isolated Build 34 runs of `bash verify.sh --profile --workspace` used 30 ordinary page switches. Physical footprint peaked at **48.08–48.28 MiB**, settled at **32.49–32.66 MiB** and reached **32.53–32.67 MiB** after close (RSS **76.20–76.38 MiB**). The equivalent Build 33 source run peaked at **47.47 MiB** and closed at **31.97 MiB**. CPU for six switches in groups 2–5 was **228–311 ms** vs **208–276 ms** in that single baseline run. This sample does not establish a performance ceiling.
+
+The second run added `--review`. Each of three cycles constructed 5,000 synthetic rows, opened Projects, Value, Recap and the timeline, rendered a PNG and closed the Window. State-release assertions passed. Physical footprint peaked at **65.80 MiB**. After each close it measured **48.27 / 48.45 / 48.45 MiB**. The final idle interval used **0.23 ms CPU in 2.10 s**. Memory stayed above the pre-review closed value. The cause and sustained impact on a real desktop remain **待确认**. These measurements exclude real log I/O, WindowServer and GPU.
 
 The January 1, 2027 build 32 report is local to the original build machine at `build/Agent-Orbit-v3.0.0-b32/实测记录.md`. It is ignored by Git. These historical measurements are scenario-specific. Performance ceilings remain unconfirmed.
 
@@ -45,15 +113,76 @@ The January 1, 2027 build 32 report is local to the original build machine at `b
 | Optimized Notch 3-cycle test (Phase 3c, 2027-01-02) | Compact 12.05 MiB, peak 52.91 MiB, settled 19.09 MiB (+1.33 ms CPU). |
 | All-5-modes extreme stress test (`--stress`, 75 cycles, 2027-01-02) | Launch 9.84 MiB → 20 Orb cycles 21.19 MiB (peak 23.70 MiB, +446.7 ms) → 20 Menu 2-stage cycles 22.83 MiB (transient spike 107.88 MiB, +841.3 ms) → 20 Edge cycles 25.61 MiB (+585.2 ms) → 15 Window switches + release 28.88 MiB (+240.5 ms). Zero retained surface leaks. |
 
-Latest release build & verification (2027-01-02, `v3.1.0` Build 33): **333** unit checks in `bash test.sh`, **312** `PASS` assertions in `bash verify.sh` (**645** total checks green, **0** compiler warnings/errors), visual inspection of all 17 synthetic previews in `docs/images/v3.1/`, `codesign --verify --deep --strict` passed on `/Applications/Agent Orbit.app` (**3.9 MiB** `.app`, **2.9 MiB** `.dmg`, **2.5 MiB** `.zip`), and release checksums recorded in `build/releases/v3.1.0/SHA256SUMS.txt` (`Agent-Orbit-macOS-arm64.dmg`: `6b81a954fa7df8513de0675050378cbffb7ee8306f0ecef91ef86643b2e29081`). Live real-desktop verification of all third-party CLI/IDE logs remains **待确认**.
+Historical release verification (2027-01-02, `v3.1.0` Build 33): **333** unit checks in `bash test.sh`, **312** `PASS` assertions in `bash verify.sh` (**645** total checks green, **0** compiler warnings/errors), visual inspection of all 17 synthetic previews in `docs/images/v3.1/`, `codesign --verify --deep --strict` passed on `/Applications/Agent Orbit.app` (**3.9 MiB** `.app`, **2.9 MiB** `.dmg`, **2.5 MiB** `.zip`), and release checksums recorded in `build/releases/v3.1.0/SHA256SUMS.txt` (`Agent-Orbit-macOS-arm64.dmg`: `6b81a954fa7df8513de0675050378cbffb7ee8306f0ecef91ef86643b2e29081`). Live real-desktop verification of all third-party CLI/IDE logs remains **待确认**.
 
 ## Next
 
-1. Track live `v3.1.0` feedback from `/Applications/Agent Orbit.app` and run matched real-workload profiling if requested.
+1. Review Build 38 with the owner on representative client versions. Reconcile local service totals, verify real coverage and repeat performance sampling with defined workloads. Keep client actions user-driven.
+2. Further installation, push and release each require explicit owner authorization. Keep the existing app and account data intact.
 
 ## 简体中文
 
-2027-01-02 复核 · **v3.1.0（Build 33）正式安装、GitHub 推送与公开发布全部完成**：已卸载清理今日所有 `phase1–3` 临时测试包与根目录残留二进制 `main`；全量通过 `bash test.sh`（333 项）+ `bash verify.sh`（312 项）共 645 项核验、0 编译警告；已覆盖安装 `/Applications/Agent Orbit.app`（`3.1.0` Build 33，严格签名通过）并拉起运行；已更新全新中英文首页 README、17 张模拟预览图（`docs/images/v3.1/`）及全英文源码/能力/开发文档；已推送至 GitHub `main` 并正式发布 `v3.1.0` Release（附 DMG 2.9 MiB、Chrome 扩展 157 KiB 与 `SHA256SUMS.txt`）。
+2027-01-02 复核 · v3.2.0 Build 38 已覆盖安装。Apple 芯片 DMG 与可选 Chrome 扩展 1.4.4 已通过本机验包。
+
+**Build 38 安装与发行核验（2027-01-02）**
+
+- **覆盖安装**　经授权正常退出 Build 37，在受忽略的构建目录私密备份后原子替换并启动。SQLite 完整性通过，原有每条记录逐字节一致。偏好键未丢失，仅反重力用量缓存刷新。v2 索引一致。Python 未能解析特殊日期，改用 Swift 确认 v3 全部原有条目均在，各小时用量未减少。
+- **公开包**　项目方确认 26 个插画文件可公开发布。更新署名后资源签名和内嵌签名变化，主程序签名区之前的所有字节与安装版一致，CLI、插画和其他资源一致。挂载检查通过严格签名、拖放入口和版本核验。DMG 校验值见英文记录。扩展与 v3.1.0 一致。
+
+**Build 38 验证（2027-01-02，安装前）**
+
+- **范围**　移除无调用函数，统一反重力计数校验，复用短期用量汇总。速率和内存局部更新，缩小透明底图。报表按索引分组，复用单份报表内的模型报价。计价口径、存储、采样频率和动画目标沿用。
+- **验证**　Apple M5，macOS 26.5.2。`bash test.sh --ax` 通过 429 项，含 15 项隔离辅助功能测试。优化版 `bash verify.sh` 通过 706 项。首次界面编译遇到测试代码的 CGImage 可选类型转换问题，另一次编译因并发修改文件中止。修正测试并冻结代码后重跑通过。英文截图发现脉冲星河汇总文案残留中文，已将语言纳入更新条件。26 张海报、32 张图表卡和 7 张星河图与 Build 37 对应文件逐字节一致。
+- **性能**　与 Build 37 对照，侧栏速率变化 120 次的 CPU 时间 1964.29 → 62.98 毫秒，峰值 58.56 → 27.88 MiB。消除重复更新点击区和重复查询活跃服务后，30 次切页 1401.26 → 1366.74 毫秒，峰值 51.06 → 50.72 MiB。三轮各 5,000 条报表合计 880.64 → 834.05 毫秒。以上为三次运行的中位数。四种形态快速开合的七轮 CPU 中位数上升 1.1%（2546.80 → 2574.91 毫秒），侧栏收起后 5 秒待机的两轮 CPU 中位数 0.36 → 0.47 毫秒。 所有场景见 `build/v3.2-b38/comparison.csv`。使用模拟数据，统计进程 CPU 时间与物理内存。另用简化依赖的独立算法夹具测 10 万条记录，三轮核账 CPU 时间中位数 139.5 → 24.6 毫秒，峰值 93.8 → 41.6 MiB。
+- **星河**　五个模拟节点，非激活窗口，Metal 2220 × 1442 像素，每个状态两轮短测。工作内存中位数 166.4 → 132.3 MiB，等待授权 231.5 → 191.5 MiB。两版实际呈现均约 60 FPS，帧间隔 P95 为 16.67 毫秒，隐藏后停止绘制。Build 38 曾有一次 62.5 毫秒长帧。渲染对照在语言修复之前进行，长时间真实多客户端表现**待确认**。
+- **交付**　已解压校验 arm64 版本、临时签名及 26 份插画。测试包路径与 SHA-256 见英文同节。另行无损压缩 90 份主程序源码文本并逐一校验。应用压缩包缩小1,452 字节，主可执行文件增大496 字节。没有安装、提交、推送或发布。
+
+**Build 37 验证（升级前基线）**
+
+- **覆盖安装**　经用户授权，正常退出运行中的 Build 36 测试版，备份偏好、数据库和两份 Token 索引，在「应用程序」中将 Build 35 原子替换为已核验的 Build 37。旧应用和私有备份在 `build/v3.2-b37/upgrade-*/`，不得随包分发。已核验安装路径、单实例运行、应用包一致、严格深度签名以及侧边栏面板展开。
+- **数据保留**　启动后 SQLite 完整性通过，原有样本、每日合计与同步行全部匹配。v2 索引逐字节一致，v3 索引刷新后经原生解码，旧会话每小时用量和调用记录的 Token 数均保留或增加。偏好首次核对时管道无法定位，改为读取字节后通过。原有键全部保留，只有 Gemini 与反重力的额度缓存更新。
+
+- **脉冲星河**　[D46](decisions.md#简体中文) 将场景提醒限制在全屏。普通窗口沿用刘海浮窗。覆盖 1–19 个节点的象限布局、第二个光球、同一服务切换请求、Esc 与草稿恢复、拦截过期点击、三盏独立验收灯。反重力剩余额度大于零且不足 0.5% 时不再取整为零。
+- **模拟验证**　Apple 芯片 macOS 26.5.2，`bash test.sh --ax` 通过 427 项，含 15 项隔离辅助功能测试。优化版 `bash verify.sh` 通过 697 项，编译无警告。检查 `build/verification/v37/` 双语样例、26 张海报与 32 张图表的尺寸。静音演示 `build/v3.2-b37/Pulse-Galaxy.mp4` 为 1440 × 900，30 帧，17.5 秒，525 帧解码通过。未向真实客户端提交授权、回答或跳转。
+- **全屏实测**　`build/v3.2-b37/perf/summary.csv` 记录五个模拟 Agent 在真实 120 Hz 屏幕上的 Metal 帧呈现，窗口 1800 × 1169 点，绘制 2220 × 1442 像素。排除早期测试驱动重复启动的无效样本。每轮 3.6–3.8 秒，Build 36 约 30 帧，Build 37 最终版约 60 帧，含 Claude 等待授权。P95 帧间隔从 33.33 降到 16.67 毫秒。进程 CPU 按单核计，36 为 2.82%–10.09%，37 为 3.39%–10.90%。Esc 还原原窗口，未决授权回交一次，隐藏停止绘制。真实客户端定位与长期功耗**待确认**。
+- **本地包**　`build/v3.2-b37/Agent-Orbit-v3.2.0-b37.zip`，SHA-256 `d5873257f269945c37a309658f6d8c366a6a60ad4f2914dc643622712b4b1e9a`。解压后的 arm64 应用通过严格深度签名校验，26 个插画文件逐字节一致。临时签名，已本地安装，未提交、推送或发布。
+
+**Build 36 验证**
+
+- **范围**　[D43–D45](decisions.md#简体中文) 记录「API 价格」、订阅日历周期、共享 Google 月费、战报自动核对本机 Git 和五个图标、脉冲星河。[单价快照](Sources/APIRates.swift) 包含 13 家、131 个型号标识。逐项比对了 130 项输出价及按人民币换算的 ERNIE 5.1。多模型工具无明确型号时用参考价。比较金额可能显著偏离账单。
+- **模拟验证**　Apple 芯片 macOS 26.5.2，`bash test.sh --ax` 通过 426 项，含 15 项隔离辅助功能测试。优化版 `bash verify.sh` 通过 666 项，编译无警告。早期测试发现快速切回本月选中状态过期、图层截图缺失 Metal 画面，分别修正选中判断和同一绘制过程的离屏取图。核对 `build/verification/v36/` 四主题双语样例中的 26 张 1080 × 1920 海报和 32 张 1360 × 728 图表。
+- **窗口验证**　五个模拟 Agent 驱动实际 CAMetalLayer 和全屏窗口，1 秒内窗口提交 28 帧，1.15 秒内全屏提交 33 帧。Esc 恢复原窗口和菜单配置，隐藏检查期间停止提交。短测不代表长期性能。8 秒模拟演示 `build/v3.2-b36/Pulse-Galaxy.mp4` 的 240 帧均通过解码。未执行真实审批或回复。真实客户端布局、用量覆盖和长期耗电**待确认**。
+- **打包**　`build/v3.2-b36/Agent-Orbit-v3.2.0-b36.zip` 的 SHA-256 见上方英文记录。解压后的 arm64 应用通过严格深度签名校验，26 个插画资源与源码一致。仅本地临时签名。继续保护 Build 35 备份与现有设置。
+
+**Build 35 验证（上一次安装）**
+
+- **覆盖安装**　经用户授权，正常退出运行中的 Build 34 测试版，备份原版 Build 33、偏好、用量数据库和 Token 索引后，用已验证的 Build 35 原子替换「应用程序」中的旧版。安装结果与测试包一致，严格深度签名校验通过。`build/v3.2-b35/upgrade-*/` 下的备份仅供本机恢复，禁止随包分发。
+- **实机核验**　核对了运行路径、首次资料窗和随后打开的主窗。首次启动时数据库和索引与备份逐字节一致。刷新后 SQLite 完整性检查通过，原有样本行全部保留。Python 无法解析索引的特殊日期，改用系统原生解析器，确认原有各会话逐小时 Token 数均保留或增加。原偏好键全部保留，最近使用时间和服务缓存已刷新，保留启动后切换的图表样式。未与远端账单核对。
+
+- 加强 T1、T2、T6。不同工具按可信的工作区根和目录别名归类。自动建议美国个人月费，可本机覆盖。小窗显示今日 API 估值。价目表覆盖 11 家、108 个模型标识，全部已记录用量计入。服务或全表最高价兜底可能明显高估实际开支。
+- 正常首次启动要求本机头像与昵称。GPT 与原图逐字节一致，另有 12 张头像、13 张角色海报背景，已弃用初版三张草图。[署名说明](Assets/Recap/Credits.txt) 随包保留。后续分发决定见 D48。
+- macOS 26.5.2 arm64 · `bash test.sh && bash verify.sh` 模拟检查 **394 + 580 = 974** 项通过，无编译警告。覆盖独立 Git 仓库、资料编辑、四主题双语、超时、独立剪贴板和 PNG 保存。早期模拟预览曾混用全年项目与近 30 天总量，已统一周期并增加断言。另用隔离 AppKit 窗口验证首次取消、确认及修改后取消。未接触真实用户资料、客户端或审批。
+- `build/verification/v35/index.html` 可看模拟图。核对了 26 张 1080 × 1920 角色战报和 32 张 1360 × 728 图表。能量原型在 `build/v3.2-b35/energy-preview.html`，单独完成 WebKit 渲染与模拟交互，未进入应用。应用测试包 16 MiB，解压 18 MiB，路径和 SHA-256 见英文记录。严格深度签名校验及 26 份素材比对通过。仅临时签名，未公证。
+- 一轮优化版模拟测试，30 次切页峰值 **51.22 MiB**，关闭 **34.61 MiB**。三轮各 5,000 行，增加竖版海报和横版图表双导出后峰值 **85.75 MiB**，关窗分别为 **56.86、58.92、58.83 MiB**，最后空闲 2.00 秒 CPU 0.16 ms。状态释放断言通过，物理内存仍高于报表前。未包含真实日志读取、GPU、窗口服务器。此前负载无竖版渲染。
+- Git 依赖命令行工具或 Xcode Git，限定主目录下的普通本机仓库及匹配的作者邮箱。上限 128 条路径、32 个仓库、单次查询 50,000 个提交、总计 6 秒。跟踪分支、克隆方式及同步时效影响覆盖范围。实际账号、保存面板及长期表现**待确认**。
+
+**Build 34 验证（历史基线）**
+
+- macOS 26.5.2 上 `bash test.sh && bash verify.sh` 通过 375 + 466 项，独立离屏辅助功能测试另通过 9 项，共 **850 项**，无编译警告。覆盖四主题双语、五种预警入口（含隐藏主窗）、多请求并发、防误触和资源释放。32 张战报均为 1360 × 728，移除模拟私密字段前后 PNG 字节一致，独立剪贴板与保存文件一致。未操作真实审批、系统剪贴板或保存对话框。
+- 早期有编译时文件变动中断、沙盒内 AppKit 启动失败。旧测试在新提问显示前点击，被防误触拦下。现分别检查旧点击无效和显示后点击有效，Mac 图形会话完整重跑通过。
+- `build/v3.2-b34/Agent-Orbit-v3.2.0-b34.zip` 为 arm64 本地测试包 2.7 MiB，解压后应用 4.3 MiB，临时签名通过严格校验，未公证。校验值见上方英文记录，同目录保留日志。本机预览入口为 `build/verification/v32/index.html`。
+- 两轮优化构建各切页 30 次，物理内存峰值 48.08–48.28 MiB，稳定后 32.49–32.66 MiB，关窗后 32.53–32.67 MiB（RSS 76.20–76.38 MiB）。Build 33 同场景单轮峰值 47.47 MiB，关窗后 31.97 MiB。第 2–5 组每 6 次切页 CPU 时间 228–311 ms，基线 208–276 ms。不能据此推定性能上限。
+- 第二轮追加三次报表测试，每次构造 5,000 行模拟数据，打开项目、订阅、战报与泳道并渲染 PNG。关窗状态释放断言通过，物理内存峰值 65.80 MiB，三次关窗后分别为 48.27、48.45、48.45 MiB。最后 2.10 秒空闲 CPU 为 0.23 ms。内存仍高于打开报表前，原因及长期实机影响 **待确认**。未包含真实日志读取、窗口服务器或 GPU。
+- **待确认**　真实项目与模型覆盖、月费和额度时效、排行榜缓存、原生快捷键与保存对话框、实际最小化预警。无法定位、压缩或已删除的日志可能归入未归类。会话图仅看主会话，读取上限为 JSONL 512 MiB、Gemini JSON 16 MiB、32,768 次调用。辅助功能每轮最多 5 个窗口，每窗最多 210 个节点，CLI 同时最多 8 个待处理请求。真实树结构、通知缺失及日志缺口会影响覆盖。
+- **下一步**　与用户按客户端版本核对本机服务合计、真实覆盖与长期性能。所有真实审批由用户操作。后续安装、推送和发布分别等待明确授权。
+
+**本地已实现清单（2027-01-02 用户确认范围）**
+1. **`T1` 按项目 / 代码仓库归因统计**：从现有本地日志提取工作目录字段（无法确认则归入「未归类」），主窗新增按项目聚合的 Token、缓存命中率与参与服务拆解。
+2. **`T2` 订阅回本率 & 智能派单建议**：按已确认会员档位参考美国月价，支持本机覆盖，全部本机用量按常规档文本输出单价折算，显示差额和倍数；联动实时剩余额度、重置倒计时与模型排行榜输出轻量派单建议。
+3. **`T3` 会话解剖台 & 多 Agent 并行泳道时间轴**：点击会话按需加载逐轮上下文膨胀曲线与缓存失效点（提示 `/compact` 最佳时机），主窗任务页新增 24h / 7d 多 Agent 并行泳道与重叠省时统计；关闭即释放内存。
+4. **`T4` Token 暴走 / 死循环熔断预警**：在设置中配置单轮 Token 暴涨、上下文占用阈值、低 5h 额度、持续高 `tok/min` 等规则与冷却时间，复用现有事件与提醒横幅/浮窗一键跳转原端，绝不自动强杀进程。
+5. **`T5` 多 Agent 集中式待处理收件箱**：主窗任务页顶部汇集全部并行挂起的桌面端权限请求与 `orbit-task --wait` CLI 钩子提问，支持聚焦主窗时用键盘（`↑/↓`、`⌘↩` 允许、`⌘⌫` 拒绝）逐条清空，严格保持用户显式触发。
+6. **`T6` 一键脱敏战报卡片生成器**：近 7 天、近 30 天、近一年、全部，支持 13 款海报和四套主题图表，离屏渲染 Retina PNG 战报卡（复制剪贴板或另存），自动剥离项目路径、任务标题、邮箱与组织标识。
 
 **已完成**　在 Build 32（`edafce4`）基线上完成三阶段本地改造：
 - Phase 1：Antigravity 独立拆分 + `Gemini.app` 内嵌 CodeMode 双层识别；侧边栏悬停收起修复、闲置凸边与透明黑洞彩蛋、弹簧动效与两行速率排布；菜单栏动态图标切换。
@@ -71,6 +200,6 @@ Latest release build & verification (2027-01-02, `v3.1.0` Build 33): **333** uni
 
 - Phase 3h 无颗粒自然磨砂、Dribbble 布局升级、列聚焦热力图、琉璃 3D 天际线与浅/深/暖色主题（2027-01-02）：彻底移除次级面板粗糙颗粒纹理，调优为 `0.14` 丝滑轻磨砂与亚克力外框自然融合；参照 8 组 Dribbble 作品（重点吸收 Agri Farm / Wattbank / Metricable / SUBLY）统一升级全主题共享的 Bento 布局（左侧强调条、顶栏内存胶囊、卡片图标与语义胶囊、浅绿底运行中任务卡、`今日用量分布`多段比例汇总条 + 百分比）；排行榜第二行分类栏补齐一致的分段磨砂胶囊底座；彻底去除折线/柱状/热力/天际线全部发光特效，折线与柱状改用虚线网格与幽灵底槽，热力图降饱和并新增年度悬停周列聚焦（其余列降透至 24%），3D 天际线重制为半透明多面体光学玻璃/琉璃棱柱（随主题呈现冰蓝/澄蓝/琥珀烟晶/青玉琉璃质感）；全局主题调整为默认液态玻璃 + 浅色（钴蓝）/ 深色（哑光石墨+珊瑚橙）/ 暖色（Agri Farm 暖桃→米白→薄荷绿渐变+植物绿）。
 
-**最新正式版核查（2027-01-02，v3.1.0 Build 33）**　`bash test.sh`（333 项）+ `bash verify.sh`（312 项 `PASS`）共 645 项全绿、0 编译警告；`/Applications/Agent Orbit.app`（`3.1.0` Build 33，**3.9 MiB**）严格签名通过并已运行；发布包 `build/releases/v3.1.0/Agent-Orbit-macOS-arm64.dmg`（**2.9 MiB**，SHA-256 `6b81a954fa7df8513de0675050378cbffb7ee8306f0ecef91ef86643b2e29081`）与 `Agent-Orbit-Gemini-macOS-arm64.zip` 已就绪。
+**旧版发行核查（2027-01-02，v3.1.0 Build 33）**　`bash test.sh`（333 项）+ `bash verify.sh`（312 项 `PASS`）共 645 项全绿、0 编译警告；`/Applications/Agent Orbit.app`（`3.1.0` Build 33，**3.9 MiB**）严格签名通过并已运行；发布包 `build/releases/v3.1.0/Agent-Orbit-macOS-arm64.dmg`（**2.9 MiB**，SHA-256 `6b81a954fa7df8513de0675050378cbffb7ee8306f0ecef91ef86643b2e29081`）与 `Agent-Orbit-Gemini-macOS-arm64.zip` 已就绪。
 
 **待确认**　真实运行中的 `Gemini.app` 辅助功能模式切换、桌面端原地审批点击、Antigravity 本地 RPC、新增 CLI/IDE 实机日志以及 v3.1.0 实机常驻 CPU/内存基线均为 **待确认**。

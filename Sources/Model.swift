@@ -222,6 +222,14 @@ struct Quota: Equatable {
     var live = false
     // Session-scoped, never included in the on-disk meter or token index.
     var googleTag:String?
+    // Keep exact individual tiers separate from the compact badges and
+    // historical weekly allowances. Never retain a raw subscription label.
+    enum PersonalTier:Equatable {
+        case go,plus,pro100,pro200,pro500
+        case claudePro,claudeMax,claudeMax5,claudeMax20,claudeUltra
+        case unavailable
+    }
+    var personalTier:PersonalTier?
     var valid: Bool { first != nil || second != nil }
     var first: WindowLimit? {primary?.fresh == true ? primary : nil}
     var second: WindowLimit? {week?.fresh == true ? week : nil}
@@ -245,12 +253,59 @@ struct Quota: Equatable {
             for prefix in ["chatgpt","defaultclaude","claude"] where key.hasPrefix(prefix) {key.removeFirst(prefix.count)}
             switch key {
             case "pro","prolite","pro5x","pro20x","pro100","pro200":return "Pro"
+            case "promax","pro500":if !claude {return "Pro"}
             case "max","max5x","max20x":return "Max"
             case "free","plus","team","business","enterprise","edu","go","ultra":return key.capitalized
             default:continue
             }
         }
         return nil
+    }
+    // Accept only structured tier identifiers. A collapsed "Pro" badge
+    // cannot identify the Codex plan type that produced it.
+    // https://github.com/openai/codex/blob/main/codex-rs/tui/src/subscription.rs
+    static func personalTier(_ rows:[JSON],claude:Bool=false)->PersonalTier? {
+        let keys=claude ? ["planType","plan_type","subscription_type","plan","rate_limit_tier"]:["planType","plan_type"]
+        var result:PersonalTier?
+        for row in rows {
+            for key in ["billing_period","billingPeriod","billing_interval","billingInterval","billing_cycle","billingCycle"] {
+                guard let value=row[key],!(value is NSNull) else {continue}
+                guard let period=value as? String,["month","monthly"].contains(period.lowercased()) else {return .unavailable}
+            }
+            for key in keys {
+                guard let value=row[key],!(value is NSNull) else {continue}
+                guard let raw=value as? String,raw.utf8.count<64 else {return .unavailable}
+                var name=raw.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+                    .replacingOccurrences(of:"×",with:"x").replacingOccurrences(of:"_",with:" ")
+                    .replacingOccurrences(of:"-",with:" ")
+                let prefixes=claude ? ["default claude ","claude "]:["chatgpt "]
+                if let prefix=prefixes.first(where:{name.hasPrefix($0)}) {name.removeFirst(prefix.count)}
+                let tier:PersonalTier
+                switch (claude,name) {
+                case (false,"go"):tier = .go
+                case (false,"plus"):tier = .plus
+                case (false,"prolite"),(false,"pro100"),(false,"pro5x"),
+                     (false,"pro lite"),(false,"pro 100"),(false,"pro 5x"):tier = .pro100
+                case (false,"pro200"),(false,"pro20x"),(false,"pro 200"),(false,"pro 20x"):tier = .pro200
+                case (false,"pro") where raw=="pro":tier = .pro200
+                case (false,"promax"),(false,"pro500"),(false,"pro max"),(false,"pro 500"):tier = .pro500
+                case (true,"pro"):tier = .claudePro
+                case (true,"max"):tier = .claudeMax
+                case (true,"max5x"),(true,"max 5x"):tier = .claudeMax5
+                case (true,"max20x"),(true,"max 20x"):tier = .claudeMax20
+                case (true,"ultra"):tier = .claudeUltra
+                default:return .unavailable
+                }
+                // Claude can put a generic subscription_type and a more
+                // precise rate_limit_tier on the same usage sample.
+                if let prior=result,prior != tier {
+                    if tier == .claudeMax && (prior == .claudeMax5 || prior == .claudeMax20) {continue}
+                    guard prior == .claudeMax && (tier == .claudeMax5 || tier == .claudeMax20) else {return .unavailable}
+                }
+                result=tier
+            }
+        }
+        return result
     }
     static func parse(_ raw: JSON, date:Date, live: Bool = false, claude: Bool = false, allowUnscopedCodex: Bool = false) -> Quota? {
         if !claude {
@@ -266,9 +321,16 @@ struct Quota: Equatable {
             if w?.minutes==10080 {p=nil} else {swap(&p,&w)}
         }
         guard p != nil || w != nil else {return nil}
-        return Quota(primary:p,week:w,date:date,plan:subscription(raw,claude:claude),live:live)
+        return Quota(primary:p,week:w,date:date,plan:subscription(raw,claude:claude),live:live,
+                     personalTier:personalTier([raw],claude:claude))
     }
 }
+// Kept only for a live, single-question Codex request. Never persisted.
+struct CodexQuestion:Equatable {
+    let title:String
+    let options:[String]
+}
+
 struct Job: Equatable {
     let id: String
     let agent: Agent
@@ -278,6 +340,8 @@ struct Job: Equatable {
     var uncertain = false
     var threadID:UUID?
     var questionID:String?
+    var otherQuestionIDs=[String]()
+    var codexQuestion:CodexQuestion?
     var isGravity:Bool {agent == .antigravity || id.hasPrefix("ag:")}
     var isClaudeCode:Bool {agent == .claude && id.hasPrefix("cc:")}
     var isGeminiCLI:Bool {agent == .gemini && id.hasPrefix("gcli:")}

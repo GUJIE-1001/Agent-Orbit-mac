@@ -15,6 +15,10 @@ enum AntigravityUsage {
         }
     }
 
+    private static func percentLeft(_ fraction:Double)->Int {
+        fraction>0 ? max(1,Int((fraction*100).rounded())):0
+    }
+
     static func parse(_ raw:JSON,now:Date=Date())->Quota? {
         guard raw["status"] as? String=="SUCCESS",let command=raw["command"] as? JSON,
               command["name"] as? String=="usage",let data=command["data"] as? JSON,
@@ -35,7 +39,7 @@ enum AntigravityUsage {
                 if let reset {
                     guard reset>now,reset.timeIntervalSince(now)<=Double(mins*60+7200) else {continue}
                 } else if item["reset_time"] != nil {continue}
-                let limit=WindowLimit(left:Int((fraction.doubleValue*100).rounded()),
+                let limit=WindowLimit(left:percentLeft(fraction.doubleValue),
                                       reset:reset ?? .distantFuture,minutes:mins)
                 if window=="weekly" {q.week=limit} else {q.primary=limit}
             }
@@ -81,10 +85,10 @@ enum AntigravityUsage {
             }
         }
         if let p=bestPrimary {
-            q.primary=WindowLimit(left:Int((p.fraction*100).rounded()),reset:p.reset,minutes:p.minutes)
+            q.primary=WindowLimit(left:percentLeft(p.fraction),reset:p.reset,minutes:p.minutes)
         }
         if let w=bestWeek {
-            q.week=WindowLimit(left:Int((w.fraction*100).rounded()),reset:w.reset,minutes:10080)
+            q.week=WindowLimit(left:percentLeft(w.fraction),reset:w.reset,minutes:10080)
         }
         guard q.valid else {return nil}
         if let tag,let email=status["email"] as? String,matchesEmail(email,tag:tag) {

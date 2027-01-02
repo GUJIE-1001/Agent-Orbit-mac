@@ -150,14 +150,7 @@ extension IslandView {
             label(current==nil ? tr("累计缓存命中率","All-time hit rate"):tr("今日缓存命中率","Today's hit rate"),r(x,y+end-25,width-70,22),11.5,.medium,sub)
             label(cache.percent,r(x+width-73,y+end-25,73,22),13,.medium,mint,.right,true)
         }
-        fill(r(x,y+end,width,0.65),rule)
-        let row=y+end+(cost==nil ? 9:2)
-        label(tr("今日 Token","Tokens today"),r(x,row,width-93,22),12,.medium,sub)
-        label(shortTokens(current?.tokens),r(x+width-104,row,104,22),15,.semibold,current==nil ? muted:text,.right,true)
-        if let cost {
-            label(tr("今日消费","Spent today"),r(x,row+21,width-95,20),11,.medium,sub)
-            label(cost,r(x+width-117,row+21,117,20),12,.semibold,mint,.right,true)
-        }
+        cardToday(.provider(id),shortTokens(current?.tokens),known:current != nil,x:x,y:y+end,width:width,cost:cost)
         tap(r(x-5,y+end,width+10,210-end)){[unowned self] in controller.selectProvider(id,period:.today);controller.show(.tokens)}
     }
     private func action(_ title:String,_ rect:NSRect,_ highlighted:Bool=false,_ perform:@escaping ()->Void) {

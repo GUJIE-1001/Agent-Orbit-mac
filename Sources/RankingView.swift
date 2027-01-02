@@ -10,7 +10,7 @@ private extension RankingScope {
     }
 }
 
-private extension RankingField {
+extension RankingField {
     var title:String {
         switch self {
         case .overall:return tr("综合","Overall")
@@ -44,7 +44,7 @@ private extension RankingQuery {
     }
 }
 
-private extension RankingSnapshot.Entry {
+extension RankingSnapshot.Entry {
     var access:String {
         switch license {
         case "Proprietary":return tr("专有许可",license)
@@ -161,32 +161,15 @@ extension IslandView {
         let columns=compact ? 4:8
         let row:CGFloat=compact ? 25:32
         let start=compact ? b.minY+62:b.minY+40
-        // Unified frosted segmented bar for Row 2 category tabs so every label stays crystal clear on bright glass & light surfaces.
-        if compact {
-            for rIdx in 0..<2 {
-                let bar=r(b.minX,start+CGFloat(rIdx)*(row+4),b.width,row)
-                segmentedBar(bar,radius:11)
-                let slot=(bar.width-6)/4
-                for cIdx in 0..<4 {
-                    let i=rIdx*4+cIdx
-                    guard RankingField.allCases.indices.contains(i) else {continue}
-                    let f=RankingField.allCases[i]
-                    let cell=r(bar.minX+3+CGFloat(cIdx)*slot,bar.minY+2.5,slot,bar.height-5)
-                    let selected=f==rankings.field
-                    segmentedPill(cell,active:selected,radius:8.5)
-                    let name=slot<80 && Language.english && f == .hard_prompts ? "Hard":f.title
-                    label(name,cell,11.5,.semibold,selected ? (isLightTheme ? text:mint):sub,.center)
-                    tap(cell){[unowned self] in rankings.select(f,rankings.scope)}
-                }
-            }
-        } else {
-            let bar=r(b.minX,start,b.width,row)
-            segmentedBar(bar,radius:12)
+        let fields=RankingField.allCases,inset:CGFloat=compact ? 2.5:3
+        for offset in stride(from:0,to:fields.count,by:columns) {
+            let bar=r(b.minX,start+CGFloat(offset/columns)*(row+4),b.width,row)
+            segmentedBar(bar,radius:compact ? 11:12)
             let slot=(bar.width-6)/CGFloat(columns)
-            for (i,f) in RankingField.allCases.enumerated() {
-                let cell=r(bar.minX+3+CGFloat(i)*slot,bar.minY+3,slot,bar.height-6)
+            for (i,f) in fields.dropFirst(offset).prefix(columns).enumerated() {
+                let cell=r(bar.minX+3+CGFloat(i)*slot,bar.minY+inset,slot,bar.height-2*inset)
                 let selected=f==rankings.field
-                segmentedPill(cell,active:selected,radius:9)
+                segmentedPill(cell,active:selected,radius:compact ? 8.5:9)
                 let name=slot<80 && Language.english && f == .hard_prompts ? "Hard":f.title
                 label(name,cell,11.5,.semibold,selected ? (isLightTheme ? text:mint):sub,.center)
                 tap(cell){[unowned self] in rankings.select(f,rankings.scope)}

@@ -2,7 +2,7 @@
 
 # What each integration supports
 
-**Agent Orbit 3.1.0 · Build 33** · [Connect a service](Plans.md) · [Sources by provider](ProviderComparison.md) · [Task integration](Tasks.md)
+**Agent Orbit 3.2.0 · Build 38** · [Connect a service](Plans.md) · [Sources by provider](ProviderComparison.md) · [Task integration](Tasks.md)
 
 One provider can have several clients. A plan may tell Orbit when a limit resets even when its chat app never reports a token count.
 
@@ -80,6 +80,7 @@ Desktop controls require Accessibility access. Browser observation ends on reloa
 | 28–30 | Checked output in the notch, dock, and window. Large tasks exposed a single-file accounting issue. After the fix, parent and child input and output reconciled. A regression covers the full `960k tok/min` label. |
 | 31–32 | Active-first sorting, temporary window return, daily heatmap cells, and separate [ranking sources](Rankings.md). |
 | 33 (v3.1.0) | Independent Antigravity & standalone hot-install detection, 5th display mode (Floating Orb), 4 global themes (`Liquid Glass / Light / Dark / Warm`), Dribbble Bento Window layout, 3D Optical Glass Skyline & column-focus HeatMap, 120 Hz Dot Menu Bar glide, in-place desktop AX & CLI hook approvals, 16-service context tracking, deleted-session archives, and Hermes/OpenClaw/OpenCode/Cursor/Copilot/WorkBuddy local adapters (333 unit checks + 312 UI verification checks). |
+| 34–38 (v3.2.0) | Project totals, API price comparisons, session timelines, usage alerts, the request inbox, Recap and Pulse Galaxy. Build 38 passed 429 functional checks and 706 UI assertions. The tables above identify which readings were checked on live clients. |
 
 [Token tests](../Tests/TokenTests.swift) · [Local readers](../Tests/LocalUsageTests.swift) · [Plans](../Tests/PlanFetchTests.swift) · [CLI turns](../Tests/CodeTurnsTests.swift) · [Databases](../Tests/DatabaseTurnsTests.swift) · [Desktop controls](../Tests/ProviderWindowTests.swift) · [Browser events](../Tests/turns.mjs)
 

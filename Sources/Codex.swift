@@ -23,11 +23,49 @@ private func field(_ stmt: OpaquePointer,_ col:Int32) -> String {
     sqlite3_column_text(stmt,col).map {String(cString:$0)} ?? ""
 }
 
-// Track only the request identifiers in live Codex turns. In particular,
+// Keep only bounded, non-secret single questions from structured tool calls.
+// Other prompts still get a navigation-only reminder. In particular,
 // an async tool result {"accepted":true} is not the user's answer.
 struct QuestionTracker {
     private var offset:UInt64=0
     private(set) var pending=[String]()
+    private var details=[String:CodexQuestion]()
+    var single:CodexQuestion? {
+        guard pending.count==1,let key=pending.first else {return nil}
+        return details[key]
+    }
+
+    static func parse(_ arguments:Any?)->CodexQuestion? {
+        let body=(arguments as? String).flatMap{dict(Data($0.utf8))} ?? arguments as? JSON
+        guard let body,let rows=body["questions"] as? [JSON],rows.count==1,let row=rows.first else {return nil}
+        for object in [body,row] {
+            for flag in ["isSecret","is_secret","secret","sensitive","multiSelect","multiple","multi_select"] {
+                if let value=object[flag],(value as? Bool) != false {return nil}
+            }
+        }
+        func plain(_ raw:Any?,_ limit:Int)->String? {
+            guard let s=raw as? String,!s.isEmpty,s.utf8.count<=limit,
+                  s==s.trimmingCharacters(in:.whitespacesAndNewlines),
+                  !s.unicodeScalars.contains(where:{CharacterSet.controlCharacters.contains($0)}) else {return nil}
+            return s
+        }
+        guard let title=plain(row["title"] ?? row["question"],1024) else {return nil}
+        var choices=[String]()
+        if let options=row["options"],!(options is NSNull) {
+            guard let list=options as? [Any],list.count<=8 else {return nil}
+            for entry in list {
+                guard let text=plain((entry as? JSON)?["label"] ?? entry,256),
+                      !choices.contains(text) else {return nil}
+                choices.append(text)
+            }
+        }
+        return CodexQuestion(title:title,options:choices)
+    }
+
+    private mutating func clear(_ id:String) {
+        pending.removeAll{$0==id}
+        details.removeValue(forKey:id)
+    }
     private static let question=Data("request_user_input".utf8)
     private static let answer=Data("send_user_message_question_reply".utf8)
     private static let output=Data("function_call_output".utf8)
@@ -36,7 +74,7 @@ struct QuestionTracker {
         guard let f=FileHandle(forReadingAtPath:file) else {return}
         defer {try? f.close()}
         guard let size=try? f.seekToEnd(),size != offset else {return}
-        if size<offset {offset=0;pending.removeAll()}
+        if size<offset {offset=0;pending.removeAll();details.removeAll()}
         let begin=max(offset,size>262144 ? size-262144:0)
         try? f.seek(toOffset:begin)
         guard let bytes=try? f.read(upToCount:Int(size-begin)),let end=bytes.lastIndex(of:10) else {return}
@@ -59,9 +97,10 @@ struct QuestionTracker {
                let name=item["name"] as? String,["request_user_input","request_user_input_async"].contains(name),
                !pending.contains(id),pending.count<8 {
                 pending.append(id)
+                if !defaults.bool(forKey:"private") {details[id]=Self.parse(item["arguments"])}
             } else if item["type"] as? String=="function_call_output",pending.contains(id) {
                 let result=(item["output"] as? String).flatMap{dict(Data($0.utf8))} ?? item["output"] as? JSON
-                if result?["accepted"] as? Bool != true {pending.removeAll{$0==id}}
+                if result?["accepted"] as? Bool != true {clear(id)}
             }
             return
         }
@@ -75,7 +114,7 @@ struct QuestionTracker {
             guard let key=row["questionItemId"] as? String,
                   let parts=try? JSONSerialization.jsonObject(with:Data(key.utf8)) as? [Any],
                   parts.count==3,parts[0] as? String=="request_user_input_async",let id=parts[1] as? String else {continue}
-            pending.removeAll{$0==id}
+            clear(id)
         }
     }
 }
@@ -162,7 +201,10 @@ final class CodexReader {
                 if state=="inProgress" && !old {
                     if !watches.contains(file) {watches.append(file)}
                     questions[tid,default:QuestionTracker()].update(file,since:start)
-                    job.questionID=questions[tid]?.pending.first
+                    let pending=questions[tid]?.pending ?? []
+                    job.questionID=pending.first
+                    job.otherQuestionIDs=Array(pending.dropFirst())
+                    job.codexQuestion=questions[tid]?.single
                     next[key]=job
                 } else if let end {
                     let previous=next.removeValue(forKey:key)

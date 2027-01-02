@@ -147,6 +147,7 @@ final class ClientLogs {
                 if claudeQuota==nil {claudeQuota=Quota(date:date)}
                 claudeQuota?.plan=plan
             }
+            claudeQuota?.personalTier=Quota.personalTier([usage,sample],claude:true)
         }
     }
     private func chat(_ line:String) {

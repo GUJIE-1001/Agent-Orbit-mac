@@ -23,7 +23,7 @@ The app archive is `build/Agent-Orbit.zip`. The scripts sign locally without App
 | [Sources/Workspace.swift](../Sources/Workspace.swift) · [WorkspaceHome.swift](../Sources/WorkspaceHome.swift) · [WorkspaceDetail.swift](../Sources/WorkspaceDetail.swift) | Standalone Bento dashboard (14 pt Laws of UX grid), Mac Memory header pill, stacked activity bar, and detail views |
 | [Sources/OrbitGlass.swift](../Sources/OrbitGlass.swift) | Four-layer Liquid Glass renderer and 4 global appearance themes (Liquid Glass, Light, Dark, Warm) |
 | [Sources/IslandView.swift](../Sources/IslandView.swift) · [TaskList.swift](../Sources/TaskList.swift) · [TaskDetail.swift](../Sources/TaskDetail.swift) | Retina drawing, hit testing, partial redraws, task rows, and turn breakdown view |
-| [Sources/Permission.swift](../Sources/Permission.swift) · [SignalUI.swift](../Sources/SignalUI.swift) | In-place desktop approval buttons, Codex question replies, and floating alert overlays |
+| [Sources/Permission.swift](../Sources/Permission.swift) · [SignalUI.swift](../Sources/SignalUI.swift) | Verified desktop approval buttons, navigation to Codex questions, and floating alert overlays |
 | [Sources/Tokens.swift](../Sources/Tokens.swift) · [Archive.cjs](../Sources/Archive.cjs) · [ClaudeTokens.swift](../Sources/ClaudeTokens.swift) | Codex session indexing, archive decoding, preserved deleted-session history, and Claude token attribution |
 | [Sources/Chart.swift](../Sources/Chart.swift) · [UsageStyle.swift](../Sources/UsageStyle.swift) · [OutputRate.swift](../Sources/OutputRate.swift) | Trend/Bar charts, annual hover-focus HeatMap, 3D optical glass Skyline, and real-time `tok/s` / `tok/min` engine |
 | [Sources/LocalUsage.swift](../Sources/LocalUsage.swift) · [LocalUsageRecords.swift](../Sources/LocalUsageRecords.swift) | Multi-client local JSONL / SQLite session parsers for OpenCode, Hermes, OpenClaw, WorkBuddy, Cursor, Kimi, Copilot, etc. |
@@ -44,6 +44,7 @@ The app archive is `build/Agent-Orbit.zip`. The scripts sign locally without App
 | [Sources/IdleNotch.swift](../Sources/IdleNotch.swift) · [OrbitGlyph.swift](../Sources/OrbitGlyph.swift) · [OrbitArt.swift](../OrbitArt.swift) | Idle notch animation, dynamic menu bar icons, theme-adaptive glyph ink, and build-time halo artwork |
 | [Icon.swift](../Icon.swift) · [Assets/](../Assets/) | Application icon and official service brand marks |
 | [Tests/](../Tests/) | Native, UI verification, performance, browser, and installer tests |
+| [docs/images/v3.2/](images/v3.2/) | Bilingual sample captures of Pulse Galaxy, projects, parallel activity, subscriptions and Recap |
 | [docs/images/v3.1/](images/v3.1/) | Version 3.1 previews rendered with synthetic records |
 
 ## Tests with synthetic data
@@ -72,6 +73,7 @@ Use a fresh process for each run. Keep the same Mac, display scale, and accessib
 | `bash verify.sh --profile` | One active task, 32 recent tasks, and 180 days of usage. Opens memory details ten times and cycles through the dashboard, tasks, chart, and collapse three times. |
 | `bash verify.sh --profile --orbit` | Five seconds of hover, five seconds hidden, and twelve quick pointer transitions, compared with idle. |
 | `bash verify.sh --profile --edge` | Twelve services, compact idle, expanded detail, 24 switches, and collapse. Each static phase lasts five seconds. |
+| `bash verify.sh --profile --edge --rates` | Change the output rate 120 times with a service selected. The fixture flushes each update. Compare process CPU time after setup and peak physical memory. |
 | `bash verify.sh --profile --workspace` | Thirty transitions between Tasks, Token, and Overview in the main window. |
 
 `footprint` measures current physical memory in MiB. `high-water` is the process peak since launch. `CPU +` is elapsed user and kernel CPU time in milliseconds since the previous sample. Compare the current footprint after collapse with the same phase of another run. A peak does not describe idle use.
@@ -86,7 +88,11 @@ The idle notch uses system pointer tracking over the camera area. The idle orbit
 
 Each running client has an Accessibility observer. Orbit coalesces events and scans on a low-priority serial queue. A follow-up check runs at startup. Three-second checks run only for background work or pending requests. Each scan is limited to five windows and 210 nodes per window. Approval controls must appear together. A generic confirmation button alone is insufficient.
 
-Clicking an alert revalidates the target window and control. Supported [Codex](https://learn.chatgpt.com/docs/reference/commands?shortcut-platform=windows&surface=web) and [Claude](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link) links use validated session UUIDs. Orbit never presses an approval button. Codex question detection consumes up to 256 KiB from a task file’s tail, skips partial lines, and recognizes `request_user_input` and `request_user_input_async`. An async acknowledgment leaves the question pending until an answer, failure, or turn end arrives.
+In the Window inbox, check that changing requests before a redraw invalidates stale clicks and keyboard actions. Test opt-in CLI replies separately from Codex question navigation and the dedicated answer form. Run `bash test.sh --ax` in a graphical session with isolated windows. Verify that changing the document, thread, question, target controls or existing draft prevents an in-place action. Use the isolated `Tests/WorkspaceTests.swift` fixture to verify mixed requests, all four themes in both languages and PNG export to a private pasteboard. Check `build/verification/v38/` for the four rolling windows, 13 bilingual character posters, chart covers and the profile editor. Git tests use temporary repositories with synthetic authors. Confirm one local scan per Recap period and up to five usage-ranked logos. Check the four calendar periods independently of Recap and the shared Google fee.
+
+[Pulse tests](../Tests/PulseTests.swift) cover five synthetic clients and test branch placement for 1–19 nodes. Check that the embedded view uses the notch banner, full screen takes over pending requests, and Esc restores one banner per outstanding request. Verify the draft survives, the red and yellow branches follow the same quadrant as their agent, faults affect only the corresponding link, and clicking a green light opens review without touching another request. Test captures use a texture from the same Metal pass. A live window is required to exercise drawable presentation, visibility throttling and the system menu. Do not approve a real request for a test. Run `bash verify.sh --profile --workspace --review` to append three 5,000-row report cycles to the normal 30-switch profile.
+
+Clicking an alert revalidates the target window and control. Supported [Codex](https://learn.chatgpt.com/docs/reference/commands?shortcut-platform=windows&surface=web) and [Claude](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link) links use validated session UUIDs. Only an explicit click or a focused Window shortcut can press a verified one-time Allow or Deny button. Ambiguous controls support navigation only. Codex question detection consumes up to 256 KiB from a task file’s tail, skips partial lines, and recognizes `request_user_input` and `request_user_input_async`. An async acknowledgment leaves the question pending until an answer, failure, or turn end arrives.
 
 ### Usage indexing and output speed
 

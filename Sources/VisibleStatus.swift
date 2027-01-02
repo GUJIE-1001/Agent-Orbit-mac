@@ -158,7 +158,7 @@ enum Access {
 
     // The account button is in the sidebar next to the window splitter.
     // Read just the tier under the button, skipping the name and chat area.
-    static func claudePlan(_ pid:pid_t)->String? {
+    static func claudePlan(_ pid:pid_t)->(plan:String,tier:Quota.PersonalTier?)? {
         let root=app(pid)
         guard let window=(attr(root,kAXWindowsAttribute) as? [AXUIElement])?.first else {return nil}
         var todo=[(window,false)]
@@ -169,7 +169,11 @@ enum Access {
             if sidebar && role==kAXPopUpButtonRole {
                 guard let group=children(node,limit:4).last,let badge=children(group,limit:3).last,
                       text(badge,kAXRoleAttribute)==kAXStaticTextRole else {continue}
-                if let plan=Quota.claudeBadge(text(badge,kAXValueAttribute)) {return plan}
+                let raw=text(badge,kAXValueAttribute).trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
+                if let plan=Quota.claudeBadge(raw) {
+                    let name=raw.hasSuffix(" plan") ? String(raw.dropLast(5)):raw
+                    return (plan,Quota.personalTier([["plan":name]],claude:true))
+                }
                 continue
             }
             guard [kAXWindowRole,kAXGroupRole,kAXScrollAreaRole,"AXWebArea",kAXSplitGroupRole].contains(role) else {continue}
@@ -377,18 +381,23 @@ final class VisibleStatus {
             read(6)
         }
     }
-    static func currentClaudePlan()->String? {
+    private(set) var claudeTier:Quota.PersonalTier?
+    private(set) var claudeTierDate=Date.distantPast
+    private static func currentClaudeSubscription()->(plan:String,tier:Quota.PersonalTier?)? {
         guard AXIsProcessTrusted(),let app=NSRunningApplication.runningApplications(withBundleIdentifier:Agent.claude.bundle).first else {return nil}
         return Access.claudePlan(app.processIdentifier)
     }
+    static func currentClaudePlan()->String? {currentClaudeSubscription()?.plan}
     func readClaudePlan() {
         guard !checkingPlan else {return}
         checkingPlan=true
         queue.async { [weak self] in
-            let value=VisibleStatus.currentClaudePlan()
+            let value=VisibleStatus.currentClaudeSubscription()
             DispatchQueue.main.async {
                 self?.checkingPlan=false
-                self?.membership?(value)
+                self?.claudeTier=value?.tier
+                self?.claudeTierDate=Date()
+                self?.membership?(value?.plan)
             }
         }
     }

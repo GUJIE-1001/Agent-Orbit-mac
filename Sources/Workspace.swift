@@ -4,7 +4,6 @@ import AppKit
 // inspector. The regular app keeps navigation and service selection on the left.
 extension IslandView {
     var menuWorkspace:Bool {controller.presentation.mode == .menu}
-    var orbWorkspace:Bool {controller.presentation.mode == .orb && !orbMini}
     var menuCompact:Bool {controller.presentation.menuCompact}
     var workBody:NSRect {wide ? r(196,84,w-210,h-98):r(19,61,w-38,h-127)}
     var speedRect:NSRect {
@@ -23,7 +22,7 @@ extension IslandView {
         return controller.services.cards.first
     }
     private var menuCapacity:Int {max(1,Int((workBody.height-139)/52))}
-    private var rowCapacity:Int {wide ? max(1,Int((h-377)/34)):menuCapacity}
+    private var rowCapacity:Int {wide ? max(1,Int((h-453)/34)):menuCapacity}
     private var pickerCapacity:Int {max(1,Int((workBody.width-57)/37))}
     func resetWorkspaceScroll() {
         listOffset=0;pickerOffset=0;connectionOffset=0
@@ -147,12 +146,17 @@ extension IslandView {
         needsDisplay=true
     }
     func choose(_ item:ServiceCard?,span:TokenSpan?=nil) {
+        if wide && review.tab == .recap {review.reset()}
         if !wide && !menuWorkspace,let item {deskChoice=item}
         if let span {controller.selectSpan(span)}
         switch item {
         case .native(let a):controller.selectAgent(a)
         case .provider(let id):controller.selectProvider(id,period:span)
         case nil:controller.selectAgent(nil)
+        }
+        if wide && review.tab != .trend && page == .tokens {
+            review.filter=reviewService
+            review.select(nil)
         }
         if page != .tokens {controller.show(.tokens)}
         revealChoice()
@@ -168,6 +172,7 @@ extension IslandView {
         let box=speedRect
         let source=page == .tokens ? chartChoice:page == .desk && !wide && !menuWorkspace ? inspected:nil
         if let live=controller.liveText(source) {
+            memoryHit=nil
             let cap=live.hasSuffix("min") ? tr("消耗 · 60s","Used · 60s"):tr("输出 · 10s","Output · 10s")
             if wide {
                 fill(box,isLightTheme ? pillActive:wash,16,rule)
@@ -184,8 +189,6 @@ extension IslandView {
             }
             return
         }
-        // In wide Window mode, display a refined Mac Memory status pill (Agri Farm top-bar pill style)
-        // when idle so the header stays visually balanced and useful.
         if wide,let m=controller.memory {
             let pill=r(box.maxX-148,box.minY,148,box.height)
             fill(pill,isLightTheme ? pillActive:wash,16,rule)
@@ -193,8 +196,8 @@ extension IslandView {
             symbol("memorychip",r(pill.minX+11,pill.minY,16,pill.height),dot,11.5,.medium)
             let info=controller.detail ? m.details:m.value
             label(info,r(pill.minX+30,pill.minY,pill.width-40,pill.height),11,.medium,sub,.right,true)
-            tap(pill){[unowned self] in controller.toggleMemory()}
-        }
+            memoryHit=pill
+        } else {memoryHit=nil}
     }
     func drawWorkspace() {
         if menuCompact {menuCompactCard();return}
@@ -239,9 +242,10 @@ extension IslandView {
         toolbarButton("gearshape",r(w-80,11,32,30)){[unowned self] in controller.show(.preferences)}
         toolbarButton("xmark",r(w-47,11,30,30)){[unowned self] in controller.show(.mini)}
         fill(r(18,52,w-36,0.7),rule)
-        let bar=r(14,h-54,w-28,40),sw=(bar.width-8)/3
+        let bar=r(14,h-54,w-28,40),sw=(bar.width-44)/3
         let barRadius=OrbitGlass.concentricRadius(outer:glassRadius,inset:14)
         fill(bar,pillBg,barRadius,rule)
+        pulseShortcut(r(bar.maxX-40,bar.minY+3,35,34),ink:mint)
         for (i,(dest,icon,name)) in nav.enumerated() {
             let item=r(bar.minX+4+CGFloat(i)*sw,bar.minY+4,sw,32)
             let active=page==dest
@@ -256,29 +260,67 @@ extension IslandView {
             }
         }
     }
+    // Two sweeping spiral arms and a star core. Draw the same silhouette
+    // at sidebar and compact sizes without changing the shortcut hit area.
+    private func galaxyGlyph(_ box:NSRect,_ ink:NSColor) {
+        guard let c=NSGraphicsContext.current?.cgContext else {return}
+        c.saveGState()
+        defer {c.restoreGState()}
+        c.translateBy(x:box.midX,y:box.midY)
+        let scale=min(box.width,box.height,19)/22
+        c.scaleBy(x:scale,y:scale)
+        c.setFillColor(ink.cgColor)
+        for _ in 0..<2 {
+            c.move(to:CGPoint(x:-10,y:2))
+            c.addCurve(to:CGPoint(x:6,y:-6),control1:CGPoint(x:-8,y:-6),control2:CGPoint(x:2,y:-10))
+            c.addCurve(to:CGPoint(x:5,y:2.8),control1:CGPoint(x:9.3,y:-3),control2:CGPoint(x:7.3,y:1))
+            c.addCurve(to:CGPoint(x:4.7,y:-4.6),control1:CGPoint(x:6.4,y:0),control2:CGPoint(x:6.9,y:-3))
+            c.addCurve(to:CGPoint(x:-10,y:2),control1:CGPoint(x:1,y:-7),control2:CGPoint(x:-6,y:-3))
+            c.fillPath()
+            c.fillEllipse(in:r(8.2,-6.8,2.4,2.4))
+            c.rotate(by:.pi)
+        }
+        c.move(to:CGPoint(x:0,y:-4.7))
+        for _ in 0..<4 {
+            c.addCurve(to:CGPoint(x:4.7,y:0),control1:CGPoint(x:0.9,y:-1.3),control2:CGPoint(x:1.3,y:-0.9))
+            c.rotate(by:.pi/2)
+        }
+        c.fillPath()
+    }
+    func pulseShortcut(_ box:NSRect,ink:NSColor) {
+        galaxyGlyph(box,ink)
+        tap(box){[unowned self] in controller.openPulse(fullScreen:true)}
+    }
     private func sidebar() {
-        // Laws of UX aligned grid: 14pt outer frame, 14pt gutter to workBody, exact top (38) & bottom (h-14) match.
         let sideBox=r(14,38,168,h-52)
         pane(sideBox,radius:OrbitGlass.concentricRadius(outer:glassRadius,inset:12))
-        orbitMark(r(28,53,26,26))
-        label("Agent Orbit",r(60,48,112,34),15,.semibold)
+        let profile=controller.orbitProfile.current,face=r(27,50,36,36)
+        if let avatar=profile?.art.avatar {OrbitProfile.draw(avatar,in:face)}
+        else {orbitMark(face.insetBy(dx:4,dy:4))}
+        label(profile?.nickname ?? "Agent Orbit",r(73,48,94,22),14,.semibold)
+        label(tr("编辑资料","Edit profile"),r(73,70,72,16),11,.medium,sub)
+        symbol("pencil",r(151,70,15,16),muted,10)
+        tap(r(22,45,152,48)){[unowned self] in
+            if controller.orbitProfile.edit() {controller.redraw()}
+        }
+        let count=controller.runningCount
         for (i,(dest,icon,name)) in nav.enumerated() {
             let box=r(22,100+CGFloat(i)*38,152,34)
-            let selected=page==dest && !rankingOpen
+            let selected=page==dest && !rankingOpen && review.tab != .recap
             if selected {
                 segmentedPill(box,active:true,radius:10)
                 fill(r(box.minX+3,box.midY-8,3,16),mint,1.5)
             }
             symbol(icon,r(33,box.minY,20,34),selected ? mint:sub,13)
             label(name,r(60,box.minY,92,34),13,selected ? .semibold:.medium,selected ? text:sub)
-            if dest == .tasks && controller.runningCount>0 {
+            if dest == .tasks && count>0 {
                 let badge=r(142,box.midY-9,22,18)
                 fill(badge,healthy.withAlphaComponent(isLightTheme ? 0.14:0.18),9)
-                label(String(controller.runningCount),badge,10.5,.semibold,healthy,.center,true)
+                label(String(count),badge,10.5,.semibold,healthy,.center,true)
             }
             tap(box){[unowned self] in
                 hideRankings()
-                if dest == .tokens {choose(nil)}
+                if dest == .tokens {review.reset();choose(nil)}
                 else {if dest == .desk {deskChoice=nil};controller.show(dest);revealChoice()}
             }
         }
@@ -295,17 +337,39 @@ extension IslandView {
             if page != .desk {controller.show(.desk)}
             else {controller.configureTimers();controller.redraw()}
         }
-        fill(r(28,255,140,0.7),rule)
-        let items=controller.services.cards
-        label(tr("我的服务","Services"),r(31,261,86,24),11,.semibold,muted)
-        scrollers(items.count,list:true,at:.init(x:114,y:260))
-        let selected=page == .tokens ? chartChoice:page == .desk && !rankingOpen ? inspected:nil
+        let recap=r(22,252,152,34)
+        let active=page == .tokens && review.tab == .recap
+        if active {
+            segmentedPill(recap,active:true,radius:10)
+            fill(r(recap.minX+3,recap.midY-8,3,16),mint,1.5)
+        }
+        symbol("sparkles",r(33,252,20,34),active ? mint:sub,14)
+        label(tr("战报","Recap"),r(60,252,96,34),13,active ? .semibold:.medium,active ? text:sub)
+        tap(recap){[unowned self] in
+            guard !active else {return}
+            hideRankings()
+            if page != .tokens {controller.show(.tokens,recap:true)}
+            openReview(.recap,period:.month)
+        }
+        let pulse=r(22,290,152,34)
+        if page == .pulse {
+            segmentedPill(pulse,active:true,radius:10)
+            fill(r(pulse.minX+3,pulse.midY-8,3,16),mint,1.5)
+        }
+        galaxyGlyph(r(33,290,20,34),page == .pulse ? mint:sub)
+        label(tr("脉冲星河","Pulse Galaxy"),r(60,290,110,34),13,page == .pulse ? .semibold:.medium,page == .pulse ? text:sub)
+        tap(pulse){[unowned self] in controller.openPulse()}
+        fill(r(28,331,140,0.7),rule)
+        let items=controller.services.cards,live=controller.presentation.edgeCards
+        label(tr("我的服务","Services"),r(31,337,86,24),11,.semibold,muted)
+        scrollers(items.count,list:true,at:.init(x:114,y:336))
+        let selected=page == .tokens ? (review.tab == .recap ? nil:chartChoice):page == .desk && !rankingOpen ? inspected:nil
         for (i,card) in items.dropFirst(listOffset).prefix(rowCapacity).enumerated() {
-            let box=r(22,287+CGFloat(i)*34,152,31)
+            let box=r(22,363+CGFloat(i)*34,152,31)
             if card==selected {fill(box,isLightTheme ? cardWell:wash,10,rule)}
             edgeIcon(card,in:r(32,box.midY-8,16,16))
             label(card.name,r(58,box.minY,92,box.height),12,card==selected ? .semibold:.medium,card==selected ? text:sub)
-            if controller.presentation.edgeCards.contains(card) {fill(r(156,box.midY-2.5,5,5),healthy,2.5)}
+            if live.contains(card) {fill(r(156,box.midY-2.5,5,5),healthy,2.5)}
             tap(box){[unowned self] in
                 hideRankings()
                 if page == .tokens {choose(card)}
@@ -318,7 +382,8 @@ extension IslandView {
             label(i==0 ? addTitle:tr("设置","Settings"),r(58,box.minY,111,34),12,.medium,sub)
             tap(box){[unowned self] in if i==0 {controller.providerSettings()} else {controller.show(.preferences)}}
         }
-        let title=rankingOpen ? tr("模型排行榜","Model rankings"):nav.first{$0.0==page}!.2
+        guard page != .pulse else {return}
+        let title=active ? tr("战报","Recap"):rankingOpen ? tr("模型排行榜","Model rankings"):nav.first{$0.0==page}!.2
         crispLabel(title,r(196,38,280,32),23,.semibold)
     }
     func scrollers(_ count:Int,list:Bool,at origin:NSPoint) {

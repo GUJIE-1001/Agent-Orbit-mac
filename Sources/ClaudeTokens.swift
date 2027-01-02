@@ -131,6 +131,8 @@ struct ClaudeCall:Codable,Equatable {
     var at:Date
     var prompt:Int?,output:Int?,read:Int?,write:Int?
     var deep=false,observedStart=false
+    var apiModel:String?
+    private(set) var conflictingModels:Bool?
     private var input:Int {(prompt ?? 0)+(read ?? 0)+(write ?? 0)}
     var amount:Int {input+(output ?? 0)}
     var cache:CacheSample? {prompt==nil ? nil:CacheSample.measured(read,input)}
@@ -156,6 +158,10 @@ struct ClaudeCall:Codable,Equatable {
         write=maximum(write,next.write)
         at=max(at,next.at)
         deep=deep || next.deep
+        if let model=next.apiModel,conflictingModels != true {
+            if let apiModel,apiModel != model {conflictingModels=true;self.apiModel=nil}
+            else {apiModel=model}
+        }
     }
 }
 struct ClaudeLog {
@@ -204,6 +210,7 @@ struct ClaudeLog {
         // A Claude Code client can use the DeepSeek Messages endpoint. Only
         // attribute explicit model names, never infer a provider from a key.
         let model=(message["model"] as? String)?.lowercased()
+        next.apiModel=APIRates.canonical(model)
         next.deep=model?.hasPrefix("deepseek-")==true
         if var old {old.merge(next);messages[id]=old}
         else {messages[id]=next}

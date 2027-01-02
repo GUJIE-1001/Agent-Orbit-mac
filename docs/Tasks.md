@@ -63,7 +63,19 @@ job="$(uuidgen)"
 "$orbit" doubao "$job" done 3472
 ```
 
-- Orbit must be running with the service enabled. Supported IDs are `grok`, `deepseek`, `kimi`, `minimax`, `glm`, `qwen`, `doubao`, `tencent`, and `baidu`.
+- Orbit must be running with the service enabled. Supported IDs are `grok`, `deepseek`, `kimi`, `minimax`, `glm`, `qwen`, `doubao`, `tencent`, `baidu`, `hermes`, `openclaw`, `opencode`, `cursor` and `copilot`.
 - Use `running` to start or resume. A `permission` or `question` event may include a fresh request ID. End once with `done`, `failed`, or `cancelled`. The optional final number covers the entire task. Omit it if unknown.
 - IDs accept 1–96 ASCII letters, digits, periods, hyphens, or underscores. Never send message bodies, filenames, commands, or credentials. Other processes in the same user session can submit well-formed events to this local port. Always check the original client.
 - Exit codes are `0` for accepted, `64` for invalid arguments, `69` for app unavailable, `75` for no reply, and `77` for disabled service or rejected message.
+
+## Full-screen Pulse Galaxy and interactive requests
+
+Open Pulse Galaxy below Recap. The window keeps notch alerts. In full screen, red branches indicate permissions and yellow branches indicate questions. Click a green light to review completed work. Alternating red and yellow indicates failure or an exhausted quota. Press Esc to return. Every decision requires your click.
+
+An opt-in CLI hook can wait for a reply. The examples below are separate requests. Keep titles short and free of private information. Separate up to three options with a vertical bar. Stop on timeout. A timeout never grants permission.
+
+```sh
+orbit="/Applications/Agent Orbit.app/Contents/MacOS/orbit-task"
+"$orbit" claude "$(uuidgen)" permission --wait --title "Run the local tests?"
+"$orbit" codex "$(uuidgen)" question --wait --title "Choose a format" --options "PNG|PDF"
+```

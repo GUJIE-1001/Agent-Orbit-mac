@@ -180,8 +180,7 @@ final class IdleNotch:NSPanel {
 
 private enum Orbit {
     static func texture(_ name:String)->CGImage? {
-        guard let url=Bundle.main.url(forResource:name,withExtension:"png") else {return nil}
-        return NSImage(contentsOf:url)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
+        OrbitGlyph.bundledIcon(named:name)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
     }
     // Equal angles crowd the narrow ends of an ellipse. For a busy orbit,
     // sample equal arc lengths once, then let Core Animation loop the path.
@@ -211,7 +210,7 @@ private enum Orbit {
         case .native(.gemini):return (texture("gemini"),.systemBlue)
         case .native(.antigravity):return (OrbitGlyph.antigravityCGImage(),rgb(0x9CA6FF))
         case .provider(let id):
-            let img=texture(id.rawValue) ?? OrbitGlyph.providerImage(for:id,size:64)?.cgImage(forProposedRect:nil,context:nil,hints:nil)
+            let img=texture(id.rawValue)
             switch id {
             case .kimi,.grok,.cursor:return (img,.white)
             case .qwen,.glm:return (img,.systemPurple)

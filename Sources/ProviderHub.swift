@@ -110,12 +110,6 @@ extension ProviderID {
         case .grok:return "Grok Build"
         case .kimi:return "Kimi Code / Work"
         case .tencent:return "CodeBuddy"
-        case .hermes:return "Hermes Agent"
-        case .openclaw:return "OpenClaw"
-        case .opencode:return "OpenCode"
-        case .cursor:return "Cursor IDE / CLI"
-        case .copilot:return "GitHub Copilot"
-        case .workbuddy:return "WorkBuddy"
         default:return source
         }
     }
@@ -272,7 +266,8 @@ final class ProviderHub {
     private(set) var pinned:ProviderID?
     private(set) var modes=[ProviderID:ProviderMode]()
     private(set) var readings=[ProviderID:ProviderReading]()
-    private(set) var history=ProviderHistory()
+    private(set) var historyRevision:UInt=0
+    private(set) var history=ProviderHistory() {didSet {historyRevision &+= 1}}
     private(set) var problems=[ProviderID:ProviderFailure]()
     private(set) var busy=Set<ProviderID>()
     private(set) var metering=false, starting=false

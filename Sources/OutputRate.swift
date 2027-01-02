@@ -13,6 +13,8 @@ struct OutputWindow {
         var capacity:Int?=nil
         var contextOnly=false
         var duration:TimeInterval?=nil
+        var turnID:String?=nil
+        var originalDate:Date?=nil
     }
     private struct Key:Hashable {let source:Source,id:String}
     private var high=[Key:Mark]()
@@ -20,7 +22,7 @@ struct OutputWindow {
     private var samples=[Mark]()
     private(set) var totals=[Source:Int]()
     private(set) var rates=[Source:Double]()
-    private let since:Date
+    fileprivate let since:Date
     private(set) var deadline:Date?
     private let interval:TimeInterval
     init(since:Date,interval:TimeInterval=10) {self.since=since;self.interval=interval}
@@ -33,7 +35,7 @@ struct OutputWindow {
     }
 
     @discardableResult
-    mutating func update(_ rows:[Mark],now:Date)->Bool {
+    mutating func update(_ rows:[Mark],now:Date,observed:((Mark,Int)->Void)?=nil)->Bool {
         if rows.isEmpty && (deadline ?? .distantFuture)>now && (samples.last?.at ?? .distantPast)<=now {return false}
         let previous=totals,previousRates=rates,cutoff=max(since,now.addingTimeInterval(-interval))
         samples.removeAll{$0.at<=cutoff || $0.at>now}
@@ -59,6 +61,7 @@ struct OutputWindow {
             // Its earlier snapshots are baselines, never live activity.
             guard row.at>cutoff else {continue}
             samples.append(Mark(source:row.source,id:row.id,at:row.at,count:delta,duration:sampleDuration))
+            observed?(row,delta)
         }
         totals.removeAll(keepingCapacity:true)
         rates.removeAll(keepingCapacity:true)
@@ -106,6 +109,24 @@ struct OutputWindow {
 // full token indexing, traversing a project or polling a database each second.
 final class OutputMonitor {
     var changed:(()->Void)?
+    // Only installed while an activity guard is enabled. Reuse the live
+    // high-water filter and existing expiry timer for the entire 60s window.
+    struct Activity {
+        typealias Mark=OutputWindow.Mark
+        let additions:[(mark:Mark,delta:Int)]
+        let contexts:[Mark]
+        let before:[OutputWindow.Source:Int],minute:[OutputWindow.Source:Int]
+        let expired:Bool
+        let now:Date
+    }
+    var activity:((Activity)->Void)?
+    var collectTurns=false {
+        didSet {
+            guard oldValue != collectTurns,let tail else {return}
+            let enabled=collectTurns
+            queue.async {tail.collectTurns=enabled}
+        }
+    }
     private let home:URL
     private let queue=DispatchQueue(label:"local.orbit.output",qos:.utility)
     private var stream:FSEventStreamRef?
@@ -150,7 +171,7 @@ final class OutputMonitor {
         guard let used=turn.contextUsed,let limit=turn.contextLimit,
               -turn.at.timeIntervalSinceNow<1800 else {return}
         let source:OutputWindow.Source=turn.provider == .deepseek ? .harness:.provider(turn.provider)
-        accept([.init(source:source,id:"seed:"+turn.id,at:turn.at,count:0,total:used,contextUsed:used,capacity:limit,contextOnly:true)])
+        accept([.init(source:source,id:"seed:"+turn.id,at:turn.at,count:0,total:used,contextUsed:used,capacity:limit,contextOnly:true)],seed:true)
     }
     func request(_ event:ProviderEvent) {
         guard providers.contains(.deepseek),event.usable else {return}
@@ -162,25 +183,40 @@ final class OutputMonitor {
         burn=OutputWindow(since:at.addingTimeInterval(-1),interval:60)
         accept([.init(source:.native(agent),id:"preview",at:at,count:output,total:total)])
     }
+    func previewActivity(_ rows:[OutputWindow.Mark],now:Date) {accept(rows,now:now)}
     #endif
-    private func accept(_ rows:[OutputWindow.Mark]) {
-        let now=Date(),previous=nextExpiry
-        var sums=[OutputWindow.Mark]()
+    private func accept(_ rows:[OutputWindow.Mark],seed:Bool=false,now:Date=Date()) {
+        let previous=nextExpiry
+        let notify=seed ? nil:activity
+        var sums=[OutputWindow.Mark](),fresh=[OutputWindow.Mark]()
+        var additions=[(mark:OutputWindow.Mark,delta:Int)]()
         var paint=window.update(rows,now:now)
         for row in rows {
-            if let n=row.contextUsed ?? row.total,let limit=row.capacity,
+            if let n=row.contextUsed,let limit=row.capacity,
                limit>0,n>0,n<=limit,limit<=1_000_000_000,row.at<=now,now.timeIntervalSince(row.at)<1800 {
                 let key:OutputWindow.Source=row.source == .harness ? .provider(.deepseek):row.source
                 if row.at>(contexts[key]?.at ?? .distantPast) {
                     contexts[key]=(row.at,limit-n,limit)
+                    if notify != nil,(row.originalDate ?? row.at)>window.since,now.timeIntervalSince(row.at)<60 {
+                        fresh.append(row)
+                    }
                     paint=true
                 }
             }
             if !row.contextOnly,let n=row.total {
-                sums.append(.init(source:row.source,id:row.id,at:row.at,count:n))
+                sums.append(.init(source:row.source,id:row.id,at:row.at,count:n,turnID:row.turnID,originalDate:row.originalDate))
             }
         }
-        if burn.update(sums,now:now) {paint=true}
+        // Expire before adding new measurements. A coalesced write can land
+        // after a brief below-threshold gap even if the final sum looks high.
+        let expired=notify != nil && (burn.deadline ?? .distantFuture)<=now && burn.update([],now:now)
+        if expired {paint=true}
+        let before=notify==nil ? [:]:burn.totals
+        let since=window.since
+        let capture:((OutputWindow.Mark,Int)->Void)?=notify==nil ? nil:{mark,delta in
+            if (mark.originalDate ?? mark.at)>since {additions.append((mark,delta))}
+        }
+        if burn.update(sums,now:now,observed:capture) {paint=true}
         if previous != nextExpiry || expiry?.isValid != true {
             expiry?.invalidate()
             expiry=nil
@@ -191,6 +227,7 @@ final class OutputMonitor {
                 expiry=t
             }
         }
+        notify?(Activity(additions:additions,contexts:fresh,before:before,minute:burn.totals,expired:expired,now:now))
         if paint {changed?()}
     }
 
@@ -210,6 +247,7 @@ final class OutputMonitor {
         guard !next.isEmpty else {return}
         let generation=revision
         let tail=OutputTail(home:home,agents:next,deep:enabled.contains(.deepseek),since:Date())
+        tail.collectTurns=collectTurns
         self.tail=tail
         tail.emit={ [weak self] marks in
             DispatchQueue.main.async {
@@ -239,7 +277,7 @@ final class OutputMonitor {
                 guard !seeded.isEmpty else {return}
                 DispatchQueue.main.async {
                     guard let self,self.revision==generation else {return}
-                    self.accept(seeded)
+                    self.accept(seeded,seed:true)
                 }
             }
         }
@@ -272,8 +310,14 @@ final class OutputTail {
         var last=Date.distantPast
         var unanchored=false
         var requestStart:Date?
+        var turnID:String?
     }
     private var cursors=[String:Cursor]()
+    var collectTurns=false {
+        didSet {
+            if !collectTurns {for key in cursors.keys {cursors[key]?.turnID=nil}}
+        }
+    }
     init(home:URL,agents:Set<Agent>,deep:Bool,since:Date) {
         self.deep=deep;self.since=since
         func watch(_ agent:Agent,_ location:String) {
@@ -340,10 +384,10 @@ final class OutputTail {
         var out=[Mark]()
         for (_,entries) in candidates {
             for entry in entries.sorted(by:{$0.mtime>$1.mtime}).prefix(3) {
-                let marks=read([entry.path],now:now,contextSeedOnly:true).filter{$0.capacity != nil && ($0.contextUsed ?? $0.total ?? 0)>0}
+                let marks=read([entry.path],now:now,contextSeedOnly:true).filter{$0.capacity != nil && ($0.contextUsed ?? 0)>0}
                 if let latest=marks.last {
-                    out.append(Mark(source:latest.source,id:"seed:"+latest.id,at:latest.at,count:0,total:latest.contextUsed ?? latest.total,
-                                    contextUsed:latest.contextUsed ?? latest.total,capacity:latest.capacity,contextOnly:true))
+                    out.append(Mark(source:latest.source,id:"seed:"+latest.id,at:latest.at,count:0,total:latest.contextUsed,
+                                    contextUsed:latest.contextUsed,capacity:latest.capacity,contextOnly:true))
                     break
                 }
             }
@@ -396,6 +440,7 @@ final class OutputTail {
             let hadPrior = !contextSeedOnly && cursor.inode==info.st_ino && cursor.offset>0 && cursor.offset<=size
             let prior=hadPrior ? cursor.offset:0
             let start=max(prior,size>cap ? size-cap:0)
+            if !hadPrior || start>prior {cursor.turnID=nil}
             guard start<size,(try? input.seek(toOffset:start)) != nil,
                   let bytes=try? input.read(upToCount:Int(size-start)),let end=bytes.lastIndex(of:10) else {continue}
             let begin=start>prior ? (bytes.firstIndex(of:10) ?? end):0
@@ -412,10 +457,17 @@ final class OutputTail {
                         guard let data=dict(Data(line)) else {continue}
                         mark=codex(data,file:name,cursor:&cursor,cutoff:effectiveCutoff,now:now,contextSeedOnly:contextSeedOnly)
                     } else if !contextSeedOnly,(line.range(of:Self.taskStart) != nil || line.range(of:Self.userMsg) != nil ||
-                              line.range(of:Self.toolOutput) != nil) {
+                              line.range(of:Self.toolOutput) != nil || (collectTurns &&
+                              (line.range(of:Self.taskEnd) != nil || line.range(of:Self.turnAbort) != nil))) {
                         if let data=dict(Data(line)),let at=unix(data["timestamp"]),at<=now {
                             let kind=data["type"] as? String
-                            let sub=(data["payload"] as? JSON)?["type"] as? String
+                            let payload=data["payload"] as? JSON
+                            let sub=payload?["type"] as? String
+                            if collectTurns,kind=="event_msg",sub=="task_started" {
+                                let id=(payload?["root_turn_id"] ?? payload?["turn_id"]) as? String
+                                cursor.turnID=id.flatMap{!$0.isEmpty && $0.utf8.count<=256 ? $0:nil}
+                            }
+                            if kind=="event_msg" && (sub=="task_complete" || sub=="turn_aborted") {cursor.turnID=nil}
                             if (kind=="event_msg" && (sub=="task_started" || sub=="user_message")) ||
                                (kind=="response_item" && sub=="function_call_output") {
                                 cursor.requestStart=at
@@ -426,11 +478,11 @@ final class OutputTail {
                 case .claude:
                     if line.range(of:Self.output) != nil {
                         guard let data=dict(Data(line)) else {continue}
-                        mark=claude(data,cursor:&cursor,cutoff:effectiveBaseline,now:now,contextSeedOnly:contextSeedOnly)
+                        mark=claude(data,file:name,cursor:&cursor,cutoff:effectiveBaseline,now:now,contextSeedOnly:contextSeedOnly)
                     } else if !contextSeedOnly,line.count<65536,line.range(of:Self.userType) != nil {
                         if let data=dict(Data(line)),data["type"] as? String=="user",
                            let at=unix(data["timestamp"]),at<=now {
-                            cursor.requestStart=at
+                            claudeStart(data,file:name,at:at,cursor:&cursor)
                         }
                         continue
                     } else {continue}
@@ -453,6 +505,8 @@ final class OutputTail {
     }
     private static let token=Data(#""token_count""#.utf8)
     private static let taskStart=Data(#""task_started""#.utf8)
+    private static let taskEnd=Data(#""task_complete""#.utf8)
+    private static let turnAbort=Data(#""turn_aborted""#.utf8)
     private static let userMsg=Data(#""user_message""#.utf8)
     private static let toolOutput=Data(#""function_call_output""#.utf8)
     private static let output=Data(#""output_tokens""#.utf8)
@@ -509,12 +563,21 @@ final class OutputTail {
         return Mark(source:.native(.openAI),id:id,at:at,count:amount,total:burn,
                     contextUsed:recent?.total,
                     capacity:recent?.total != nil ? explicitCap:nil,
-                    duration:span)
+                    duration:span,turnID:cursor.turnID)
     }
 
-    private func claude(_ row:JSON,cursor:inout Cursor,cutoff:Date,now:Date,contextSeedOnly:Bool=false)->Mark? {
+    private func claudeStart(_ row:JSON,file:String,at:Date,cursor:inout Cursor) {
+        cursor.requestStart=at
+        guard collectTurns else {return}
+        let content=(row["message"] as? JSON)?["content"]
+        guard row["isMeta"] as? Bool != true,row["toolUseResult"]==nil,
+              content is String || (content as? [JSON])?.contains(where:{$0["type"] as? String=="text"})==true else {return}
+        cursor.turnID=file+"@"+String(at.timeIntervalSince1970.bitPattern)
+    }
+
+    private func claude(_ row:JSON,file:String,cursor:inout Cursor,cutoff:Date,now:Date,contextSeedOnly:Bool=false)->Mark? {
         if row["type"] as? String=="user" {
-            if let at=unix(row["timestamp"]),at<=now {cursor.requestStart=at}
+            if let at=unix(row["timestamp"]),at<=now {claudeStart(row,file:file,at:at,cursor:&cursor)}
             return nil
         }
         guard let msg=row["message"] as? JSON,let model=(msg["model"] as? String)?.lowercased(),
@@ -535,11 +598,13 @@ final class OutputTail {
         }
         guard let n=call.output,n>0 else {return nil}
         let span=measuredSpan(from:cursor.requestStart,to:at)
+        let turn=cursor.turnID
         if let stop=msg["stop_reason"] as? String,["end_turn","stop_sequence"].contains(stop) {
             cursor.requestStart=nil
+            cursor.turnID=nil
         }
         return Mark(source:source,id:call.deep ? ProviderEvent.deepID(call.id):call.id,at:at,count:n,total:call.amount,
-                    contextUsed:call.amount,capacity:cap,duration:span)
+                    contextUsed:call.amount,capacity:cap,duration:span,turnID:turn)
     }
 
     private func gemini(_ row:JSON,file:URL,cursor:inout Cursor,cutoff:Date,now:Date,
@@ -549,6 +614,10 @@ final class OutputTail {
             let kind=row["type"] as? String
             if kind=="USER_INPUT" || kind=="TOOL_RESULT" || kind=="GENERIC" {
                 if let at=unix(row["created_at"]),at<=now {cursor.requestStart=at}
+                if collectTurns,kind=="USER_INPUT" {
+                    let session=file.pathComponents.dropLast(3).last?.lowercased()
+                    cursor.turnID=(row["step_index"] as? Int).flatMap{index in session.map{$0+"#"+String(index)}}
+                }
                 return nil
             }
             guard row["source"] as? String=="MODEL",kind=="PLANNER_RESPONSE",
@@ -556,7 +625,7 @@ final class OutputTail {
                   let createdAt=unix(row["created_at"]),createdAt<=now,
                   let n=row["output_tokens"] as? NSNumber,CFGetTypeID(n) != CFBooleanGetTypeID(),
                   let count=n as? Int,count>0 else {return nil}
-            let dir=file.pathComponents.dropLast(3).last ?? ""
+            let dir=file.pathComponents.dropLast(3).last?.lowercased() ?? ""
             let input=(row["input_tokens"] as? Int).flatMap{(0...1_000_000_000).contains($0) ? $0:nil}
             let cached=(row["cache_read_tokens"] as? Int).flatMap{(0...1_000_000_000).contains($0) ? $0:nil} ?? 0
             let total=input.map{$0+cached+count}
@@ -584,10 +653,14 @@ final class OutputTail {
             else {span=measuredSpan(from:cursor.requestStart,to:at)}
             if cursor.requestStart != nil {cursor.requestStart=at}
             return Mark(source:.native(.antigravity),id:"ag:\(dir):\(step)",at:at,count:count,
-                        total:total,contextUsed:total,capacity:cap,duration:span)
+                        total:total,contextUsed:total,capacity:cap,duration:span,turnID:cursor.turnID,
+                        originalDate:createdAt)
         }
         if row["type"] as? String=="user" {
-            if let at=unix(row["timestamp"] ?? row["created_at"]),at<=now {cursor.requestStart=at}
+            if let at=unix(row["timestamp"] ?? row["created_at"]),at<=now {
+                cursor.requestStart=at
+                if collectTurns {cursor.turnID=file.lastPathComponent+"@"+String(at.timeIntervalSince1970.bitPattern)}
+            }
             return nil
         }
         guard model?.hasPrefix("gemini-") ?? (row["type"] as? String=="gemini"),
@@ -607,6 +680,6 @@ final class OutputTail {
         let span=explicit ?? measuredSpan(from:cursor.requestStart,to:at)
         if cursor.requestStart != nil {cursor.requestStart=at}
         return Mark(source:.native(.gemini),id:id ?? String(at.timeIntervalSince1970.bitPattern),at:at,count:n,
-                    total:sample.total,contextUsed:sample.total,capacity:cap,duration:span)
+                    total:sample.total,contextUsed:sample.total,capacity:cap,duration:span,turnID:cursor.turnID)
     }
 }

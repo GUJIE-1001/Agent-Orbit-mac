@@ -1,10 +1,5 @@
 import AppKit
 
-// Four-layer native macOS 26 Liquid Glass host:
-// 1) Refraction: system NSGlassEffectView (.clear) batched inside NSGlassEffectContainerView.
-// 2) G3 Continuous Curvature: continuous superellipse paths & concentric corner radii.
-// 3) Directional Lighting: top-leading specular rim fading into shadowed back edge (no flat white borders).
-// 4) Matte Frost: whisper-light translucent frost veil applied last for legibility.
 final class OrbitGlass {
     private var container:NSView?
     private var panes=[NSView]()
@@ -26,8 +21,6 @@ final class OrbitGlass {
         CATransaction.commit()
     }
 
-    // Apple-style G3 continuous rounded rect (smooth Euler-like curvature ramp matching
-    // NSGlassEffectView's continuous cornerRadius with zero curvature break points).
     static func continuousPath(_ rect:NSRect,radius:CGFloat)->CGPath {
         let w=rect.width,h=rect.height
         guard w>0,h>0 else {return CGPath(rect:rect,transform:nil)}
@@ -87,8 +80,6 @@ final class OrbitGlass {
         max(10,outer-inset)
     }
 
-    // Layer 3 (Directional Lighting) + Layer 4 (Silky Smooth Frost) painted over Layer 1 (NSGlassEffectView)
-    // or refined solid architectural surfaces for Light / Dark / Warm themes (zero coarse pixel grain).
     static func paintSurface(_ cg:CGContext,path:CGPath,bounds:NSRect,frost:NSColor,
                              lightStrength:CGFloat=1.0,directional:Bool=true,darkOverride:Bool=false) {
         let theme:OrbitTheme = darkOverride ? .dark : OrbitTheme.current
@@ -104,15 +95,12 @@ final class OrbitGlass {
                          [0,0.22,0.58,1],CGPoint(x:bounds.minX,y:bounds.minY),CGPoint(x:bounds.maxX,y:bounds.maxY))
             }
         case .light:
-            // Clean architectural cool-neutral SaaS canvas (Metricable / Wattbank / Vocalyn).
             gradient(cg,[rgb(0xF7F9FC),rgb(0xF4F6FA),rgb(0xEEF2F7)],
                      [0,0.52,1],CGPoint(x:bounds.minX,y:bounds.minY),CGPoint(x:bounds.maxX,y:bounds.maxY))
         case .dark:
-            // Refined matte charcoal-graphite canvas (SUBLY / Zigma).
             gradient(cg,[rgb(0x141518),rgb(0x111214),rgb(0x0E0F11)],
                      [0,0.50,1],CGPoint(x:bounds.minX,y:bounds.minY),CGPoint(x:bounds.maxX,y:bounds.maxY))
         case .warm:
-            // Signature Agri Farm warm organic ambient canvas: soft peach blush (top-left) -> warm ivory -> pale sage mint (top-right).
             cg.setFillColor(rgb(0xF6F5F0).cgColor)
             cg.fill(bounds)
             let span=max(bounds.width,bounds.height)
@@ -132,8 +120,6 @@ final class OrbitGlass {
         cg.restoreGState()
 
         if theme == .glass && solid {return}
-        // Layer 3: Directional lighting rim — highlight on top-leading light-facing edge only;
-        // shadow-facing back edge sinks gently into depth. Never a uniform white sticker border.
         cg.saveGState()
         cg.addPath(path)
         cg.setLineWidth(theme.isLight ? 1.0:1.2)

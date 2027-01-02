@@ -274,10 +274,7 @@ final class ChartProbe:NSView {
             highlight=canvas.patch(highlight,patch,in:self) {
                 let outline=NSBezierPath(roundedRect:selected,xRadius:min(3,grid.step/5),yRadius:min(3,grid.step/5))
                 (self.canvas.isLightTheme ? self.canvas.text:NSColor.white).setStroke();outline.lineWidth=1.5;outline.stroke()
-                let known=plot.series.reported.isEmpty || plot.series.reported[i]
-                let amount=known ? exact(plot.series.values[i])+" Token":tr("暂无记录","No record")
-                self.canvas.fill(tip,self.canvas.tooltipBg,8,self.canvas.rule)
-                self.canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,self.canvas.text,.center,true)
+                self.drawTip(tip,plot,i)
             }
         } else if let skyline=plot.skyline {
             let topPts=skyline.topDiamond(i).map{convert($0,from:canvas)}
@@ -300,15 +297,18 @@ final class ChartProbe:NSView {
                     cg.setLineWidth(1.4);cg.strokePath()
                     cg.restoreGState()
                 }
-                let known=plot.series.reported.isEmpty || plot.series.reported[i]
-                let amount=known ? exact(plot.series.values[i])+" Token":tr("暂无记录","No record")
-                self.canvas.fill(tip,self.canvas.tooltipBg,8,self.canvas.rule)
-                self.canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,self.canvas.text,.center,true)
+                self.drawTip(tip,plot,i)
             }
         } else {
             let strip=r(min(max(0,point.x-83),bounds.width-166),0,166,bounds.height)
             highlight=canvas.patch(highlight,strip,in:self) {self.drawSelection(plot,i,point)}
         }
+    }
+    private func drawTip(_ tip:NSRect,_ plot:Plot,_ i:Int) {
+        let known=plot.series.reported.isEmpty || plot.series.reported[i]
+        let amount=known ? exact(plot.series.values[i])+" Token":tr("暂无记录","No record")
+        canvas.fill(tip,canvas.tooltipBg,8,canvas.rule)
+        canvas.label(plot.time(i,year:true)+"  ·  "+amount,tip,11.5,.medium,canvas.text,.center,true)
     }
     private func drawSelection(_ plot:Plot,_ i:Int,_ point:CGPoint) {
         let lineInk=canvas.isLightTheme ? rgb(0x0F172A,0.28):rgb(0xFFFFFF,0.42)
@@ -401,17 +401,23 @@ extension IslandView {
         }
         if series.dailyOnly>0 {source+=tr(" · 曲线仅含小时数据"," · Hourly plot only")}
         let caption=(selectedID?.name ?? a?.rawValue ?? tr("全部 Agent","All agents"))+"  ·  "+source
-        setAccessibilityLabel(span.label+" · "+caption+" · "+(busy ? "…":exact(value))+" tokens")
         label(caption,r(49,y,w-450,21),12,.medium,sub)
         let title=busy ? "…":exact(value)
+        var summary=span.label+" · "+caption+" · "+title+" tokens"
         let space=w-570
         let full=(title as NSString).size(withAttributes:[.font:NSFont.monospacedDigitSystemFont(ofSize:36,weight:.medium)]).width
-        label(title,r(47,y+17,space,53),min(36,36*(space-2)/max(1,full)),.medium,text,.left,true)
+        label(title,r(47,y+17,space,span == .today ? 44:53),min(36,36*(space-2)/max(1,full)),.medium,text,.left,true)
+        if span == .today {
+            let card=selectedID.map(ServiceCard.provider) ?? a.map(ServiceCard.native)
+            summary+=" · "+todayAPILabel(card,in:r(49,y+60,w-455,14),size:11)
+        }
+        setAccessibilityLabel(summary)
         chartControls(at:r(w-516,y+25,112,30))
         let provider=selectedID.flatMap{series.providers[$0]}
         if !busy,let input=provider?.input ?? series.nativeInput,
            let output=provider?.output ?? series.nativeOutput,input+output==value {
-            label(tr("输入 ","Input ")+exact(input)+tr("  ·  输出 ","  ·  Output ")+exact(output),r(49,y+64,w-455,18),11,.medium,muted,.left,true)
+            let splitY=y+(span == .today ? 73:64)
+            label(tr("输入 ","Input ")+exact(input)+tr("  ·  输出 ","  ·  Output ")+exact(output),r(49,splitY,w-455,18),11,.medium,muted,.left,true)
         }
         let tabs=r(w-393,y+13,345,33)
         segmentedBar(tabs,radius:12)

@@ -1,8 +1,8 @@
 import AppKit
 
 enum Page {
-    case mini,desk,tasks,tokens,preferences,banner,providers
-    var dashboard:Bool {self == .desk || self == .tasks || self == .tokens || self == .providers}
+    case mini,desk,tasks,tokens,preferences,banner,providers,pulse
+    var dashboard:Bool {self == .desk || self == .tasks || self == .tokens || self == .providers || self == .pulse}
     var expanded:Bool {dashboard || self == .preferences}
     var shoulder:CGFloat {self == .mini ? 10 : self == .banner || self == .preferences ? 15:20}
     var corner:CGFloat {self == .mini ? 14 : self == .banner || self == .preferences ? 25:36}
@@ -30,6 +30,7 @@ enum Notice {
     case interactive(InteractivePrompt)
     var interactive:InteractivePrompt? {if case .interactive(let item)=self {return item};return nil}
     case finished(ResultEvent)
+    case guardAlert(UsageGuard.Alert)
     case low(Agent,WindowLimit)
     case over(Int)
     case providerLow(ProviderID,ProviderWindow)
@@ -371,13 +372,4 @@ final class TopPanel:NSPanel {
         CATransaction.commit()
     }
 
-    static func scaleAround(_ pivot:CGPoint,sx:CGFloat,sy:CGFloat,tx:CGFloat=0,ty:CGFloat=0,in layer:CALayer)->CATransform3D {
-        let ox=layer.bounds.width*layer.anchorPoint.x
-        let oy=layer.bounds.height*layer.anchorPoint.y
-        let dx=pivot.x-ox,dy=pivot.y-oy
-        var t=CATransform3DMakeTranslation(dx+tx,dy+ty,0)
-        t=CATransform3DScale(t,sx,sy,1)
-        t=CATransform3DTranslate(t,-dx,-dy,0)
-        return t
-    }
 }

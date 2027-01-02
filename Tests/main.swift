@@ -153,6 +153,10 @@ func checkAccounts() {
                  "Signed in as tester@example.invalid\nSigned in as other@example.invalid","Contact tester@example.invalid"] {
         require(!AntigravityUsage.matches(Data(line.utf8),tag:tag),"reject mismatched, missing and ambiguous CLI account")
     }
+    var almost=five,empty=five
+    almost["remaining_fraction"]=0.004;empty["remaining_fraction"]=0
+    require(gravity([almost])?.primary?.left==1 && gravity([empty])?.primary?.left==0,
+            "a fractional Antigravity balance never masquerades as exhausted")
     let g=gravity([seven,five])
     require(g?.limits(.antigravity).map(\.left)==[73,33] && g?.plan==nil && g?.week?.reset==Date(timeIntervalSince1970:Double(week)),
             "Antigravity uses the correct model family and independent reset dates")
@@ -272,6 +276,50 @@ do {
     try! update.close()
     tracker.update(file.path,since:Date(timeIntervalSince1970:999))
     require(tracker.pending.isEmpty,"answers parsed even with no new questions")
+}
+
+do {
+    let id=UUID(),ask:JSON=["title":"Which test should run?","options":["Fast","Full"]]
+    let data=try! JSONSerialization.data(withJSONObject:["questions":[ask]])
+    let arguments=String(decoding:data,as:UTF8.self)
+    let detail=CodexQuestion(title:"Which test should run?",options:["Fast","Full"])
+    require(QuestionTracker.parse(arguments)==detail &&
+            QuestionTracker.parse(["questions":[["question":"Which test should run?","options":[["label":"Fast"],["label":"Full"]]]]])==detail,
+            "parse the two structured Codex question formats")
+    require(QuestionTracker.parse(["questions":[ask,ask]])==nil &&
+            QuestionTracker.parse(["questions":[["title":"Secret?","isSecret":true]]])==nil &&
+            QuestionTracker.parse(["questions":[["title":"Select","options":["A","A"]]]])==nil &&
+            QuestionTracker.parse(["questions":[["title":"Select","multiSelect":true]]])==nil &&
+            QuestionTracker.parse(["questions":[["title":String(repeating:"A",count:1025)]]])==nil,
+            "ambiguous, multi-part, sensitive and oversized questions are navigation only")
+    var tracking=QuestionTracker()
+    let request:JSON=["type":"function_call","name":"request_user_input_async","call_id":"qa","arguments":arguments]
+    tracking.consume(request)
+    tracking.consume(["type":"function_call_output","call_id":"qa","output":["accepted":true]])
+    require(tracking.single==detail,"accepted async call keeps its pending question")
+    var job=Job(id:"fixture",agent:.openAI,title:"Task",start:Date(),isCodex:true,threadID:id,questionID:"qa")
+    job.codexQuestion=tracking.single
+    let initial=Attention.question(job,"qa")
+    require(initial.inlineQuestion==detail && Attention.question(job,"other").inlineQuestion==nil,
+            "only the requested call can expose a reply editor")
+    tracking.consume(["type":"function_call","name":"request_user_input","call_id":"other","arguments":arguments])
+    job.codexQuestion=tracking.single
+    require(tracking.single==nil && Attention.question(job,"qa") != initial,
+            "concurrent questions invalidate the old gesture")
+    tracking.consume(["type":"function_call_output","call_id":"other","output":JSON()])
+    require(tracking.single==detail,"a single surviving request regains its details")
+    tracking.consume(["type":"function_call_output","call_id":"qa","output":JSON()])
+    require(tracking.single==nil && tracking.pending.isEmpty,"resolved requests release their question")
+    require(CodexAnswerForm.route("codex://threads/"+id.uuidString,matches:id) &&
+            CodexAnswerForm.route("app://-/local/"+id.uuidString,matches:id) &&
+            !CodexAnswerForm.route("codex://threads/"+UUID().uuidString,matches:id) &&
+            !CodexAnswerForm.route("https://example.invalid/"+id.uuidString,matches:id) &&
+            !CodexAnswerForm.route("codex://threads/"+id.uuidString+"?thread=x",matches:id),
+            "only an exact local thread identity can bind a form")
+    require(CodexAnswerForm.validAnswer("用方案一") && !CodexAnswerForm.validAnswer(" \n ") &&
+            !CodexAnswerForm.validAnswer("invisible\u{0}") &&
+            !CodexAnswerForm.validAnswer(String(repeating:"a",count:4097)),
+            "only bounded explicit nonempty answers are eligible")
 }
 
 let claude=VisibleStatus()
@@ -410,12 +458,33 @@ do {
             PermissionControl.isAlwaysAllow("Always allow") && PermissionControl.isAlwaysAllow("始终允许") &&
             !PermissionControl.isAlwaysAllow("Allow once") && !PermissionControl.isAlwaysAllow("允许一次"),
             "PermissionControl classifies approve/deny actions and avoids treating always-allow as one-time")
+    func pair(_ labels:[String],agent:Agent = .claude)->(allow:Int,deny:Int)? {
+        PermissionControl.pair(labels.compactMap{PermissionControl.Label([$0],agent:agent,enabled:true,button:true)})
+    }
+    let extended=["Always allow","允许 30 天","Allow for this session","在此对话中允许","Approve for this session","Allow for this chat"]
+    require(extended.allSatisfy{pair([$0,"Deny"])==nil} && pair(["Always allow","Deny","Allow once"])?.allow==2,
+            "persistent, chat and session permissions are never selected as one-time approvals")
+    require(pair(["Approve once","Deny","Deny"])==nil && pair(["Allow","Allow once","Deny"])==nil &&
+            pair(["Approval options","Deny"],agent:.openAI)==nil &&
+            pair(["Confirm this action","Continue","Cancel"],agent:.gemini)==nil,
+            "ambiguous or generic permission controls require review in the client")
+    require(PermissionControl.Label(["Allow","Always allow"],agent:.claude,enabled:true,button:true)?.once==false &&
+            PermissionControl.Label(["Allow once"],agent:.claude,enabled:nil,button:true)?.once==false &&
+            PermissionControl.Label(["Allow once"],agent:.claude,enabled:true,button:false)?.once==false &&
+            PermissionControl.Label(["Allow once"],agent:.claude,enabled:false,button:true)==nil,
+            "conflicting title and help, disabled or unverifiable AX buttons are not pressable")
+    require(pair(["允许一次","拒绝"])?.deny==1 && pair(["Allow once","Deny"])?.allow==0 &&
+            pair(["Yes, proceed","No, and tell Codex what to do differently"],agent:.openAI)?.allow==0,
+            "strict sibling permission pairs support Chinese, English and Codex")
     let fakeAX=AXUIElementCreateApplication(getpid())
     let noInline=PermissionRequest(agent:.claude,pid:getpid(),window:fakeAX,control:fakeAX,link:nil,title:"")
     let withInline=PermissionRequest(agent:.claude,pid:getpid(),window:fakeAX,control:fakeAX,link:nil,title:"Run build",
                                      allowControl:fakeAX,denyControl:fakeAX)
-    require(!noInline.canActInPlace && withInline.canActInPlace,
+    let partial=PermissionRequest(agent:.claude,pid:getpid(),window:fakeAX,control:fakeAX,link:nil,title:"Run build",allowControl:fakeAX)
+    require(!noInline.canActInPlace && withInline.canActInPlace && !partial.canActInPlace && partial != withInline,
             "PermissionRequest reports in-place action capability only when verified controls exist")
+    require(!PermissionScan.isLiveDecision(withInline,approve:true) && !PermissionScan.isLiveDecision(withInline,approve:false),
+            "an unverified AX request cannot dispatch either decision")
 }
 
 

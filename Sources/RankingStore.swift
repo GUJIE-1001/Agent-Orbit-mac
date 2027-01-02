@@ -239,7 +239,7 @@ final class RankingStore {
     private static let io=DispatchQueue(label:"local.orbit.rankings",qos:.utility)
     static let refreshPeriod:TimeInterval=3600
     private let folder:URL?
-    private var revision=0
+    private(set) var revision=0
     private var timer:Timer?
     private var task:URLSessionDataTask?
     private var changed:(()->Void)?
@@ -256,15 +256,30 @@ final class RankingStore {
     init(folder:URL?=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("local.clearlove.AgentIsland/arena-v1")) {
         self.folder=folder
     }
-    private func filter() {
+    private static func filtered(_ snapshot:RankingSnapshot?,query:RankingQuery,scope:RankingScope)->[RankingSnapshot.Entry] {
         if query.epoch {
             let entries=snapshot?.entries ?? []
             switch scope {
-            case .all:rows=Array(entries.prefix(100))
-            case .weights:rows=Array(entries.lazy.filter{$0.accessGroup=="Open weights"}.prefix(100))
-            case .permissive:rows=[]
+            case .all:return Array(entries.prefix(100))
+            case .weights:return Array(entries.lazy.filter{$0.accessGroup=="Open weights"}.prefix(100))
+            case .permissive:return []
             }
-        } else {rows=snapshot?.entries.filter{scope.accepts($0.license)} ?? []}
+        }
+        return snapshot?.entries.filter{scope.accepts($0.license)} ?? []
+    }
+    // Overview reads only the selected board's validated disk cache. In
+    // particular it must never activate the Rankings tab's network scheduler.
+    func offlineRows(_ deliver:@escaping ([RankingSnapshot.Entry],Date?)->Void) {
+        let key=query,scope=self.scope
+        guard let url=folder?.appendingPathComponent(key.cacheKey) else {deliver([],nil);return}
+        Self.io.async {
+            let saved=Self.cached(url,query:key)
+            let rows=Self.filtered(saved,query:key,scope:scope)
+            DispatchQueue.main.async {deliver(rows,saved?.checked)}
+        }
+    }
+    private func filter() {
+        rows=Self.filtered(snapshot,query:query,scope:scope)
         offset=0;highlight=nil
     }
     func position(_ index:Int)->Int {

@@ -520,29 +520,25 @@ final class CodeActivityReader {
     }
 
     static func gravityEvent(_ row:JSON,step:Int,at:Date)->ProviderEvent? {
-        func count(_ key:String,optional:Bool=false)->Int? {
-            guard let raw=row[key],!(raw is NSNull) else {return optional ? 0:nil}
-            guard let value=raw as? NSNumber,CFGetTypeID(value) != CFBooleanGetTypeID(),
-                  let n=value as? Int,(0...1_000_000_000).contains(n) else {return nil}
-            return n
-        }
-        guard let input=count("input_tokens"),let output=count("output_tokens"),let hit=count("cache_read_tokens",optional:true),
-              input+output+hit>0 else {return nil}
-        return ProviderEvent(id:String(step),date:at,total:input+output+hit,input:input+hit,output:output,hit:hit,miss:input)
+        guard let (input,output,hit)=NativeSplit.gravityCounts(row) else {return nil}
+        return ProviderEvent(id:String(step),date:at,total:input+output,input:input,output:output,
+                             hit:hit,miss:hit.map{input-$0})
     }
 }
 
 // Lazily project an individual native turn. Count only matching records and
 // require its final amount to agree with the ledger before showing a split.
 enum TaskProjection {
-    static func group(_ sources:[(URL,Int)],job:Job,total:Int?)->TaskBreakdown? {
-        guard let first=sources.first else {return nil}
-        if job.agent != .openAI {return read(first.0,job:job,total:total)}
+    static func group(_ sources:[(URL,Int)],job:Job,total:Int?,cancelled:()->Bool={false},
+                      sessionURL:URL?=nil,observe:((Data)->Void)?=nil)->TaskBreakdown? {
+        guard let first=sources.first,!cancelled() else {return nil}
+        if job.agent != .openAI {return read(first.0,job:job,total:total,cancelled:cancelled,observe:observe)}
         guard let total,total>0,sources.count<=128 else {return nil}
         var seen=Set<URL>(),sum=0,rows=[TaskBreakdown]()
         for (file,value) in sources {
             guard seen.insert(file.standardizedFileURL).inserted else {continue}
-            guard value>0,value<=total-sum,let row=read(file,job:job,total:value) else {return nil}
+            guard !cancelled(),value>0,value<=total-sum,
+                  let row=read(file,job:job,total:value,cancelled:cancelled,observe:file==sessionURL ? observe:nil) else {return nil}
             rows.append(row)
             sum+=value
         }
@@ -560,7 +556,8 @@ enum TaskProjection {
                              miss:combine(\.miss),calls:combine(\.calls),children:children)
     }
 
-    static func read(_ file:URL,job:Job,total:Int?)->TaskBreakdown? {
+    static func read(_ file:URL,job:Job,total:Int?,cancelled:()->Bool={false},
+                     observe:((Data)->Void)?=nil)->TaskBreakdown? {
         guard file.isFileURL,file.pathExtension=="jsonl",file.standardizedFileURL.path==file.resolvingSymlinksInPath().path else {return nil}
         let fd=open(file.path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
         guard fd>=0 else {return nil}
@@ -574,6 +571,10 @@ enum TaskProjection {
         var selected=false,finished=false,meter=MeterFile(),calls=0
         var children=Set<String>(),claude=ClaudeLog(),gravity=[Int:ProviderEvent]()
         func record(_ line:Data) {
+            // A Window-only observer can inspect the rest of this session
+            // without a second file read or changing the task's own totals.
+            observe?(line)
+            guard !finished else {return}
             if codex {
                 guard line.count<16384,tags.contains(where:{line.range(of:$0) != nil}) else {return}
                 if selected,line.range(of:tags[2]) != nil || line.range(of:tags[3]) != nil,
@@ -606,15 +607,15 @@ enum TaskProjection {
                 if row["type"] as? String=="USER_INPUT",step>target {finished=true;return}
                 if row["type"] as? String=="SUBAGENT" {children.insert(String(step))}
                 if row["type"] as? String=="PLANNER_RESPONSE",row["source"] as? String=="MODEL",
-                   (row["model"] as? String)?.lowercased().hasPrefix("gemini-")==true,
+                   let model=row["model"] as? String,!model.isEmpty,
                    let at=unix(row["created_at"]),let event=CodeActivityReader.gravityEvent(row,step:step,at:at) {
                     gravity[step]=event
                 }
             }
         }
-        let maxLine=codex ? 16384:1024*1024
+        let maxLine=codex && observe==nil ? 16384:1024*1024
         var pending=Data(),overflow=false
-        while !finished {
+        while (!finished || observe != nil) && !cancelled() {
             let more:Bool=autoreleasepool {
                 guard let chunk=try? handle.read(upToCount:128*1024),!chunk.isEmpty else {return false}
                 // Search each read in place. Only copy an incomplete line
@@ -622,7 +623,7 @@ enum TaskProjection {
                 chunk.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
                     guard let base=bytes.baseAddress else {return}
                     var i=0
-                    while !finished && i<bytes.count {
+                    while (!finished || observe != nil) && i<bytes.count {
                         let found=memchr(base+i,10,bytes.count-i)
                         let end=found.map{base.distance(to:$0)} ?? bytes.count
                         overflow=overflow || end-i+pending.count>maxLine
@@ -645,6 +646,7 @@ enum TaskProjection {
             }
             if !more {break}
         }
+        guard !cancelled() else {return nil}
         if codex {
             guard let amount=meter.turns[job.id],total==nil || amount==total else {return nil}
             let split=meter.splits.values.reduce(NativeSplit(),+)

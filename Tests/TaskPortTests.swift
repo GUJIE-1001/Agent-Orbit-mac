@@ -92,15 +92,27 @@ enum TaskPortTests {
             ])
             precondition(interactivePort.handleMessage(permPayload,now:now,operation:4)==Data([1]))
             precondition(prompts.count==1 && prompts[0].card == .native(.claude) && prompts[0].kind == .permission)
+            precondition(prompts[0].isPending(at:now.addingTimeInterval(180)) &&
+                         !prompts[0].isPending(at:now.addingTimeInterval(181)) &&
+                         !prompts[0].isPending(at:now.addingTimeInterval(-1)))
+            interactivePort.resolveInteractive(pid1,decision:.reply("OK"),now:now)
             let pendingRaw=interactivePort.handleMessage(Data(pid1.utf8),now:now,operation:5)
             precondition((dict(pendingRaw)?["status"] as? String)=="pending")
             interactivePort.resolveInteractive(pid1,decision:.allow,now:now)
+            precondition(!interactivePort.receiveInteractive(permPayload,now:now))
             let resolvedRaw=interactivePort.handleMessage(Data(pid1.utf8),now:now,operation:5)
             precondition((dict(resolvedRaw)?["status"] as? String)=="resolved" && (dict(resolvedRaw)?["decision"] as? String)=="allow")
             let qPayload=try! JSONSerialization.data(withJSONObject:[
                 "id":pid2,"source":"hermes","kind":"question","title":"Choose target","options":["Prod","Staging"]
             ])
             precondition(interactivePort.handleMessage(qPayload,now:now,operation:4)==Data([1]))
+            for wrong in [InteractivePrompt.Decision.allow,.deny,.reply("   ")] {
+                interactivePort.resolveInteractive(pid2,decision:wrong,now:now)
+                let poll=interactivePort.pollInteractive(Data(pid2.utf8),now:now)
+                precondition(dict(poll)?["status"] as? String=="pending")
+            }
+            precondition(prompts.allSatisfy{$0.accepts(.open) && $0.accepts(.cancelled)})
+            print("PASS wrong CLI decisions leave both request kinds pending for an explicit valid response")
             interactivePort.resolveInteractive(pid2,decision:.reply("Staging"),now:now)
             let qResolved=interactivePort.handleMessage(Data(pid2.utf8),now:now,operation:5)
             precondition((dict(qResolved)?["decision"] as? String)=="reply" && (dict(qResolved)?["answer"] as? String)=="Staging")
@@ -115,6 +127,16 @@ enum TaskPortTests {
             precondition(interactivePort.handleMessage(cancelPayload,now:now,operation:4)==Data([1]))
             precondition(interactivePort.handleMessage(Data(pid3.utf8),now:now,operation:6)==Data([1]))
             precondition(cancelledIDs==[pid3])
+            precondition(interactivePort.receiveInteractive(cancelPayload,now:now))
+            precondition(!interactivePort.receiveInteractive(cancelPayload,now:now))
+            let expired=now.addingTimeInterval(181)
+            interactivePort.resolveInteractive(pid3,decision:.allow,now:expired)
+            let late=interactivePort.pollInteractive(Data(pid3.utf8),now:expired)
+            precondition(dict(late)?["status"] as? String=="unknown")
+            interactivePort.pruneInteractive(now:expired)
+            precondition(cancelledIDs==[pid3,pid3])
+            print("PASS an expired CLI request cannot resolve and emits one cancellation")
+            print("PASS duplicate CLI IDs cannot supersede a live request and expiry prunes its inbox entry")
             print("PASS interactive CLI hook permission/question registration, resolution, secret filtering and cancellation")
         }
 
